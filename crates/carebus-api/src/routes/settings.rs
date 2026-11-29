@@ -1,7 +1,9 @@
 //! Job settings overlay (W3 plan 11): `jobs.settings` is the base (the release's `job_settings`, or what
 //! provisioning wrote), `jobs.settings_override` the tenant's refinement. `PUT /settings` sets a key to a string
 //! (override) or to null (hide the base value) and leaves absent keys unchanged; `DELETE /settings/{key}` reverts a
-//! key to the base; `GET /settings` → `{"base", "override", "effective"}`.
+//! key to the base; `GET /settings` → `{"base", "override", "effective", "tenant"}`. The tenant's default
+//! language (migration 0041) fills `effective.language` only when neither the base nor the override sets it;
+//! `tenant.language` always shows the default the job would inherit.
 use axum::{
     Json, Router,
     extract::State,
@@ -33,14 +35,20 @@ pub fn routes() -> Router<AppState> {
         .route("/settings/{key}", delete(revert))
 }
 
-/// Base, override and the effective settings (`value: null` in the override removes the base value).
+/// Base, override and the effective settings (`value: null` in the override removes the base value). The
+/// tenant's default language fills `effective.language` only after the base and override are resolved, so a
+/// job's own language always wins; the raw default is also returned under `tenant.language`.
 pub(crate) async fn view(conn: &mut PgConnection, job_id: Uuid) -> ApiResult<Value> {
-    let (base, over): (Value, Value) =
-        sqlx::query_as("SELECT settings, settings_override FROM jobs WHERE id = $1")
-            .bind(job_id)
-            .fetch_optional(&mut *conn)
-            .await?
-            .ok_or_else(|| ApiError::NotFound("job".into()))?;
+    let (base, over, tenant_language): (Value, Value, Option<String>) = sqlx::query_as(
+        "SELECT j.settings, j.settings_override, ts.language
+           FROM jobs j
+           LEFT JOIN tenant_settings ts ON ts.tenant_id = j.tenant_id
+          WHERE j.id = $1",
+    )
+    .bind(job_id)
+    .fetch_optional(&mut *conn)
+    .await?
+    .ok_or_else(|| ApiError::NotFound("job".into()))?;
     let mut effective: Map<String, Value> = base.as_object().cloned().unwrap_or_default();
     for (k, o) in over.as_object().into_iter().flatten() {
         match o.get("value") {
@@ -52,7 +60,18 @@ pub(crate) async fn view(conn: &mut PgConnection, job_id: Uuid) -> ApiResult<Val
             }
         }
     }
-    Ok(json!({"base": base, "override": over, "effective": effective}))
+    // A base `null` (or any non-string) is "no language", not a value: the tenant default fills it too.
+    if !effective.get("language").is_some_and(Value::is_string) {
+        if let Some(language) = tenant_language.as_deref() {
+            effective.insert("language".into(), Value::String(language.to_owned()));
+        }
+    }
+    Ok(json!({
+        "base": base,
+        "override": over,
+        "effective": effective,
+        "tenant": {"language": tenant_language},
+    }))
 }
 
 async fn read(JobMember(ctx): JobMember, State(s): State<AppState>) -> ApiResult<Json<Value>> {

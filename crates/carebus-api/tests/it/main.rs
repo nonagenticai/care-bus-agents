@@ -54,6 +54,7 @@ mod streams;
 mod telegram;
 mod tenancy;
 mod tenancy_config;
+mod tenant_settings;
 mod tools;
 mod upstreams;
 mod usage;
