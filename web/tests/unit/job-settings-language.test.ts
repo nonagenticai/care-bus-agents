@@ -51,4 +51,14 @@ describe('job settings: the answer language', () => {
 		const select = (await screen.findByLabelText('Your language')) as HTMLSelectElement;
 		expect(select.disabled).toBe(true);
 	});
+
+	it('shows the tenant default when the server reports one', async () => {
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
+		app.api = {
+			jobSettings: vi.fn(async () => ({ ...view(), tenant: { language: 'pl' } })),
+		} as unknown as Api;
+		render(SettingsTable);
+		const link = await screen.findByRole('link', { name: 'tenant default: Polish' });
+		expect(link.getAttribute('href')).toBe('/admin/tenant');
+	});
 });

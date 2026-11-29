@@ -191,6 +191,11 @@ export function createClient(o: Opts) {
 		jobs: () => req<T.Paged<T.JobSummary>>('GET', '/api/jobs'),
 		/** Every tenant (super_admin only): the tenant picker. */
 		tenants: () => req<T.Paged<T.TenantSummary>>('GET', '/api/tenants'),
+		/** The tenant's one language default (routes::tenant_settings): null = English. */
+		tenantSettings: () => req<T.TenantSettings>('GET', '/api/tenant/settings'),
+		/** Sets the tenant default, or clears it with null; a job's own language still wins. */
+		saveTenantSettings: (input: { language: string | null }) =>
+			req<T.TenantSettings>('PUT', '/api/tenant/settings', input),
 		tenantUsers: (tenant: string) => req<T.Paged<T.TenantUser>>('GET', `/api/tenants/${seg(tenant)}/users`),
 		// routes::tenancy::put_user: 201/200; 409 user_in_other_tenant / last_tenant_admin, 403 other tenant.
 		saveTenantUser: (tenant: string, sub: string, input: T.TenantUserInput) =>

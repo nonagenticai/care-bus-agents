@@ -882,11 +882,17 @@ export interface KnowledgeStoreItem extends Overlay {
 	description: string | null;
 	strata_store_id: string | null;
 }
+/** routes::tenant_settings (GET/PUT /api/tenant/settings): the tenant-wide language default; null = English. */
+export interface TenantSettings {
+	language: string | null;
+}
 /** routes::settings (GET /api/jobs/{job}/settings): `override` maps a key to a string, or null = base value hidden. */
 export interface JobSettingsView {
 	base: Record<string, string | null>;
 	override: Record<string, string | null>;
 	effective: Record<string, string | null>;
+	/** The tenant's default language (routes::tenant_settings); absent on a server that predates it, null when unset. */
+	tenant?: { language: string | null };
 }
 export type ConflictKind =
 	'base_changed' | 'base_removed' | 'base_added' | 'parent_missing' | 'base_shadowed';

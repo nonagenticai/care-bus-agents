@@ -9,9 +9,19 @@
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 
-	/** routes::settings::setting_key: the job settings a release and a tenant may set. */
-	const KEYS = ['preamble', 'actor', 'stance', 'starters', 'language'] as const;
-	const settings = new Resource<JobSettingsView>(
+	/** routes::settings::setting_key: the job settings a release and a tenant may set, in the backend's order. */
+	const KEYS = [
+		'preamble',
+		'actor',
+		'stance',
+		'max_tokens',
+		'starters',
+		'demo_customer',
+		'language',
+	] as const;
+	/** GET settings also carries the tenant default (`tenant.language`); a view without it still works. */
+	type View = JobSettingsView & { tenant?: { language?: string | null } | null };
+	const settings = new Resource<View>(
 		() => api().jobSettings(),
 		() => false,
 	);
@@ -40,6 +50,7 @@
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else if settings.value.state === 'ok'}
 	{@const v = settings.value.data}
+	{@const tenantLanguage = v.tenant?.language ?? null}
 	<Card cls="flush">
 		<div class="tbl-wrap">
 			<table class="tbl stack-phone" data-testid="job-settings">
@@ -55,8 +66,15 @@
 							<td class="mono" data-label="Setting">
 								{k}{#if k === 'starters'}<span class="muted">
 										one prompt per line; the live console shows them
+									</span>{:else if k === 'max_tokens'}<span class="muted">
+										the answer token budget
+									</span>{:else if k === 'demo_customer'}<span class="muted">
+										the customer id the console acts as; empty means a visitor
 									</span>{:else if k === 'language'}<span class="muted">
 										the language the assistant answers in; English when unset
+										{#if tenantLanguage}· <a href="/admin/tenant">
+												tenant default: {languageName(tenantLanguage)}
+											</a>{/if}
 									</span>{/if}
 							</td>
 							<td data-label="Base (release)">{fmtValue(v.base[k])}</td>
@@ -74,6 +92,22 @@
 											: 'Uses the base'}
 										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}></textarea>
+								{:else if k === 'max_tokens'}
+									<input
+										class="input"
+										type="number"
+										min="1"
+										step="1"
+										aria-label={`Your ${k}`}
+										disabled={!canWrite || busy}
+										placeholder={has(v.override, k)
+											? v.override[k] === null
+												? 'Hidden'
+												: ''
+											: 'Uses the base'}
+										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										oninput={(e) => (drafts[k] = e.currentTarget.value)}
+									/>
 								{:else if k === 'language'}
 									<select
 										class="input"
