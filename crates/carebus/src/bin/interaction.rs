@@ -124,7 +124,7 @@ fn relay(bus: Bus, repl: bool) -> impl Fn(String, String) + Send + Sync + 'stati
 }
 
 async fn repl_loop<Q: Qualifier>(agent: Arc<Interaction<Q>>) -> anyhow::Result<()> {
-    println!("agent: Hi Anna, how can I help?");
+    println!("agent: Hello, how can I help?");
     let mut draft = None;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     print!("> ");

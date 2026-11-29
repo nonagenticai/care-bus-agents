@@ -64,8 +64,9 @@ pub struct TelegramConfig {
     pub allowed_user_ids: Vec<i64>,
     /// `TELEGRAM_TENANT_ID` + `TELEGRAM_JOB`: the scope this bot serves.
     pub scope: Scope,
-    /// `TELEGRAM_CUSTOMER_ID`: the demo customer the chat acts as (default: the console's demo customer).
-    pub customer_id: String,
+    /// `TELEGRAM_CUSTOMER_ID`: the customer the chat acts as. Unset: the job's effective
+    /// `demo_customer` setting, else a fresh visitor per conversation.
+    pub customer_id: Option<String>,
 }
 
 /// The token and the webhook secret are never printed.
@@ -137,8 +138,7 @@ impl TelegramConfig {
             .unwrap_or_else(|| DEFAULT_API_URL.into());
         let customer_id = get("TELEGRAM_CUSTOMER_ID")
             .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| conversations::DEMO_CUSTOMER.into());
+            .filter(|v| !v.is_empty());
         Ok(Some(Self {
             api_url,
             bot_token,
@@ -407,20 +407,32 @@ pub async fn handle_update(st: AppState, update: Update) {
         return;
     };
     let bus = st.bus.scoped(&cfg.scope);
+    let customer = customer_for(&st, cfg).await;
     match command(&text) {
         Some("/start") => reply(&tg, place, GREETING).await,
-        Some("/new") => match map_new_conversation(&bus, place, &cfg.customer_id).await {
+        Some("/new") => match map_new_conversation(&bus, place, &customer).await {
             Ok(_) => reply(&tg, place, NEW_CONVERSATION).await,
             Err(e) => {
                 tracing::warn!(place = %place, error = %format!("{e:#}"), "telegram /new failed")
             }
         },
         _ => {
-            if let Err(e) = turn(&st, cfg, &bus, place, text).await {
+            if let Err(e) = turn(&st, cfg, &bus, place, text, &customer).await {
                 tracing::warn!(place = %place, error = %format!("{e:#}"), "telegram turn failed");
             }
         }
     }
+}
+
+/// The customer this bot's conversations act as: `TELEGRAM_CUSTOMER_ID` when set, else the job's
+/// effective `demo_customer` row, else a fresh visitor. Tenant data, never a compiled default.
+async fn customer_for(st: &AppState, cfg: &TelegramConfig) -> String {
+    if let Some(c) = &cfg.customer_id {
+        return c.clone();
+    }
+    conversations::console_customer_for_scope(st, &cfg.scope)
+        .await
+        .unwrap_or_else(conversations::visitor_customer)
 }
 
 /// A direct (non-turn) reply; a failure is logged.
@@ -511,8 +523,9 @@ async fn turn(
     bus: &Bus,
     place: Place,
     text: String,
+    customer: &str,
 ) -> Result<()> {
-    let id = conversation_for(bus, place, &cfg.customer_id).await?;
+    let id = conversation_for(bus, place, customer).await?;
     let conv = conversations::Conv::for_scope(st, &cfg.scope).await?;
     match conversations::submit(conv, id.clone(), text).await {
         Ok((status, body)) => {
@@ -638,7 +651,10 @@ mod tests {
         assert_eq!(c.api_url, DEFAULT_API_URL);
         assert_eq!(c.allowed_user_ids, vec![42, 7]);
         assert_eq!(c.scope.job, "customer_care_agent");
-        assert_eq!(c.customer_id, conversations::DEMO_CUSTOMER);
+        assert!(
+            c.customer_id.is_none(),
+            "no compiled demo customer: the job setting decides at message time"
+        );
         let printed = format!("{c:?}");
         assert!(
             !printed.contains("123:abc") && !printed.contains("s3cret"),

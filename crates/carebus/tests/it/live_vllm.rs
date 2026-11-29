@@ -3,8 +3,10 @@
 //! Ignored by default: `cargo test -p carebus --test it live_vllm -- --ignored`.
 //! Skips with a message when `VLLM_LICENSE_TOKEN` is unset.
 
-use carebus::interaction::{Qualifier, RigQualifier, conversation_start_data};
+use carebus::interaction::{Qualifier, RigQualifier};
 use carebus::spaces::SpaceCatalog;
+
+use crate::common::demo_start_data;
 
 fn qualifier() -> Option<RigQualifier> {
     if std::env::var("VLLM_LICENSE_TOKEN").is_err() {
@@ -18,7 +20,7 @@ fn qualifier() -> Option<RigQualifier> {
 #[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN"]
 async fn live_return_extracts_type_order_and_reason() {
     let Some(q) = qualifier() else { return };
-    let start = conversation_start_data();
+    let start = demo_start_data();
     let ex = q
         .extract(
             "I want to return my headphones, they're too uncomfortable",
@@ -39,7 +41,7 @@ async fn live_return_extracts_type_order_and_reason() {
 #[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN"]
 async fn live_delivery_infers_order_from_start_data() {
     let Some(q) = qualifier() else { return };
-    let start = conversation_start_data();
+    let start = demo_start_data();
     let ex = q
         .extract(
             "Where is my airfryer?",

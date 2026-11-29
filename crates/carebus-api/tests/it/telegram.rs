@@ -57,7 +57,7 @@ async fn tg_env(test: &str, api_url: &str) -> crate::common::TestEnv {
             webhook_url: "https://bot.example.test/api/telegram/webhook".into(),
             allowed_user_ids: vec![OWNER],
             scope: boot_scope(),
-            customer_id: carebus_api::routes::conversations::DEMO_CUSTOMER.into(),
+            customer_id: Some("C-10482".into()),
         })
     })
     .await

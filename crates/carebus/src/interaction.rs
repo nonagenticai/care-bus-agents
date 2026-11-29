@@ -20,7 +20,6 @@ use crate::domain::{
 };
 use crate::gates::{GateClient, RequestDecision, RequestGate, Verdict, response_state};
 use crate::spaces::{ContextSpace, SpaceCatalog};
-use crate::tools;
 
 pub const GROUP: &str = "interaction";
 
@@ -79,32 +78,17 @@ fn request_types_prompt(spaces: &SpaceCatalog) -> Value {
         .collect()
 }
 
-/// conversation-start-data: most recent records only (last 90 days).
-#[derive(Clone, Debug, Serialize)]
+/// conversation-start-data: the records the qualifier sees for this conversation. The caller loads
+/// them from the tenant's own backend (carebus-api reads demo-backends' database); a job without a
+/// backend, or a visitor, gets the empty default. Nothing is compiled in.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StartData {
+    #[serde(default)]
     pub customer: Value,
+    #[serde(default)]
     pub orders: Vec<Value>,
+    #[serde(default)]
     pub payments: Vec<Value>,
-}
-
-pub fn conversation_start_data() -> StartData {
-    let orders: Vec<Value> = tools::orders()
-        .into_iter()
-        .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
-        .collect();
-    let ids: Vec<&str> = orders
-        .iter()
-        .filter_map(|o| o["order_id"].as_str())
-        .collect();
-    let payments = tools::payments()
-        .into_iter()
-        .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
-        .collect();
-    StartData {
-        customer: tools::customer(),
-        orders,
-        payments,
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -501,7 +485,7 @@ impl<Q: Qualifier> Interaction<Q> {
         Self {
             bus,
             qualifier,
-            start: conversation_start_data(),
+            start: StartData::default(),
             spaces: SpaceCatalog::bootstrap(),
             request_gate: None,
             gates: None,
@@ -988,6 +972,28 @@ pub fn compose_reply(r: &Resolution) -> String {
 mod tests {
     use super::*;
 
+    /// The test double's records in the shape a tenant backend serves. Test-only: the production
+    /// qualifier gets whatever the tenant's database returns.
+    fn demo_start_data() -> StartData {
+        let orders: Vec<Value> = crate::tools::orders()
+            .into_iter()
+            .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
+            .collect();
+        let ids: Vec<&str> = orders
+            .iter()
+            .filter_map(|o| o["order_id"].as_str())
+            .collect();
+        let payments = crate::tools::payments()
+            .into_iter()
+            .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
+            .collect();
+        StartData {
+            customer: crate::tools::customer(),
+            orders,
+            payments,
+        }
+    }
+
     #[tokio::test]
     async fn metered_collects_what_the_calls_inside_it_record() {
         // outside a `metered` call recording is a silent no-op
@@ -1251,7 +1257,7 @@ mod tests {
 
     #[tokio::test]
     async fn rules_infer_order_from_start_data_and_skip_old_orders() {
-        let start = conversation_start_data();
+        let start = demo_start_data();
         assert_eq!(
             start.orders.len(),
             2,
@@ -1298,7 +1304,7 @@ mod tests {
 
     #[tokio::test]
     async fn rules_recognise_a_request_type_the_job_added_and_fill_its_fields_per_question() {
-        let start = conversation_start_data();
+        let start = demo_start_data();
         let cat = with_gift_cards();
         let q = RuleQualifier;
         // "card" alone is a payment keyword; naming the job's request type wins
