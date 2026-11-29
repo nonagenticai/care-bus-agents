@@ -338,10 +338,17 @@ fn ran(s: &StepRow) -> bool {
     s.status != "denied" && !s.request["arguments"].is_string()
 }
 
+/// The language rule for one message: the same directive as the system prompt, repeated next to the
+/// question and on a write turn. A live run answered a Polish question in Polish with the rule only at the
+/// end of the long system prompt; the model follows it when it is also the latest instruction.
+fn language_note(language: &str) -> String {
+    carebus::language::report_directive(Some(language))
+}
+
 pub fn replay(profile: Profile, language: &str, question: &str, steps: &[StepRow]) -> Replay {
     let mut messages = vec![
         json!({"role": "system", "content": profile.system_prompt_for(language)}),
-        json!({"role": "user", "content": question}),
+        json!({"role": "user", "content": format!("{}\n\n{}", question, language_note(language))}),
     ];
     let mut current: Vec<ToolCall> = vec![];
     let mut answered = 0usize;
@@ -605,21 +612,23 @@ pub fn next_turn(rp: &Replay, exhausted: bool) -> Turn {
 
 /// The messages of one model turn: the replayed conversation with the system prompt completed by [`tools_note`] for
 /// the tools actually sent, then [`WRITE_NOW`] on a write turn, or [`NUDGE_SYNTHESIS`] after [`SAME_TOOL_NUDGE`]
-/// consecutive calls of one tool. Derived from the steps only, so a resumed run sends the same.
+/// consecutive calls of one tool. Both nudges repeat the job's language rule, so the turn that writes the report
+/// carries it as its latest instruction. Derived from the steps only, so a resumed run sends the same.
 pub fn turn_messages(
     mut messages: Vec<Value>,
     tools: &[Value],
     write: bool,
     same_tool_streak: u32,
+    language: &str,
 ) -> Vec<Value> {
     if let Some(sys) = messages.first_mut() {
         let base = sys["content"].as_str().unwrap_or("").to_string();
         sys["content"] = Value::String(format!("{base}\n\n{}", tools_note(tools)));
     }
     if write {
-        messages.push(json!({"role": "user", "content": WRITE_NOW}));
+        messages.push(json!({"role": "user", "content": format!("{WRITE_NOW}\n\n{}", language_note(language))}));
     } else if same_tool_streak >= SAME_TOOL_NUDGE {
-        messages.push(json!({"role": "user", "content": NUDGE_SYNTHESIS}));
+        messages.push(json!({"role": "user", "content": format!("{NUDGE_SYNTHESIS}\n\n{}", language_note(language))}));
     }
     messages
 }
@@ -961,8 +970,13 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
                 None if rp.no_tool_streak == 1 => Some(json!("required")),
                 None => None,
             };
-            let messages =
-                turn_messages(rp.messages, &tools, forced.is_some(), rp.same_tool_streak);
+            let messages = turn_messages(
+                rp.messages,
+                &tools,
+                forced.is_some(),
+                rp.same_tool_streak,
+                &language,
+            );
             let req = ChatRequest {
                 messages,
                 tools,
@@ -1566,48 +1580,67 @@ mod tests {
             super::super::tools::function_spec("web_scrape", "d", json!({"type": "object"})),
             submit_report_spec(),
         ];
-        let m = turn_messages(base.clone(), &tools, false, 0);
+        let m = turn_messages(base.clone(), &tools, false, 0, "en");
         assert_eq!(m.len(), 2);
         let sys = m[0]["content"].as_str().unwrap();
-        assert!(sys.starts_with(Profile::Research.system_prompt()));
+        assert!(sys.starts_with("Write everything the reader sees in English"));
+        assert!(sys.contains(Profile::Research.system_prompt()));
         assert!(
             sys.ends_with(&tools_note(&tools)) && sys.contains("`web_scrape`, `submit_report`"),
             "{sys}"
         );
-        let w = turn_messages(base.clone(), &[submit_report_spec()], true, 0);
-        assert_eq!(w.last().unwrap()["content"], WRITE_NOW);
+        let w = turn_messages(base.clone(), &[submit_report_spec()], true, 0, "pl");
+        let write = w.last().unwrap()["content"].as_str().unwrap();
+        assert!(write.starts_with(WRITE_NOW), "{write}");
+        assert!(
+            write.contains("Write everything the reader sees in Polish"),
+            "{write}"
+        );
         assert!(!w[0]["content"].as_str().unwrap().contains("`web_scrape`,"));
-        let n = turn_messages(base.clone(), &tools, false, SAME_TOOL_NUDGE);
-        assert_eq!(n.last().unwrap()["content"], NUDGE_SYNTHESIS);
+        let n = turn_messages(base.clone(), &tools, false, SAME_TOOL_NUDGE, "en");
+        let nudge = n.last().unwrap()["content"].as_str().unwrap();
+        assert!(nudge.starts_with(NUDGE_SYNTHESIS), "{nudge}");
+        assert!(
+            nudge.contains("Write everything the reader sees in English"),
+            "{nudge}"
+        );
         assert_eq!(
-            turn_messages(base, &tools, false, SAME_TOOL_NUDGE - 1).len(),
+            turn_messages(base, &tools, false, SAME_TOOL_NUDGE - 1, "en").len(),
             2
         );
     }
 
     #[test]
-    fn the_system_message_carries_the_jobs_language() {
+    fn the_system_message_and_the_question_carry_the_jobs_language() {
         let english = replay(Profile::Research, "en", "Q", &[]);
         let sys = english.messages[0]["content"].as_str().unwrap();
-        assert!(sys.starts_with(Profile::Research.system_prompt()));
         assert!(
-            sys.contains(
+            sys.starts_with(
                 "Write everything the reader sees in English, regardless of the language of the \
                  question or the sources."
             ),
             "{sys}"
         );
+        assert!(sys.contains(Profile::Research.system_prompt()), "{sys}");
         assert!(
             sys.contains("Keep quotations from sources verbatim"),
             "{sys}"
         );
+        let question = english.messages[1]["content"].as_str().unwrap();
+        assert!(question.starts_with("Q\n\n"), "{question}");
+        assert!(
+            question.contains("Write everything the reader sees in English"),
+            "{question}"
+        );
         let polish = replay(Profile::Legal, "pl", "Q", &[]);
         let sys = polish.messages[0]["content"].as_str().unwrap();
-        assert!(sys.starts_with(Profile::Legal.system_prompt()));
         assert!(
-            sys.contains("Write everything the reader sees in Polish, regardless of the language"),
+            sys.starts_with(
+                "Write everything the reader sees in Polish, regardless of the language"
+            ),
             "{sys}"
         );
+        assert!(sys.contains(Profile::Legal.system_prompt()), "{sys}");
     }
 
     #[test]

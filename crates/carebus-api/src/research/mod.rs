@@ -81,13 +81,15 @@ impl Profile {
             Self::Legal => prompts::LEGAL_SYSTEM,
         }
     }
-    /// The base prompt plus the job's language directive (English when it chose none). Quotations from
-    /// sources stay verbatim: the verifier matches them against the tool results.
+    /// The job's language directive (English when it chose none) followed by the profile's base prompt.
+    /// The directive comes first because the model follows a leading rule even when the question and the
+    /// sources are in another language. Quotations stay verbatim: the verifier matches them against the
+    /// tool results.
     pub fn system_prompt_for(self, language: &str) -> String {
         format!(
             "{}\n\n{}",
-            self.system_prompt(),
-            carebus::language::report_directive(Some(language))
+            carebus::language::report_directive(Some(language)),
+            self.system_prompt()
         )
     }
 }
