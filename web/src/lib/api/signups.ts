@@ -2,21 +2,13 @@
 // src/routes/signups.rs (`item`, `step_json`, `list`) and signup/store.rs `Approval`; every route answers 503
 // `signup_not_configured` while the feature is off. Pure helpers only, so the onboarding page logic is unit tested
 // directly (tests/unit/signups.test.ts).
+import { LANGUAGES, LANGUAGE_NAMES, type Language } from '$lib/languages';
 import { ApiError } from './client';
 
-/** signup/mod.rs `SIGNUP_LOCALES`: the languages the set-password email ships in. */
-export const SIGNUP_LOCALES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
-export type SignupLocale = (typeof SIGNUP_LOCALES)[number];
-export const LOCALE_NAMES: Record<SignupLocale, string> = {
-	ar: 'Arabic',
-	de: 'German',
-	en: 'English',
-	es: 'Spanish',
-	fr: 'French',
-	he: 'Hebrew',
-	nl: 'Dutch',
-	pl: 'Polish',
-};
+/** signup/mod.rs `SIGNUP_LOCALES`: the languages the set-password email ships in (one product language list). */
+export const SIGNUP_LOCALES = LANGUAGES;
+export type SignupLocale = Language;
+export const LOCALE_NAMES: Record<SignupLocale, string> = LANGUAGE_NAMES;
 
 export type SignupStatus = 'pending' | 'approved' | 'rejected' | 'removed';
 export type StepStatus = 'pending' | 'ok' | 'failed' | 'skipped';

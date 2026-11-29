@@ -20,14 +20,16 @@ use crate::error::{ApiError, ApiResult};
 
 /// The job settings a base and an override may carry. `starters` is the live console's prompt list (one per
 /// line, job-owned); `demo_customer` names the demo record the console acts as, and its absence means the job
-/// has no demo customer (the console opens a visitor conversation instead).
-pub const JOB_SETTINGS: [&str; 6] = [
+/// has no demo customer (the console opens a visitor conversation instead); `language` is the language the
+/// assistant answers and writes in (one of `carebus::language::LANGUAGES`), English when absent.
+pub const JOB_SETTINGS: [&str; 7] = [
     "preamble",
     "actor",
     "stance",
     "max_tokens",
     "starters",
     "demo_customer",
+    "language",
 ];
 
 /// The objects a tenant can refine; `as_str` is the `object` of a refinement request and of a release conflict.

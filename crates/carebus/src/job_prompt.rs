@@ -1,6 +1,7 @@
 //! The `faq.ask` job persona: carebus-api's effective job settings (actor, stance, preamble,
-//! max_tokens) for one scope. The worker sends them to strata_rag `/api/ask` as `instructions`
-//! and the answer budget, so the answer keeps the job's voice while strata_rag generates it.
+//! max_tokens, language) for one scope. The worker sends them to strata_rag `/api/ask` as
+//! `instructions` and the answer budget, so the answer keeps the job's voice — in the language the
+//! tenant chose, English when it chose none — while strata_rag generates it.
 
 use std::time::Duration;
 
@@ -33,6 +34,9 @@ pub struct JobSettings {
     /// A string because that is what the settings surface stores; parsed and clamped here.
     #[serde(default)]
     pub max_tokens: Option<String>,
+    /// The language the answer is written in (one of [`crate::language::LANGUAGES`]); absent = English.
+    #[serde(default)]
+    pub language: Option<String>,
 }
 
 impl JobSettings {
@@ -44,8 +48,8 @@ impl JobSettings {
             .clamp(MIN_ANSWER_TOKENS, MAX_ANSWER_TOKENS)
     }
 
-    /// The job's persona: the actor line, the stance and the preamble — no citation rules
-    /// (strata_rag owns those).
+    /// The job's persona and answer language: the actor line, the stance, the preamble, then the
+    /// language directive (English when the job sets none) — no citation rules (strata_rag owns those).
     pub fn instructions(&self) -> String {
         let mut parts = Vec::new();
         if !self.actor.trim().is_empty() {
@@ -57,6 +61,7 @@ impl JobSettings {
         if !self.preamble.trim().is_empty() {
             parts.push(self.preamble.trim().to_string());
         }
+        parts.push(crate::language::answer_directive(self.language.as_deref()));
         parts.join("\n\n")
     }
 }
@@ -158,27 +163,54 @@ mod tests {
             actor: "the nonagentic.ai website assistant".into(),
             stance: "Be direct and helpful; hand work to George.".into(),
             max_tokens: Some("512".into()),
+            language: None,
         }
     }
 
     #[test]
-    fn the_instructions_are_the_persona_without_the_citation_rules() {
+    fn the_instructions_are_the_persona_and_the_answer_language() {
         assert_eq!(
             settings().instructions(),
             "You are the nonagentic.ai website assistant.\n\n\
              Be direct and helpful; hand work to George.\n\n\
-             We are the nonagentic.ai website host."
+             We are the nonagentic.ai website host.\n\n\
+             Answer in English, regardless of the language of the question."
         );
-        assert_eq!(JobSettings::default().instructions(), "");
         assert_eq!(
             JobSettings {
                 stance: "  ".into(),
                 actor: String::new(),
                 preamble: "Only the preamble.".into(),
                 max_tokens: None,
+                language: None,
             }
             .instructions(),
-            "Only the preamble."
+            "Only the preamble.\n\nAnswer in English, regardless of the language of the question."
+        );
+    }
+
+    #[test]
+    fn an_unset_language_answers_in_english() {
+        assert_eq!(
+            JobSettings::default().instructions(),
+            "Answer in English, regardless of the language of the question."
+        );
+        let polish = JobSettings {
+            language: Some("pl".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            polish.instructions(),
+            "Answer in Polish, regardless of the language of the question."
+        );
+        // A stored value the settings write would refuse still reads as a supported language.
+        let unknown = JobSettings {
+            language: Some("xx".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            unknown.instructions(),
+            "Answer in English, regardless of the language of the question."
         );
     }
 

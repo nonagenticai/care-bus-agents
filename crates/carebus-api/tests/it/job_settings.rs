@@ -55,6 +55,61 @@ async fn a_service_token_reads_the_effective_settings_and_the_reply_is_no_store(
 }
 
 #[tokio::test]
+async fn the_answer_language_is_the_jobs_setting() {
+    use tower::ServiceExt;
+
+    let e = crate::common::env("job-settings-language").await;
+    let (status, body) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": "pl"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let resp = e
+        .app
+        .clone()
+        .oneshot(req("svc-test-token", input(crate::common::BOOT_JOB)))
+        .await
+        .expect("router is infallible");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .expect("the body");
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["settings"]["language"], "pl");
+
+    // Hiding it reads as null: the worker then adds the English directive.
+    let (status, body) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": null}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let resp = e
+        .app
+        .clone()
+        .oneshot(req("svc-test-token", input(crate::common::BOOT_JOB)))
+        .await
+        .expect("router is infallible");
+    let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20)
+        .await
+        .expect("the body");
+    let body: Value = serde_json::from_slice(&bytes).expect("json");
+    assert!(body["settings"]["language"].is_null(), "{body}");
+}
+
+#[tokio::test]
 async fn only_a_service_token_and_a_known_job_are_accepted() {
     let e = crate::common::env("job-settings-auth").await;
 

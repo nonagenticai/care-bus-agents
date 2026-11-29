@@ -93,11 +93,31 @@ async fn write(
         ));
     };
     secrets::reject_secret_fields(&raw, &[])?;
+    // The values as they will be stored. `language` is closed: a supported code, lowercased. Every other
+    // string setting is free text; `null` hides the base value.
+    let mut values: Vec<(&String, Option<String>)> = Vec::with_capacity(obj.len());
     for (k, v) in obj {
         setting_key(k)?;
         match v {
-            Value::Null => {}
-            Value::String(t) if !t.trim().is_empty() && t.chars().count() <= 4000 => {}
+            Value::Null => values.push((k, None)),
+            Value::String(t) if !t.trim().is_empty() && t.chars().count() <= 4000 => {
+                let stored = if k.as_str() == "language" {
+                    let code = t.trim().to_lowercase();
+                    if !carebus::language::is_supported(&code) {
+                        return Err(ApiError::BadRequest(
+                            "invalid_setting",
+                            format!(
+                                "language must be one of {}.",
+                                carebus::language::codes().join(", ")
+                            ),
+                        ));
+                    }
+                    code
+                } else {
+                    t.clone()
+                };
+                values.push((k, Some(stored)));
+            }
             _ => {
                 return Err(ApiError::BadRequest(
                     "invalid_body",
@@ -111,8 +131,8 @@ async fn write(
     let mut tx = ctx.begin(&s.db).await?;
     // FOR UPDATE, not the refinements' FOR SHARE: this write updates the job row itself.
     lock_job(&mut tx, ctx.job_id).await?;
-    for (k, v) in obj {
-        refine::set_setting(&mut tx, k, v.as_str()).await?;
+    for (k, value) in &values {
+        refine::set_setting(&mut tx, k, value.as_deref()).await?;
         refine::resolve_conflicts(
             &mut tx,
             ObjectKind::JobSetting,

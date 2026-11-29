@@ -264,7 +264,7 @@ async fn faq_ask_carries_the_job_persona_and_answer_budget() {
     let (url, seen) = context_stub(
         StatusCode::OK,
         json!({
-            "settings": {"preamble": "Site host.", "actor": "the site host", "stance": "Be warm.", "max_tokens": "512"},
+            "settings": {"preamble": "Site host.", "actor": "the site host", "stance": "Be warm.", "max_tokens": "512", "language": "pl"},
         }),
     )
     .await;
@@ -283,7 +283,8 @@ async fn faq_ask_carries_the_job_persona_and_answer_budget() {
         sent[0].arguments,
         json!({
             "question": "q",
-            "instructions": "You are the site host.\n\nBe warm.\n\nSite host.",
+            "instructions": "You are the site host.\n\nBe warm.\n\nSite host.\n\n\
+                 Answer in Polish, regardless of the language of the question.",
             "max_tokens": 512,
         })
     );

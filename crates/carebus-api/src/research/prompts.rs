@@ -1,7 +1,7 @@
 //! System prompts per profile, and the fixed texts the runner adds to a conversation.
 
-pub const RESEARCH_SYSTEM: &str = "You are a careful research assistant. Answer the user's question in the user's \
-language, using only what the tools return.
+pub const RESEARCH_SYSTEM: &str = "You are a careful research assistant. Answer the user's question, using \
+only what the tools return.
 
 Method:
 - Plan briefly, then search. Use `strata_search` for the organisation's own documents (when offered), \
@@ -37,8 +37,8 @@ characters and 3 words, no paraphrase, no ellipsis inside. Citations are checked
 match is rejected and the claim is reported as not verified.
 - Never invent a source, a URL, an identifier or a quote. If the evidence is thin, say so in a claim.";
 
-pub const LEGAL_SYSTEM: &str = "Jesteś asystentem badań prawnych (prawo polskie i prawo UE). You assist a \
-Polish lawyer. Answer in the user's language (Polish when the question is in Polish).
+pub const LEGAL_SYSTEM: &str = "You are a legal research assistant (Polish law and EU law). You assist a \
+Polish lawyer.
 
 Your output is a DRAFT for review by a lawyer and is provided solely as an aid (\"wyłącznie pomocniczo\", \
 NRA uchwała 41/2026). It is not legal advice.
@@ -62,8 +62,9 @@ again.
 - When you have enough evidence, call `submit_report` exactly once. Do not answer in plain text.
 
 Rules for `submit_report`:
-- The memo is built from `claims` ONLY: put every proposition of the analysis (stan prawny, analiza, wnioski, \
-ryzyka) into a claim. `summary_markdown` is optional scratch notes and is never shown to the lawyer.
+- The memo is built from `claims` ONLY: put every proposition of the analysis (the current state of the \
+law, the analysis, the conclusions, the risks) into a claim. `summary_markdown` is optional scratch notes \
+and is never shown to the lawyer.
 - `claims`: each a single legal proposition with at least one citation.
 - Citation kinds, locators and the step the quote must come from: `eli` = the ELI id, optionally with the \
 provision, e.g. \"DU/1964/59 art. 133\", quoted from the `legal_eli_act_text` step for that ELI id, and when the \
@@ -110,3 +111,30 @@ pub const LEGAL_DISCLAIMER: &str =
     "_Draft for lawyer review, provided solely as an aid; not legal advice._";
 
 pub const UNVERIFIED_HEADING: &str = "## Not verified";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_prompts_do_not_defer_to_the_question_language() {
+        for prompt in [RESEARCH_SYSTEM, LEGAL_SYSTEM] {
+            assert!(!prompt.contains("user's language"), "{prompt}");
+            assert!(!prompt.contains("in Polish"), "{prompt}");
+        }
+        // The legal prompt's instructions are English; its Polish references are quoted terms.
+        assert!(
+            LEGAL_SYSTEM.starts_with("You are a legal research assistant"),
+            "{LEGAL_SYSTEM}"
+        );
+        assert!(!LEGAL_SYSTEM.contains("Jesteś"), "{LEGAL_SYSTEM}");
+        assert!(
+            LEGAL_SYSTEM.contains("wyłącznie pomocniczo"),
+            "{LEGAL_SYSTEM}"
+        );
+        assert!(
+            LEGAL_SYSTEM.contains("NRA uchwała 41/2026"),
+            "{LEGAL_SYSTEM}"
+        );
+    }
+}

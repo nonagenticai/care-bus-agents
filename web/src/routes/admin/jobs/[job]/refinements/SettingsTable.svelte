@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
+	import { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_NAMES, languageName } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
 	import { fmtValue } from '$lib/refinements';
 	import type { JobSettingsView } from '$lib/api/types';
@@ -9,7 +10,7 @@
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 
 	/** routes::settings::setting_key: the job settings a release and a tenant may set. */
-	const KEYS = ['preamble', 'actor', 'stance', 'starters'] as const;
+	const KEYS = ['preamble', 'actor', 'stance', 'starters', 'language'] as const;
 	const settings = new Resource<JobSettingsView>(
 		() => api().jobSettings(),
 		() => false,
@@ -54,6 +55,8 @@
 							<td class="mono" data-label="Setting">
 								{k}{#if k === 'starters'}<span class="muted">
 										one prompt per line; the live console shows them
+									</span>{:else if k === 'language'}<span class="muted">
+										the language the assistant answers in; English when unset
 									</span>{/if}
 							</td>
 							<td data-label="Base (release)">{fmtValue(v.base[k])}</td>
@@ -71,6 +74,21 @@
 											: 'Uses the base'}
 										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}></textarea>
+								{:else if k === 'language'}
+									<select
+										class="input"
+										aria-label={`Your ${k}`}
+										disabled={!canWrite || busy}
+										value={drafts[k] ??
+											(has(v.override, k)
+												? (v.override[k] ?? DEFAULT_LANGUAGE)
+												: (v.effective[k] ?? DEFAULT_LANGUAGE))}
+										onchange={(e) => (drafts[k] = e.currentTarget.value)}
+									>
+										{#each LANGUAGES as code (code)}
+											<option value={code}>{LANGUAGE_NAMES[code]}</option>
+										{/each}
+									</select>
 								{:else}
 									<input
 										class="input"
@@ -86,7 +104,13 @@
 									/>
 								{/if}
 							</td>
-							<td data-label="Effective">{fmtValue(v.effective[k])}</td>
+							<td data-label="Effective">
+								{k === 'language'
+									? v.effective[k]
+										? languageName(v.effective[k])
+										: 'English (default)'
+									: fmtValue(v.effective[k])}
+							</td>
 							<td class="r" data-label="">
 								<button
 									class="btn sm primary"

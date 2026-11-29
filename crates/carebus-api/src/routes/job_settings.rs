@@ -1,5 +1,5 @@
 //! `POST /api/internal/job-settings {tenant_id, job}` — the effective job settings a `faq.ask`
-//! carries to strata_rag (actor, stance, preamble, max_tokens). Service token only, as the
+//! carries to strata_rag (actor, stance, preamble, max_tokens, language). Service token only, as the
 //! faq-scope route. The values are per-tenant configuration, so the response is `no-store`.
 
 use axum::http::{HeaderValue, header};
@@ -60,6 +60,8 @@ async fn job_settings(
         "actor": effective.get("actor").and_then(Value::as_str).unwrap_or_default(),
         "stance": effective.get("stance").and_then(Value::as_str).unwrap_or_default(),
         "max_tokens": effective.get("max_tokens").and_then(Value::as_str),
+        // Absent = English; the worker turns it into the answer-language directive.
+        "language": effective.get("language").and_then(Value::as_str),
     });
     let mut resp = Json(json!({"settings": settings})).into_response();
     resp.headers_mut()

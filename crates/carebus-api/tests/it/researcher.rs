@@ -28,13 +28,15 @@ const WEB_TEXT: &str = "Strona kancelarii. Termin wynosi 14 dni od doręczenia."
 /// (message count, tool_choice, names of the tools offered) per model call.
 type Seen = Vec<(usize, Option<Value>, Vec<String>)>;
 
-/// A scripted model: replies in order; records (message count, tool_choice, tools offered) of every call.
+/// A scripted model: replies in order; records (message count, tool_choice, tools offered) of every call,
+/// and each call's first (system) message.
 #[derive(Clone, Default)]
 struct Script {
     replies: Arc<Mutex<VecDeque<Value>>>,
     seen: Arc<Mutex<Seen>>,
     /// The `X-Actor-Id` each model call's endpoint carries.
     actors: Arc<Mutex<Vec<Option<Uuid>>>>,
+    systems: Arc<Mutex<Vec<String>>>,
 }
 
 impl Script {
@@ -43,16 +45,27 @@ impl Script {
             replies: Arc::new(Mutex::new(replies.into())),
             seen: Arc::default(),
             actors: Arc::default(),
+            systems: Arc::default(),
         }
     }
     fn seen(&self) -> Seen {
         self.seen.lock().unwrap().clone()
+    }
+    fn systems(&self) -> Vec<String> {
+        self.systems.lock().unwrap().clone()
     }
 }
 
 impl Llm for Script {
     async fn chat(&self, ep: &LlmEndpoint, req: &ChatRequest) -> Result<ChatReply, LlmError> {
         self.actors.lock().unwrap().push(ep.actor);
+        self.systems.lock().unwrap().push(
+            req.messages
+                .first()
+                .and_then(|m| m["content"].as_str())
+                .unwrap_or_default()
+                .to_string(),
+        );
         self.seen.lock().unwrap().push((
             req.messages.len(),
             req.tool_choice.clone(),
@@ -1161,6 +1174,52 @@ async fn tenant_llm_settings_are_isolated_per_tenant() {
     .unwrap_err()
     .to_string();
     assert!(e.contains("row-level security"), "{e}");
+}
+
+#[tokio::test]
+async fn a_run_writes_in_the_jobs_language() {
+    let d = db("research_language").await;
+
+    // No `language` setting: every model turn carries the English directive.
+    insert_run(&d, json!({})).await;
+    let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
+    let r = runner(&d, "w-lang", script.clone(), Arc::new(Fakes::default()));
+    let s = r.claim_once().await.unwrap().expect("claimable");
+    let (_tx, rx) = watch::channel(false);
+    assert_eq!(r.process(s, &rx).await.unwrap(), Outcome::Done);
+    let systems = script.systems();
+    assert!(!systems.is_empty());
+    assert!(
+        systems
+            .iter()
+            .all(|sys| sys.contains("Write everything the reader sees in English")),
+        "{systems:?}"
+    );
+
+    // The tenant sets Polish on its job: the next run's system message follows it.
+    sqlx::query(
+        "UPDATE jobs SET settings_override = settings_override || jsonb_build_object('language', \
+         jsonb_build_object('value', 'pl', 'base_hash', NULL)) WHERE tenant_id = $1 AND id = $2",
+    )
+    .bind(d.tenant)
+    .bind(d.job)
+    .execute(&d.owner)
+    .await
+    .unwrap();
+    let run = insert_run(&d, json!({})).await;
+    let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
+    let r = runner(&d, "w-lang-pl", script.clone(), Arc::new(Fakes::default()));
+    let s = r.claim_once().await.unwrap().expect("claimable");
+    assert_eq!(s.run, run);
+    assert_eq!(r.process(s, &rx).await.unwrap(), Outcome::Done);
+    let systems = script.systems();
+    assert!(!systems.is_empty());
+    assert!(
+        systems
+            .iter()
+            .all(|sys| sys.contains("Write everything the reader sees in Polish")),
+        "{systems:?}"
+    );
 }
 
 #[tokio::test]
