@@ -1181,7 +1181,7 @@ async fn a_job_without_a_demo_customer_starts_as_a_visitor() {
     // profile is looked up.
     let e = crate::common::env("conv-visitor").await;
     sqlx::query(
-        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1, 'website_chat', 'Website chat')",
+        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1::uuid, 'website_chat', 'Website chat')",
     )
     .bind(crate::common::BOOT_TENANT)
     .execute(&e.owner)
