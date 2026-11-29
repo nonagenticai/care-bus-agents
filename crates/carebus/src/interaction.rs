@@ -229,6 +229,16 @@ fn find_order_id(t: &str, start: &StartData) -> Option<String> {
     })
 }
 
+/// The message itself fills a space's `question` slot when the qualifier left it out: the customer who
+/// typed "How long does a refund take?" must not be asked "What's your question?". The keyword rules
+/// already do this for `faq` ([`RuleQualifier`]); a model may name the request type and omit the
+/// free-text field. An extracted question is never overwritten.
+fn fill_question(required: &[String], slots: &mut Slots, text: &str) {
+    if slots.get("question").is_none() && required.iter().any(|field| field == "question") {
+        slots.set("question", text);
+    }
+}
+
 const PREAMBLE: &str = "You are the intake step of a customer-care desk. From the customer's latest \
 message, the draft request so far and the customer's recent records, extract the request type (one of \
 `request_types`) and any of its `fields` the message provides, each under its field name. Use order ids \
@@ -558,6 +568,7 @@ impl<Q: Qualifier> Interaction<Q> {
                     answer = Some(Turn::Unclear(self.unclear()));
                 }
                 Some(space) => {
+                    fill_question(&space.required, &mut d.slots, text);
                     if let Some(first) = d.slots.missing(&space.required).first() {
                         d.awaiting = Some((*first).to_string());
                         answer = Some(Turn::Ask(self.question(first)));
@@ -1287,6 +1298,34 @@ mod tests {
                 ex.slots.get("reason")
             ),
             (Some("return"), Some("ORD-58213"), None)
+        );
+    }
+
+    #[test]
+    fn the_message_fills_a_missing_question_slot_but_never_overwrites_one() {
+        let faq = SpaceCatalog::bootstrap()
+            .by_request_type("faq")
+            .expect("the bootstrap faq space")
+            .required
+            .clone();
+        let mut slots = Slots::default();
+        fill_question(&faq, &mut slots, "How long does a refund take?");
+        assert_eq!(slots.get("question"), Some("How long does a refund take?"));
+
+        let mut extracted = Slots::of(&[("question", "the model's question")]);
+        fill_question(&faq, &mut extracted, "the message");
+        assert_eq!(extracted.get("question"), Some("the model's question"));
+
+        let ret = SpaceCatalog::bootstrap()
+            .by_request_type("return")
+            .expect("the bootstrap return space")
+            .required
+            .clone();
+        let mut other = Slots::default();
+        fill_question(&ret, &mut other, "the message");
+        assert!(
+            other.is_empty(),
+            "only a space with a question field is filled"
         );
     }
 

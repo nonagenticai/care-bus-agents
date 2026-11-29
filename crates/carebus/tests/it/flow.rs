@@ -8,11 +8,13 @@ use std::time::{Duration, Instant};
 
 use carebus::bus::{Bus, Envelope};
 use carebus::domain::{
-    AREAS, Outcome, REQUEST_QUALIFIED, REQUEST_RESOLVED, RequestType, Resolution, StaticProcedures,
-    TOOL_CALL, TOOL_RESPONSE, ToolResponse, WORK_FAILED, WORK_SUCCEEDED,
+    AREAS, Outcome, QualifiedRequest, REQUEST_QUALIFIED, REQUEST_RESOLVED, RequestType, Resolution,
+    Slots, StaticProcedures, TOOL_CALL, TOOL_RESPONSE, ToolResponse, WORK_FAILED, WORK_SUCCEEDED,
 };
 use carebus::executor::ToolExecutor;
-use carebus::interaction::{Interaction, RuleQualifier, Turn};
+use carebus::interaction::{
+    Draft, Extraction, Interaction, Qualifier, RuleQualifier, StartData, Turn,
+};
 use carebus::mcp::FakeMcp;
 use carebus::orchestrator::Orchestrator;
 use carebus::spaces::{ContextSpace, SpaceCatalog};
@@ -133,6 +135,42 @@ async fn say(
     text: &str,
 ) -> Turn {
     agent.handle(draft, text).await.unwrap()
+}
+
+/// A model that names the FAQ but leaves its free-text slot empty, as the live qualifier did for
+/// "How long does a refund take?"; the interaction must use the customer's own words.
+struct FaqWithoutQuestion;
+
+impl Qualifier for FaqWithoutQuestion {
+    async fn extract(
+        &self,
+        _text: &str,
+        _draft: Option<&Draft>,
+        _start: &StartData,
+        _spaces: &SpaceCatalog,
+    ) -> anyhow::Result<Extraction> {
+        Ok(Extraction {
+            request_type: Some("faq".into()),
+            slots: Slots::default(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_model_faq_without_a_question_publishes_the_message_as_the_question() {
+    let b = crate::common::bus("faq-question").await;
+    let agent = Interaction::new(b.clone(), FaqWithoutQuestion);
+    let mut draft = None;
+    let text = "How long does a refund take?";
+    let turn = agent.handle(&mut draft, text).await.unwrap();
+    assert!(matches!(&turn, Turn::Published(_)), "{turn:?}");
+    let got = crate::common::entries(&b, &b.streams.customer("faq")).await;
+    let envelope = got
+        .iter()
+        .find(|e| e.event() == Some(REQUEST_QUALIFIED))
+        .expect("the interaction published a qualified faq request");
+    let req: QualifiedRequest = serde_json::from_value(envelope.payload.clone()).unwrap();
+    assert_eq!(req.slots.get("question"), Some(text));
 }
 
 #[tokio::test]
