@@ -37,6 +37,8 @@ struct Script {
     /// The `X-Actor-Id` each model call's endpoint carries.
     actors: Arc<Mutex<Vec<Option<Uuid>>>>,
     systems: Arc<Mutex<Vec<String>>>,
+    /// The first user message of every call (the question with its language rule).
+    users: Arc<Mutex<Vec<String>>>,
 }
 
 impl Script {
@@ -46,6 +48,7 @@ impl Script {
             seen: Arc::default(),
             actors: Arc::default(),
             systems: Arc::default(),
+            users: Arc::default(),
         }
     }
     fn seen(&self) -> Seen {
@@ -53,6 +56,9 @@ impl Script {
     }
     fn systems(&self) -> Vec<String> {
         self.systems.lock().unwrap().clone()
+    }
+    fn users(&self) -> Vec<String> {
+        self.users.lock().unwrap().clone()
     }
 }
 
@@ -66,6 +72,12 @@ impl Llm for Script {
                 .unwrap_or_default()
                 .to_string(),
         );
+        if let Some(user) = req.messages.iter().find(|m| m["role"] == "user") {
+            self.users
+                .lock()
+                .unwrap()
+                .push(user["content"].as_str().unwrap_or_default().to_string());
+        }
         self.seen.lock().unwrap().push((
             req.messages.len(),
             req.tool_choice.clone(),
@@ -1195,6 +1207,14 @@ async fn a_run_writes_in_the_jobs_language() {
             .all(|sys| sys.contains("Write everything the reader sees in English")),
         "{systems:?}"
     );
+    let users = script.users();
+    assert!(!users.is_empty());
+    assert!(
+        users
+            .iter()
+            .all(|user| user.contains("Write everything the reader sees in English")),
+        "{users:?}"
+    );
 
     // The tenant sets Polish on its job: the next run's system message follows it.
     sqlx::query(
@@ -1219,6 +1239,14 @@ async fn a_run_writes_in_the_jobs_language() {
             .iter()
             .all(|sys| sys.contains("Write everything the reader sees in Polish")),
         "{systems:?}"
+    );
+    let users = script.users();
+    assert!(!users.is_empty());
+    assert!(
+        users
+            .iter()
+            .all(|user| user.contains("Write everything the reader sees in Polish")),
+        "{users:?}"
     );
 }
 
