@@ -18,8 +18,17 @@ use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
 
-/// The job settings a base and an override may carry.
-pub const JOB_SETTINGS: [&str; 4] = ["preamble", "actor", "stance", "max_tokens"];
+/// The job settings a base and an override may carry. `starters` is the live console's prompt list (one per
+/// line, job-owned); `demo_customer` names the demo record the console acts as, and its absence means the job
+/// has no demo customer (the console opens a visitor conversation instead).
+pub const JOB_SETTINGS: [&str; 6] = [
+    "preamble",
+    "actor",
+    "stance",
+    "max_tokens",
+    "starters",
+    "demo_customer",
+];
 
 /// The objects a tenant can refine; `as_str` is the `object` of a refinement request and of a release conflict.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

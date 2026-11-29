@@ -1153,3 +1153,54 @@ async fn start_still_succeeds_with_null_profile_when_the_lookup_fails() {
         assert!(c["customer_tier"].is_null(), "{label}: {c}");
     }
 }
+
+#[tokio::test]
+async fn the_demo_job_keeps_its_demo_customer() {
+    // The bootstrap job's settings carry `demo_customer` (migration 0039), so a console conversation acts as
+    // that record even when demo-backends is not configured.
+    let e = crate::common::env("conv-demo-customer").await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(c["customer_id"], "C-10482");
+}
+
+#[tokio::test]
+async fn a_job_without_a_demo_customer_starts_as_a_visitor() {
+    // A job created without `demo_customer` (the website's `website_chat`, and every other non-retail job)
+    // must not adopt the bootstrap demo record: the conversation belongs to a fresh visitor and no demo
+    // profile is looked up.
+    let e = crate::common::env("conv-visitor").await;
+    sqlx::query(
+        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1, 'website_chat', 'Website chat')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .execute(&e.owner)
+    .await
+    .expect("insert the website job");
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            "/api/jobs/website_chat/conversations",
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let customer = c["customer_id"].as_str().expect("customer id");
+    assert!(customer.starts_with("visitor-"), "{customer}");
+    assert!(c["customer_name"].is_null(), "{c}");
+    assert!(c["customer_tier"].is_null(), "{c}");
+}

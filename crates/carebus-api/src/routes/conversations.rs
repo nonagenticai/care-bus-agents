@@ -18,6 +18,7 @@ use uuid::Uuid;
 use crate::{
     chat_q::AnyQualifier,
     error::{ApiError, ApiJson, ApiPath, ApiResult},
+    routes::settings,
     state::AppState,
     tenancy::{HumanMember, JobCtx, JobMember, begin_scoped},
 };
@@ -67,8 +68,14 @@ impl Conv {
     }
 }
 
-/// The customer every console (and Telegram) conversation acts as, unless configured otherwise.
+/// The customer a Telegram conversation acts as when its channel names none, and the demo customer the
+/// bootstrap job's settings carry. A job without `demo_customer` opens a visitor conversation instead.
 pub const DEMO_CUSTOMER: &str = "C-10482";
+
+/// A conversation nobody is a record of: the job has no `demo_customer`, so it acts as a fresh visitor.
+pub(crate) fn visitor_customer() -> String {
+    format!("visitor-{}", Uuid::new_v4().simple())
+}
 
 /// A new conversation in `bus`'s scope for `customer`; returns its id.
 pub(crate) async fn new_conversation(bus: &Bus, customer: &str) -> ApiResult<String> {
@@ -87,14 +94,29 @@ async fn create(
     JobMember(ctx): JobMember,
     State(s): State<AppState>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
+    // The job owns the console's demo identity. Without one (a website or other non-retail job) the
+    // conversation is a visitor's: no demo record is read and no other tenant's profile is shown.
+    let demo_customer = {
+        let mut tx = ctx.begin(&s.db).await?;
+        let view = settings::view(&mut tx, ctx.job_id).await?;
+        view["effective"]["demo_customer"]
+            .as_str()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+    };
+    let customer = demo_customer.clone().unwrap_or_else(visitor_customer);
     let bus = s.bus.scoped(&ctx.scope());
-    let id = new_conversation(&bus, DEMO_CUSTOMER).await?;
-    let (name, tier) = customer_profile(&s, DEMO_CUSTOMER).await;
+    let id = new_conversation(&bus, &customer).await?;
+    let (name, tier) = match &demo_customer {
+        Some(c) => customer_profile(&s, c).await,
+        None => (None, None),
+    };
     Ok((
         StatusCode::CREATED,
         Json(json!({
             "conversation_id": id,
-            "customer_id": DEMO_CUSTOMER,
+            "customer_id": customer,
             "customer_name": name,
             "customer_tier": tier,
         })),

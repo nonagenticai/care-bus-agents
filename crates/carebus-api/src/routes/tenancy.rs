@@ -450,6 +450,12 @@ pub struct JobSettings {
     actor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stance: Option<String>,
+    /// One prompt per line; the live console's starter buttons. Empty or absent: no starters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    starters: Option<String>,
+    /// The demo record the console acts as (e.g. `C-10482`). Absent: the console opens a visitor conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    demo_customer: Option<String>,
 }
 
 /// `settings` seeds the base layer of a NEW job only. On an existing job the base is fixed (seeded by migrations)

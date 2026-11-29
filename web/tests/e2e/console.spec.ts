@@ -10,6 +10,31 @@ async function view(page: Page, name: 'Chat' | 'Activity' | 'Details') {
 	if (await tab.isVisible()) await tab.click();
 }
 
+test("the console offers the job's configured starters", async ({ page }) => {
+	await mockApi(page);
+	await page.goto('/console');
+	await expect(page.getByLabel('Customer message')).toBeAttached();
+	const chips = page.locator('.qchips .qchip');
+	await expect(chips).toHaveCount(5);
+	await expect(chips.first()).toHaveText('Where is my airfryer?');
+	// The demo job configures C-10482, so the header still says so.
+	await expect(page.locator('.cust:not(.note)')).toContainText('demo customer');
+});
+
+test('a job without starters offers no sample-shop prompts', async ({ page }) => {
+	// The website job's shape: no starters and no demo_customer.
+	await mockApi(page, { jobSettings: { base: {}, override: {}, effective: {} } });
+	await page.goto('/console');
+	const input = page.getByLabel('Customer message');
+	await expect(input).toBeAttached();
+	await expect(page.locator('.qchips')).toHaveCount(0);
+	await expect(page.locator('.cust:not(.note)')).not.toContainText('demo customer');
+	// The composer still works: the console is usable without any demo content.
+	await input.fill('Can I get the book?');
+	await input.press('Enter');
+	await expect(page.getByLabel('Customer chat').getByText('Can I get the book?')).toBeVisible();
+});
+
 test('a delivery question shows the reply and the bus messages in the right lanes', async ({ page }) => {
 	await mockApi(page, {
 		override: { '/api/cases/CASE-1': overlay('case'), '/api/conversations/conv-1': overlay('conversation') },
@@ -79,6 +104,9 @@ test('the customer can keep typing while the agent replies; queued messages go o
 	const input = page.getByLabel('Customer message');
 	await input.fill('Where is my airfryer?');
 	await input.press('Enter');
+	// Wait until the first turn is actually in flight: typed any earlier, the follow-ups belong to the
+	// conversation-start batch instead (a different, also valid, interleaving).
+	await expect.poll(() => posts.length).toBe(1);
 	await input.fill('It was order ORD-58790');
 	await input.press('Enter');
 	await input.fill('and it is urgent');
