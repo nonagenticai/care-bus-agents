@@ -63,7 +63,10 @@ const PROOF_ROOT = env('PROOF_ROOT', '/proof/src');
 const WORK_DIR = env('WORK_DIR', '/work');
 const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
 const KNOWN_DEFECTS_FILE = env('KNOWN_DEFECTS_FILE', 'known-generated-defects.json');
-const LATENCY_BUDGET_MS = Number(env('LATENCY_BUDGET_MS', String(45_000)));
+// The acceptance scenarios allow 120 s for a settled answer; the local models are slow by design
+// (owner, 2026-11-29). Record the time, and gate it at the scenario's own bound — a 45 s gate
+// failed the Job on answers the scenario itself calls complete.
+const LATENCY_BUDGET_MS = Number(env('LATENCY_BUDGET_MS', String(120_000)));
 
 // The gating oracle. Every title must be present in the Playwright report and pass.
 const ACCEPTANCE_TITLES = [

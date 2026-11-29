@@ -68,7 +68,8 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   model cannot drift from the shipped `without_citation_markers` /
   `compose_reply` without one of the two sides failing.
 - **Latency**: each acceptance answer's measured time is recorded and gated at
-  45 s.
+  120 s, the same bound the scenarios state. The local models are expected to be
+  slow; raise `LATENCY_BUDGET_MS` deliberately, never to make a red run green.
 
 ## What it does not prove
 
