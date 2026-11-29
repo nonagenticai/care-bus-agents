@@ -727,11 +727,11 @@ pub fn build_report(legal: bool, claims: &[ClaimReport<'_>]) -> String {
     } else {
         RESEARCH_DISCLAIMER
     });
-    out.push_str("\n\n## Ustalenia / Findings\n\n");
+    out.push_str("\n\n## Findings\n\n");
     let mut sources: Vec<String> = vec![];
     let supported: Vec<&ClaimReport> = claims.iter().filter(|c| c.supported()).collect();
     if supported.is_empty() {
-        out.push_str("_Brak zweryfikowanych ustaleń. / No verified findings._\n\n");
+        out.push_str("_No verified findings._\n\n");
     } else {
         for (i, c) in supported.iter().enumerate() {
             let mut refs = vec![];
@@ -745,7 +745,7 @@ pub fn build_report(legal: bool, claims: &[ClaimReport<'_>]) -> String {
                     .map(|t| format!(" — {}", one_line(t)))
                     .unwrap_or_default();
                 let line = format!(
-                    "{} `{}`{title}: „{}”",
+                    "{} `{}`{title}: “{}”",
                     cit.source_kind.as_str(),
                     one_line(&cit.locator),
                     one_line(&cit.quote)
@@ -766,7 +766,7 @@ pub fn build_report(legal: bool, claims: &[ClaimReport<'_>]) -> String {
                 refs.join("")
             ));
         }
-        out.push_str("\n## Źródła / Sources\n\n");
+        out.push_str("\n## Sources\n\n");
         for (i, s) in sources.iter().enumerate() {
             out.push_str(&format!("[{}] {s}\n", i + 1));
         }
@@ -1534,7 +1534,17 @@ mod tests {
         assert!(r.starts_with(LEGAL_REPORT_TITLE), "{r}");
         assert!(r.contains(LEGAL_DISCLAIMER));
         let (top, unverified) = r.split_once(UNVERIFIED_HEADING).expect("section");
-        assert!(top.contains("## Ustalenia / Findings"), "{r}");
+        assert!(top.contains("## Findings"), "{r}");
+        for polish in [
+            "Ustalenia",
+            "Źródła",
+            "Raport",
+            "memorandum",
+            "Wygenerowano",
+            "pomocniczo",
+        ] {
+            assert!(!r.contains(polish), "report carries {polish}: {r}");
+        }
         assert!(top.contains("1. Teza poparta. [1]"), "{r}");
         assert!(top.contains("[1] eli `DU/1964/59 art. 133`"), "{r}");
         assert!(!top.contains("Teza niepoparta"), "{r}");
@@ -1549,6 +1559,29 @@ mod tests {
         assert!(!plain.contains(UNVERIFIED_HEADING) && !plain.contains("pomocniczo"));
         let none = build_report(false, &claims[1..]);
         assert!(none.contains("No verified findings") && none.contains(UNVERIFIED_HEADING));
+    }
+
+    #[test]
+    fn report_scaffolding_is_english() {
+        let ok = Verdict::new(VerifyStatus::Verified, json!({}));
+        let c = cit(SourceKind::Web, "https://x.example", "quoted", Some(1));
+        let claims = [ClaimReport {
+            text: "A finding.",
+            citations: vec![(&c, &ok)],
+        }];
+        for legal in [true, false] {
+            let r = build_report(legal, &claims);
+            assert!(r.contains("## Findings") && r.contains("## Sources"), "{r}");
+            for polish in [
+                "Ustalenia",
+                "Źródła",
+                "Raport",
+                "memorandum",
+                "Wygenerowano",
+            ] {
+                assert!(!r.contains(polish), "report carries {polish}: {r}");
+            }
+        }
     }
 
     /// The one-citation path and the prepared path agree on every fixture: web, literature, strata, a legal

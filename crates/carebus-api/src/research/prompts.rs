@@ -96,18 +96,17 @@ claims quoting the tool results above verbatim and naming their steps. Report wh
 where it is thin, a claim saying so, cited to the closest result you have.";
 
 /// Title of the final memo of a `legal` run.
-pub const LEGAL_REPORT_TITLE: &str = "# Projekt memorandum / Draft legal memo";
+pub const LEGAL_REPORT_TITLE: &str = "# Draft legal memo";
 
 /// Title of the final report of a `research` run.
-pub const RESEARCH_REPORT_TITLE: &str = "# Raport z badania / Research report";
+pub const RESEARCH_REPORT_TITLE: &str = "# Research report";
 
 /// Under the title of a `research` report.
-pub const RESEARCH_DISCLAIMER: &str = "_Wygenerowano automatycznie wyłącznie z ustaleń popartych zweryfikowanymi \
-cytatami; sprawdź źródła przed użyciem. / Generated automatically from findings backed by verified quotes only; \
+pub const RESEARCH_DISCLAIMER: &str = "_Generated automatically from findings backed by verified quotes only; \
 check the sources before relying on it._";
 
 /// Under the title of a `legal` memo, whatever the model wrote.
-pub const LEGAL_DISCLAIMER: &str = "_Projekt do weryfikacji przez prawnika — wygenerowany wyłącznie pomocniczo; \
-nie stanowi porady prawnej. / Draft for lawyer review, provided solely as an aid; not legal advice._";
+pub const LEGAL_DISCLAIMER: &str =
+    "_Draft for lawyer review, provided solely as an aid; not legal advice._";
 
-pub const UNVERIFIED_HEADING: &str = "## Nie zweryfikowano / Not verified";
+pub const UNVERIFIED_HEADING: &str = "## Not verified";
