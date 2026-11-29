@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { ICON } from '../icons';
-	import { PENDING_LABEL, formatTime, initials, type LineStatus } from '../looks';
+	import { formatTime, initials, type LineStatus } from '../looks';
+	import { t, type ChatKey } from '../messages';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
 		lines,
 		typing,
 		agentName,
+		lang,
 		customerName,
 		text = $bindable(),
 		locked,
@@ -18,10 +20,10 @@
 
 <div class="sk-host" data-look="slack">
 	<div class="sk">
-		<section class="sk-main" aria-label="Conversation with {agentName}">
+		<section class="sk-main" aria-label={t(lang, 'shell_conversation_aria', { agent: agentName })}>
 			<header class="sk-head">
 				<div class="sk-title"><span class="sk-hash" aria-hidden="true">#</span> support</div>
-				<div class="sk-topic">Ask the care team anything about your orders</div>
+				<div class="sk-topic">{t(lang, 'shell_slack_topic')}</div>
 			</header>
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
 			<div
@@ -34,12 +36,12 @@
 			>
 				<div class="sk-intro">
 					<div class="sk-intro-hash" aria-hidden="true">#</div>
-					<h3>This is the start of #support</h3>
-					<p>Messages here go to {agentName}, the care team's interaction agent.</p>
+					<h3>{t(lang, 'shell_slack_intro_title')}</h3>
+					<p>{t(lang, 'shell_slack_intro_body', { agent: agentName })}</p>
 				</div>
 				{#each lines as m (m.key)}
 					{#if m.role === 'system'}
-						<div class="sk-sys" data-testid="chat-message" data-role="system">{m.text}</div>
+						<div class="sk-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
 						{@const you = m.role === 'customer'}
 						<div
@@ -55,12 +57,12 @@
 							<div class="sk-line-body">
 								<div class="sk-line-head">
 									<span class="sk-sender">{you ? customerName : agentName}</span>
-									{#if m.at !== null}<time class="sk-ts">{formatTime(m.at)}</time>{/if}
+									{#if m.at !== null}<time class="sk-ts">{formatTime(m.at, lang)}</time>{/if}
 									{#if unsent(m.status)}<span class="sk-state">
-											{PENDING_LABEL[m.status as keyof typeof PENDING_LABEL]}
+											{t(lang, ('pending_' + m.status) as ChatKey)}
 										</span>{/if}
 								</div>
-								<div class="sk-text">{m.text}</div>
+								<div class="sk-text" dir="auto">{m.text}</div>
 							</div>
 						</div>
 					{/if}
@@ -70,12 +72,15 @@
 						<div class="sk-ava" aria-hidden="true">{initials(agentName)}</div>
 						<div class="sk-line-body">
 							<div class="sk-line-head"><span class="sk-sender">{agentName}</span></div>
-							<div class="sk-typing"><i></i><i></i><i></i> is typing…</div>
+							<div class="sk-typing">
+								<i></i><i></i><i></i>
+								{t(lang, 'shell_typing_short')}
+							</div>
 						</div>
 					</div>
 				{/if}
 			</div>
-			<div class="sk-sr" role="status">{typing ? `${agentName} is typing…` : ''}</div>
+			<div class="sk-sr" role="status">{typing ? t(lang, 'shell_typing', { agent: agentName }) : ''}</div>
 			{#if notice}<div class="sk-notice">{@render notice()}</div>{/if}
 			<form
 				class="sk-compose"
@@ -87,12 +92,18 @@
 				<textarea
 					bind:value={text}
 					rows="1"
-					placeholder="Message #support"
-					aria-label="Message"
+					dir="auto"
+					placeholder={t(lang, 'shell_compose_slack')}
+					aria-label={t(lang, 'shell_message_aria')}
 					onkeydown={(e) => enterSends(e, onsend)}></textarea>
 				<div class="sk-foot">
-					<span class="sk-hint">Enter to send · Shift+Enter for a new line</span>
-					<button class="sk-send" type="submit" disabled={locked || !text.trim()} aria-label="Send">
+					<span class="sk-hint">{t(lang, 'shell_send_hint')}</span>
+					<button
+						class="sk-send"
+						type="submit"
+						disabled={locked || !text.trim()}
+						aria-label={t(lang, 'shell_send_aria')}
+					>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.send} /></svg>
 					</button>
 				</div>

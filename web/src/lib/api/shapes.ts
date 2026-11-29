@@ -562,7 +562,13 @@ export const FIXTURES: Record<string, Spec> = {
 		values: { status: ['success', 'failure'] },
 	},
 	conversation: {
-		keys: k<T.Conversation>()({ conversation_id: true, customer_id: true, messages: true, case_ids: true }),
+		keys: k<T.Conversation>()({
+			conversation_id: true,
+			customer_id: true,
+			messages: true,
+			case_ids: true,
+			language: 'optional-null',
+		}),
 		nested: { messages: CHAT },
 		values: { 'messages.role': ROLES },
 	},

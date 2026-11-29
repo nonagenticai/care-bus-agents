@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { ICON } from '../icons';
-	import { PENDING_LABEL, formatTime, initials, type LineStatus } from '../looks';
+	import { formatTime, initials } from '../looks';
+	import { t, type ChatKey } from '../messages';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
 		lines,
 		typing,
 		agentName,
+		lang,
 		customerName,
 		text = $bindable(),
 		locked,
@@ -14,24 +16,24 @@
 		notice,
 	}: ShellProps = $props();
 	/** Read ticks: one grey tick while sending, two grey once stored, two blue once the agent has answered. */
-	const TICK: Record<LineStatus, { icon: string; label: string }> = {
-		read: { icon: ICON.checks, label: 'Read' },
-		sent: { icon: ICON.checks, label: 'Delivered' },
-		sending: { icon: ICON.check, label: 'Sending' },
-		queued: { icon: ICON.clock, label: 'Queued' },
-		failed: { icon: ICON.alert, label: 'Not sent' },
-		unknown: { icon: ICON.alert, label: 'Outcome unknown' },
-	};
+	const TICK = $derived({
+		read: { icon: ICON.checks, label: t(lang, 'tick_read') },
+		sent: { icon: ICON.checks, label: t(lang, 'tick_delivered') },
+		sending: { icon: ICON.check, label: t(lang, 'tick_sending') },
+		queued: { icon: ICON.clock, label: t(lang, 'tick_queued') },
+		failed: { icon: ICON.alert, label: t(lang, 'tick_not_sent') },
+		unknown: { icon: ICON.alert, label: t(lang, 'tick_unknown') },
+	});
 </script>
 
 <div class="wa-host" data-look="whatsapp">
 	<div class="wa">
-		<section class="wa-conv" aria-label="Conversation with {agentName}">
+		<section class="wa-conv" aria-label={t(lang, 'shell_conversation_aria', { agent: agentName })}>
 			<header class="wa-head">
 				<div class="wa-ava sm" aria-hidden="true">{initials(agentName)}</div>
 				<div class="wa-head-meta">
 					<span class="wa-head-name">{agentName}</span>
-					<span class="wa-head-sub">{typing ? 'typing…' : 'online'}</span>
+					<span class="wa-head-sub">{typing ? t(lang, 'shell_typing_wa') : t(lang, 'shell_online_wa')}</span>
 				</div>
 				<svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.search} /></svg>
 				<svg class="wa-ic" viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.more} /></svg>
@@ -47,11 +49,11 @@
 			>
 				<div class="wa-banner">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.lock} /></svg>
-					Replies come from the care team's agents. Your messages are kept with your case.
+					{t(lang, 'shell_wa_banner')}
 				</div>
 				{#each lines as m (m.key)}
 					{#if m.role === 'system'}
-						<div class="wa-sys" data-testid="chat-message" data-role="system">{m.text}</div>
+						<div class="wa-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
 						{@const you = m.role === 'customer'}
 						<div
@@ -64,10 +66,12 @@
 						>
 							<div class="wa-bubble">
 								<span class="wa-sr">{you ? customerName : agentName}:</span>
-								<span class="wa-txt">{m.text}</span>
+								<span class="wa-txt" dir="auto">{m.text}</span>
 								<span class="wa-stamp">
-									{#if m.at !== null}<time>{formatTime(m.at)}</time>{:else if m.status !== 'sending'}<span>
-											{PENDING_LABEL[m.status as keyof typeof PENDING_LABEL]}
+									{#if m.at !== null}<time>
+											{formatTime(m.at, lang)}
+										</time>{:else if m.status === 'queued' || m.status === 'failed' || m.status === 'unknown'}<span>
+											{t(lang, ('pending_' + m.status) as ChatKey)}
 										</span>{/if}
 									{#if you}
 										<span
@@ -91,7 +95,7 @@
 					</div>
 				{/if}
 			</div>
-			<div class="wa-sr" role="status">{typing ? `${agentName} is typing…` : ''}</div>
+			<div class="wa-sr" role="status">{typing ? t(lang, 'shell_typing', { agent: agentName }) : ''}</div>
 			{#if notice}<div class="wa-notice">{@render notice()}</div>{/if}
 			<form
 				class="wa-compose"
@@ -103,10 +107,16 @@
 				<textarea
 					bind:value={text}
 					rows="1"
-					placeholder="Type a message"
-					aria-label="Message"
+					dir="auto"
+					placeholder={t(lang, 'shell_compose')}
+					aria-label={t(lang, 'shell_message_aria')}
 					onkeydown={(e) => enterSends(e, onsend)}></textarea>
-				<button class="wa-send" type="submit" disabled={locked || !text.trim()} aria-label="Send">
+				<button
+					class="wa-send"
+					type="submit"
+					disabled={locked || !text.trim()}
+					aria-label={t(lang, 'shell_send_aria')}
+				>
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.send} /></svg>
 				</button>
 			</form>

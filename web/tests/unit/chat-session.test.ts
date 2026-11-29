@@ -17,6 +17,8 @@ function fakeServer() {
 		log,
 		posts: [] as string[],
 		starts: 0,
+		/** The language both replies report; undefined = an older server that sends none. */
+		language: undefined as string | null | undefined,
 		feeds: [] as { h: FeedHandlers; started: boolean; stopped: boolean }[],
 		reply: (text: string): MessageTurn | Promise<MessageTurn> => {
 			log.push({ conversation_id: 'conv-1', role: 'customer', text, at_ms: ++at });
@@ -28,13 +30,20 @@ function fakeServer() {
 			customer_id: 'C-1',
 			messages: [...log],
 			case_ids: [],
+			language: s.language,
 		})),
 		api: null as unknown as SessionApi,
 	};
 	s.api = {
 		startConversation: async () => {
 			s.starts++;
-			return { conversation_id: 'conv-1', customer_id: 'C-1', customer_name: 'Anna', customer_tier: 'Gold' };
+			return {
+				conversation_id: 'conv-1',
+				customer_id: 'C-1',
+				customer_name: 'Anna',
+				customer_tier: 'Gold',
+				language: s.language,
+			};
 		},
 		sendMessage: async (_id: string, text: string) => {
 			s.posts.push(text);
@@ -84,6 +93,31 @@ describe('ChatSession', () => {
 		expect(s.feeds[0]!.started).toBe(true);
 		expect(s.feeds[0]!.h.url).toContain('conversation_id=conv-1');
 		expect(sessionStorage.getItem(KEY)).toBe('conv-1');
+	});
+
+	it('the session keeps the conversation language', async () => {
+		// A new conversation: the POST reply carries the job's effective language.
+		const s = fakeServer();
+		s.language = 'pl';
+		const c = session(s);
+		expect(await c.start()).toBe(true);
+		expect(c.language).toBe('pl');
+
+		// A resumed conversation: GET /api/conversations/{id} carries it.
+		sessionStorage.setItem(KEY, 'conv-1');
+		const t = fakeServer();
+		t.language = 'de';
+		const d = session(t);
+		expect(await d.start()).toBe(true);
+		expect(t.starts).toBe(0);
+		expect(d.language).toBe('de');
+
+		// An older server that sends no language reads as English.
+		sessionStorage.clear();
+		const u = fakeServer();
+		const e = session(u);
+		expect(await e.start()).toBe(true);
+		expect(e.language).toBe('en');
 	});
 
 	it('sends a message and settles once the reply is in the log (200)', async () => {
