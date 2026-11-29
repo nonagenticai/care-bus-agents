@@ -11,7 +11,6 @@ use carebus::domain::{
     Outcome, REQUEST_RESOLVED, RequestType, Resolution, WORK_FAILED, WORK_REQUESTED, WorkRequest,
 };
 use carebus::gates::{DEFAULT_HANDOFF, GateClient};
-use carebus::interaction::{Interaction, RuleQualifier};
 use carebus::spaces::{ContextSpace, SpaceCatalog};
 use carebus::worker::Worker;
 use serde_json::{Value, json};
@@ -190,7 +189,7 @@ async fn an_unreachable_api_blocks_a_side_effect_tool() {
 /// Runs the reply consumer with `gates` and returns the first reply to a resolved delivery case.
 async fn reply_with(test: &str, gates: GateClient, case: &str) -> (carebus::Bus, String) {
     let bus = bus(test).await;
-    let agent = Arc::new(Interaction::new(bus.clone(), RuleQualifier).with_gates(Some(gates)));
+    let agent = Arc::new(crate::common::interaction(bus.clone()).with_gates(Some(gates)));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let task = tokio::spawn(async move {
         agent

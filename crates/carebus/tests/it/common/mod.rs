@@ -56,6 +56,16 @@ pub fn demo_start_data() -> carebus::interaction::StartData {
     }
 }
 
+/// An interaction with the demo records, as the old compiled default had. Test-only: production
+/// carebus-api sets start data from the tenant's backend for each conversation.
+pub fn interaction(
+    bus: Bus,
+) -> carebus::interaction::Interaction<carebus::interaction::RuleQualifier> {
+    let mut a = carebus::interaction::Interaction::new(bus, carebus::interaction::RuleQualifier);
+    a.start = demo_start_data();
+    a
+}
+
 /// The root (unscoped) bus under a fresh per-test environment prefix: only the scope registry.
 pub async fn root(test: &str) -> Bus {
     let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6391".into());

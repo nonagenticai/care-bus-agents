@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use carebus::bus::{Bus, ConsumeOptions, Envelope};
-use carebus::interaction::{Interaction, RuleQualifier, Turn};
+use carebus::interaction::Turn;
 use carebus::spaces::SpaceCatalog;
 
 use crate::common::{DelayProxy, delay_proxy, scope_a};
@@ -131,7 +131,7 @@ async fn perf_case_latency() {
         SpaceCatalog::bootstrap(),
     )
     .await;
-    let agent = Arc::new(Interaction::new(harness.bus.clone(), RuleQualifier));
+    let agent = Arc::new(crate::common::interaction(harness.bus.clone()));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let replies = agent.clone();
     let replies_task = tokio::spawn(async move {
