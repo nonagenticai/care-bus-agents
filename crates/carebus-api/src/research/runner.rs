@@ -338,9 +338,9 @@ fn ran(s: &StepRow) -> bool {
     s.status != "denied" && !s.request["arguments"].is_string()
 }
 
-pub fn replay(profile: Profile, question: &str, steps: &[StepRow]) -> Replay {
+pub fn replay(profile: Profile, language: &str, question: &str, steps: &[StepRow]) -> Replay {
     let mut messages = vec![
-        json!({"role": "system", "content": profile.system_prompt()}),
+        json!({"role": "system", "content": profile.system_prompt_for(language)}),
         json!({"role": "user", "content": question}),
     ];
     let mut current: Vec<ToolCall> = vec![];
@@ -834,6 +834,9 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
         let Some(profile) = Profile::parse(&run.profile) else {
             return self.fail(s, "unknown_profile").await;
         };
+        // The job's answer language (its `language` setting; absent = English), read once per claim so
+        // every model turn replayed for this claim carries the same directive.
+        let language = store::job_language(&self.db, s).await?;
         // The walls are re-checked at every claim, not only when the run was filed: a store walled since for a
         // matter this run may not search stops it before it searches again.
         if let Some(st) = self.walled_store(s, &run).await? {
@@ -881,7 +884,7 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
                 return self.cancelled(s).await;
             }
             let steps = store::load_steps(&self.db, s).await?;
-            let rp = replay(profile, &run.question, &steps);
+            let rp = replay(profile, &language, &run.question, &steps);
             if let Some(call) = rp.pending.first() {
                 match self.tool_step(s, &ctx, &rp, call, &budget).await? {
                     Step::Written => {}
@@ -1299,7 +1302,7 @@ mod tests {
             json!({"ok": true, "text": "waiting for MCP task t-1", "task_id": "t-1", "waiting": true}),
         );
         let steps = vec![model(0, &calls, false), waiting.clone()];
-        let rp = replay(Profile::Research, "q", &steps);
+        let rp = replay(Profile::Research, "en", "q", &steps);
         assert!(
             rp.pending.is_empty(),
             "the call has its step: not executed again"
@@ -1310,7 +1313,12 @@ mod tests {
         done.response = Some(
             json!({"ok": true, "text": "the task result", "truncated": false, "task_id": "t-1"}),
         );
-        let rp = replay(Profile::Research, "q", &[model(0, &calls, false), done]);
+        let rp = replay(
+            Profile::Research,
+            "en",
+            "q",
+            &[model(0, &calls, false), done],
+        );
         assert!(rp.pending.is_empty());
         let last = rp.messages.last().unwrap();
         assert_eq!(last["role"], "tool");
@@ -1321,7 +1329,12 @@ mod tests {
         failed.response = Some(
             json!({"ok": false, "text": "task cancelled", "truncated": false, "task_id": "t-1"}),
         );
-        let rp = replay(Profile::Research, "q", &[model(0, &calls, false), failed]);
+        let rp = replay(
+            Profile::Research,
+            "en",
+            "q",
+            &[model(0, &calls, false), failed],
+        );
         assert!(rp.pending.is_empty());
         assert_eq!(
             rp.messages.last().unwrap()["content"],
@@ -1391,7 +1404,7 @@ mod tests {
             tool_with(3, "b", "web_scrape", u("agb"), "error"),
             tool_with(4, "c", "web_scrape", u("x"), "ok"),
         ];
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(
             r.done_calls.get(&call_key("web_scrape", &u("faq"))),
             Some(&1)
@@ -1441,14 +1454,14 @@ mod tests {
             model(2, &[("b", "web_scrape", "{not json")], false),
             bad(3, "b"),
         ];
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(r.stalled_turns, 2, "the call never reached the tool");
         assert_eq!(r.tool_calls, 1);
         // a call that ran and failed is progress
         let mut more = steps.to_vec();
         more.push(model(4, &[("c", "web_scrape", "{}")], false));
         more.push(tool(5, "c", "web_scrape", "error"));
-        assert_eq!(replay(Profile::Research, "Q", &more).stalled_turns, 0);
+        assert_eq!(replay(Profile::Research, "en", "Q", &more).stalled_turns, 0);
     }
 
     #[test]
@@ -1458,13 +1471,13 @@ mod tests {
             tool(1, "a", "web_search", "denied"),
             model(2, &[], false),
         ];
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(r.stalled_turns, 1);
         assert_eq!(r.no_tool_streak, 1);
         let mut more = steps.to_vec();
         more.push(model(3, &[("b", "web_scrape", "{}")], false));
         more.push(tool(4, "b", "web_scrape", "denied"));
-        let r = replay(Profile::Research, "Q", &more);
+        let r = replay(Profile::Research, "en", "Q", &more);
         assert_eq!(
             r.stalled_turns, 2,
             "neither reset nor counted by the turn in between"
@@ -1480,21 +1493,21 @@ mod tests {
             model(2, &[("b", "web_scrape", "{}")], false),
             tool(3, "b", "web_scrape", "denied"),
         ];
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(r.stalled_turns, 2);
         assert_eq!(next_turn(&r, false), Turn::Research);
         let mut more = steps.to_vec();
         more.push(model(4, &[("c", "web_scrape", "{}")], false));
         // an unanswered turn is not judged yet
-        assert_eq!(replay(Profile::Research, "Q", &more).stalled_turns, 2);
+        assert_eq!(replay(Profile::Research, "en", "Q", &more).stalled_turns, 2);
         more.push(tool(5, "c", "web_scrape", "denied"));
-        let r = replay(Profile::Research, "Q", &more);
+        let r = replay(Profile::Research, "en", "Q", &more);
         assert_eq!(r.stalled_turns, 3);
         assert_eq!(next_turn(&r, false), Turn::Write("no_progress".into()));
         // one executed call ends the stall
         more.push(model(6, &[("d", "web_scrape", "{}")], false));
         more.push(tool(7, "d", "web_scrape", "ok"));
-        assert_eq!(replay(Profile::Research, "Q", &more).stalled_turns, 0);
+        assert_eq!(replay(Profile::Research, "en", "Q", &more).stalled_turns, 0);
     }
 
     #[test]
@@ -1521,20 +1534,20 @@ mod tests {
             model(0, &[("a", "web_scrape", "{}")], false),
             tool(1, "a", "web_scrape", "ok"),
         ];
-        let r = replay(Profile::Research, "Q", &research);
+        let r = replay(Profile::Research, "en", "Q", &research);
         assert_eq!(next_turn(&r, false), Turn::Research);
         assert_eq!(next_turn(&r, true), Turn::Write("budget_exhausted".into()));
         // first write turn: the model called a research tool anyway (refused), so it gets another
         let mut steps = research.to_vec();
         steps.push(model(2, &[("b", "web_scrape", "{}")], true));
         steps.push(tool(3, "b", "web_scrape", "denied"));
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(r.forced_turns, 1);
         assert_eq!(next_turn(&r, true), Turn::Write("budget_exhausted".into()));
         // second write turn: a rejected report; no write turns left
         steps.push(model(4, &[("c", SUBMIT_REPORT, "{}")], true));
         steps.push(tool(5, "c", SUBMIT_REPORT, "error"));
-        let r = replay(Profile::Research, "Q", &steps);
+        let r = replay(Profile::Research, "en", "Q", &steps);
         assert_eq!(r.forced_turns, WRITE_TURNS);
         match next_turn(&r, true) {
             Turn::Fail(m) => assert!(
@@ -1548,7 +1561,7 @@ mod tests {
 
     #[test]
     fn the_system_prompt_names_the_tools_actually_sent() {
-        let base = replay(Profile::Research, "Q", &[]).messages;
+        let base = replay(Profile::Research, "en", "Q", &[]).messages;
         let tools = [
             super::super::tools::function_spec("web_scrape", "d", json!({"type": "object"})),
             submit_report_spec(),
@@ -1569,6 +1582,31 @@ mod tests {
         assert_eq!(
             turn_messages(base, &tools, false, SAME_TOOL_NUDGE - 1).len(),
             2
+        );
+    }
+
+    #[test]
+    fn the_system_message_carries_the_jobs_language() {
+        let english = replay(Profile::Research, "en", "Q", &[]);
+        let sys = english.messages[0]["content"].as_str().unwrap();
+        assert!(sys.starts_with(Profile::Research.system_prompt()));
+        assert!(
+            sys.contains(
+                "Write everything the reader sees in English, regardless of the language of the \
+                 question or the sources."
+            ),
+            "{sys}"
+        );
+        assert!(
+            sys.contains("Keep quotations from sources verbatim"),
+            "{sys}"
+        );
+        let polish = replay(Profile::Legal, "pl", "Q", &[]);
+        let sys = polish.messages[0]["content"].as_str().unwrap();
+        assert!(sys.starts_with(Profile::Legal.system_prompt()));
+        assert!(
+            sys.contains("Write everything the reader sees in Polish, regardless of the language"),
+            "{sys}"
         );
     }
 
@@ -1619,7 +1657,7 @@ mod tests {
             ),
             tool(1, "a", "web_scrape", "ok"),
         ];
-        let r = replay(Profile::Research, "Q?", &steps);
+        let r = replay(Profile::Research, "en", "Q?", &steps);
         assert_eq!(r.next_ordinal, 2);
         assert_eq!(r.model_turns, 1);
         assert_eq!(r.tool_calls, 1);
@@ -1634,14 +1672,15 @@ mod tests {
     #[test]
     fn replay_counts_no_tool_turns_and_forced_turns() {
         let steps = [model(0, &[], false), model(1, &[], false)];
-        let r = replay(Profile::Legal, "Q", &steps);
+        let r = replay(Profile::Legal, "en", "Q", &steps);
         assert_eq!(r.no_tool_streak, 2);
         // each tool-less turn is followed by the nudge
         assert_eq!(r.messages.len(), 6);
-        let r = replay(Profile::Legal, "Q", &[model(0, &[], true)]);
+        let r = replay(Profile::Legal, "en", "Q", &[model(0, &[], true)]);
         assert_eq!(r.last_forced.as_deref(), Some("budget_exhausted"));
         let r = replay(
             Profile::Legal,
+            "en",
             "Q",
             &[
                 model(0, &[("a", "x", "{}")], false),

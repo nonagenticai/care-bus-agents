@@ -94,6 +94,20 @@ pub async fn external_llm_allowed(db: &PgPool, tenant: Uuid) -> Result<bool> {
     Ok(allowed)
 }
 
+/// The job's answer language: its effective `language` setting (the tenant's override over the release's
+/// base), read under the job's RLS scope. Absent or unknown reads as English.
+pub async fn job_language(db: &PgPool, s: RunScope) -> Result<String> {
+    let mut tx = begin_scoped(db, s.tenant, Some(s.job)).await?;
+    let view = crate::routes::settings::view(&mut tx, s.job)
+        .await
+        .map_err(|e| anyhow::anyhow!("job settings unreadable: {e}"))?;
+    let language = view
+        .get("effective")
+        .and_then(|effective| effective.get("language"))
+        .and_then(Value::as_str);
+    Ok(carebus::language::normalise(language).to_string())
+}
+
 /// What a lease renewal reads back.
 #[derive(Debug, sqlx::FromRow)]
 pub struct Heartbeat {

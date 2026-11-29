@@ -601,6 +601,55 @@ async fn starters_and_demo_customer_are_job_settings() {
 }
 
 #[tokio::test]
+async fn an_unsupported_language_is_refused() {
+    // `language` is the one closed job setting: a supported code is stored lowercased, anything else is
+    // refused and the stored value is left alone.
+    let e = crate::common::env("refine-language").await;
+    let a = crate::common::admin();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&a),
+            json!({"language": " PL "}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, g) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/settings"), Some(&crate::common::user())),
+    )
+    .await;
+    assert_eq!(g["effective"]["language"], "pl");
+
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&a),
+            json!({"language": "xx"}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        (s, b["error"]["code"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_setting"))
+    );
+    let (_, g) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/settings"), Some(&a)),
+    )
+    .await;
+    assert_eq!(
+        g["effective"]["language"], "pl",
+        "the refused write changed nothing"
+    );
+}
+
+#[tokio::test]
 async fn connector_put_overrides_a_base_slot_and_test_writes_health_only() {
     let e = crate::common::env("refine-connector").await;
     let owner = crate::common::pool(&e);

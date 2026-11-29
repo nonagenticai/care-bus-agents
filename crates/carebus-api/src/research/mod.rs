@@ -81,6 +81,15 @@ impl Profile {
             Self::Legal => prompts::LEGAL_SYSTEM,
         }
     }
+    /// The base prompt plus the job's language directive (English when it chose none). Quotations from
+    /// sources stay verbatim: the verifier matches them against the tool results.
+    pub fn system_prompt_for(self, language: &str) -> String {
+        format!(
+            "{}\n\n{}",
+            self.system_prompt(),
+            carebus::language::report_directive(Some(language))
+        )
+    }
 }
 
 /// `research_citations.source_kind`.

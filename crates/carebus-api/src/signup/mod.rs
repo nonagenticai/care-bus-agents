@@ -529,6 +529,13 @@ mod tests {
         assert_eq!(normalise_locale(None), None);
     }
 
+    /// The assistant's answer languages (`carebus::language::LANGUAGES`) are the signup email's set: one
+    /// language list for the product, so a language added to one is offered by the other.
+    #[test]
+    fn signup_locales_match_the_answer_languages() {
+        assert_eq!(SIGNUP_LOCALES, carebus::language::codes());
+    }
+
     #[test]
     fn single_line_strips_controls_and_format_characters() {
         assert_eq!(single_line("  Ann\nEvil\r\n Corp  "), "Ann Evil Corp");
