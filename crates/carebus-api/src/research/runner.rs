@@ -1596,12 +1596,20 @@ mod tests {
             write.contains("Write everything the reader sees in Polish"),
             "{write}"
         );
+        assert!(
+            write.ends_with("Keep quotations from sources verbatim in their original language."),
+            "{write}"
+        );
         assert!(!w[0]["content"].as_str().unwrap().contains("`web_scrape`,"));
         let n = turn_messages(base.clone(), &tools, false, SAME_TOOL_NUDGE, "en");
         let nudge = n.last().unwrap()["content"].as_str().unwrap();
         assert!(nudge.starts_with(NUDGE_SYNTHESIS), "{nudge}");
         assert!(
             nudge.contains("Write everything the reader sees in English"),
+            "{nudge}"
+        );
+        assert!(
+            nudge.ends_with("Keep quotations from sources verbatim in their original language."),
             "{nudge}"
         );
         assert_eq!(
@@ -1630,6 +1638,10 @@ mod tests {
         assert!(question.starts_with("Q\n\n"), "{question}");
         assert!(
             question.contains("Write everything the reader sees in English"),
+            "{question}"
+        );
+        assert!(
+            question.ends_with("Keep quotations from sources verbatim in their original language."),
             "{question}"
         );
         let polish = replay(Profile::Legal, "pl", "Q", &[]);
