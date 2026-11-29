@@ -72,7 +72,8 @@ impl Verdict {
         }
     }
 
-    /// The text the customer reads instead: the question's message, else [`DEFAULT_HANDOFF`].
+    /// The text the customer reads instead: the question's message, else [`DEFAULT_HANDOFF`]. English;
+    /// [`Self::text_in`] reads in the job's language.
     pub fn text(&self) -> String {
         self.message
             .as_deref()
@@ -80,6 +81,24 @@ impl Verdict {
             .filter(|m| !m.is_empty())
             .unwrap_or(DEFAULT_HANDOFF)
             .to_string()
+    }
+
+    /// [`Self::text`] in `language`: the question's own message, else the gate's block or handoff
+    /// default from [`crate::messages`].
+    pub fn text_in(&self, language: &str) -> String {
+        if let Some(message) = self
+            .message
+            .as_deref()
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+        {
+            return message.to_string();
+        }
+        let catalog = crate::messages::catalog(language);
+        match self.action.as_deref() {
+            Some("block") => catalog.gate_block.to_string(),
+            _ => catalog.gate_handoff.to_string(),
+        }
     }
 
     /// Why a tool step was stopped, for the step's error (`gate_blocked: …`).
@@ -299,6 +318,32 @@ mod tests {
         let mut m = v("fired", Some("handoff"));
         m.message = Some(" Call us. ".into());
         assert_eq!(m.text(), "Call us.");
+    }
+
+    #[test]
+    fn the_default_text_follows_the_language_and_the_action() {
+        let v = |action: &str| Verdict {
+            outcome: "fired".into(),
+            action: Some(action.into()),
+            ..Verdict::default()
+        };
+        let pl = crate::messages::catalog("pl");
+        assert_eq!(v("handoff").text_in("en"), DEFAULT_HANDOFF);
+        assert_eq!(v("handoff").text_in("pl"), pl.gate_handoff);
+        assert_eq!(v("block").text_in("pl"), pl.gate_block);
+        assert_ne!(v("block").text_in("pl"), v("block").text_in("en"));
+        // Lenient normalisation, as everywhere: a tag's primary subtag decides.
+        assert_eq!(
+            v("block").text_in("de-DE"),
+            crate::messages::catalog("de").gate_block
+        );
+        // The question's own message wins in any language and is not translated.
+        let mut m = v("handoff");
+        m.message = Some(" Zadzwoń do nas. ".into());
+        assert_eq!(m.text_in("pl"), "Zadzwoń do nas.");
+        // English `text()` is unchanged.
+        assert_eq!(v("handoff").text(), DEFAULT_HANDOFF);
+        assert_eq!(m.text(), "Zadzwoń do nas.");
     }
 
     #[test]

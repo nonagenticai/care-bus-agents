@@ -53,13 +53,20 @@ where
     // Response gates (spec 2026-10-18 §3) through carebus-api: CAREBUS_API_URL + CAREBUS_API_TOKEN required unless
     // CAREBUS_GATES=off.
     let gates = carebus::gates::GateClient::from_env()?;
+    // The fixed replies' language (job, then tenant), from carebus-api when configured; a missing
+    // configuration silently means English and a language read never fails a reply.
+    let language = carebus::language_source::ApiLanguage::from_env();
     match mode {
         // Daemon: one reply consumer per registered scope; the supervisor runs until the process ends.
         Mode::Daemon => {
             tracing::info!("interaction daemon: consuming request.resolved per scope");
             run_per_scope(root, "interaction", move |bus, s| {
-                let agent =
-                    make().map(|q| Interaction::new(bus.clone(), q).with_gates(gates.clone()));
+                let language = language.clone();
+                let agent = make().map(|q| {
+                    Interaction::new(bus.clone(), q)
+                        .with_gates(gates.clone())
+                        .with_language_source(language)
+                });
                 let src = spaces.for_scope(&s);
                 let consumer = consumer.clone();
                 async move {
@@ -84,7 +91,8 @@ where
             let agent = Arc::new(
                 Interaction::new(bus.clone(), make()?)
                     .with_spaces(catalog)
-                    .with_gates(gates),
+                    .with_gates(gates)
+                    .with_language_source(language),
             );
             println!("[qualifier: {qualifier}] [scope: {scope}]");
             let a = agent.clone();

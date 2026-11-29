@@ -23,6 +23,7 @@ pub mod identity;
 pub mod interaction;
 pub mod job_prompt;
 pub mod language;
+pub mod language_source;
 pub mod mcp;
 pub mod mcp_http;
 pub mod mcp_tasks;

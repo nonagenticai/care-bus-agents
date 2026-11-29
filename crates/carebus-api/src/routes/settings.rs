@@ -61,10 +61,10 @@ pub(crate) async fn view(conn: &mut PgConnection, job_id: Uuid) -> ApiResult<Val
         }
     }
     // A base `null` (or any non-string) is "no language", not a value: the tenant default fills it too.
-    if !effective.get("language").is_some_and(Value::is_string) {
-        if let Some(language) = tenant_language.as_deref() {
-            effective.insert("language".into(), Value::String(language.to_owned()));
-        }
+    if !effective.get("language").is_some_and(Value::is_string)
+        && let Some(language) = tenant_language.as_deref()
+    {
+        effective.insert("language".into(), Value::String(language.to_owned()));
     }
     Ok(json!({
         "base": base,
