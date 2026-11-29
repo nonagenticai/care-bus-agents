@@ -68,9 +68,20 @@ impl Conv {
     }
 }
 
-/// The customer a Telegram conversation acts as when its channel names none, and the demo customer the
-/// bootstrap job's settings carry. A job without `demo_customer` opens a visitor conversation instead.
-pub const DEMO_CUSTOMER: &str = "C-10482";
+/// The record the console acts as for this job: its effective `demo_customer` setting. That is tenant
+/// data from the job's settings row, never a compiled default; absent means the console opens a visitor
+/// conversation.
+pub(crate) async fn console_customer(
+    conn: &mut sqlx::PgConnection,
+    job_id: Uuid,
+) -> ApiResult<Option<String>> {
+    let view = settings::view(conn, job_id).await?;
+    Ok(view["effective"]["demo_customer"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned))
+}
 
 /// A conversation nobody is a record of: the job has no `demo_customer`, so it acts as a fresh visitor.
 pub(crate) fn visitor_customer() -> String {
@@ -98,12 +109,7 @@ async fn create(
     // conversation is a visitor's: no demo record is read and no other tenant's profile is shown.
     let demo_customer = {
         let mut tx = ctx.begin(&s.db).await?;
-        let view = settings::view(&mut tx, ctx.job_id).await?;
-        view["effective"]["demo_customer"]
-            .as_str()
-            .map(str::trim)
-            .filter(|v| !v.is_empty())
-            .map(str::to_owned)
+        console_customer(&mut tx, ctx.job_id).await?
     };
     let customer = demo_customer.clone().unwrap_or_else(visitor_customer);
     let bus = s.bus.scoped(&ctx.scope());
@@ -167,6 +173,69 @@ async fn customer_profile(s: &AppState, customer: &str) -> (Option<String>, Opti
     (text("name"), text("tier"))
 }
 
+/// The conversation's start records, from the tenant's own backend database. Only a job whose effective
+/// `demo_customer` names this conversation's customer is served (the demo tenant's console); a visitor,
+/// an unconfigured job, or any backend failure gets the empty default. A turn never fails because the
+/// latest records are unavailable.
+async fn start_data_for(cv: &Conv, customer: Option<&str>) -> StartData {
+    let Some(customer) = customer.filter(|c| !c.starts_with("visitor-")) else {
+        return StartData::default();
+    };
+    let configured = {
+        let mut tx = match begin_scoped(&cv.st.db, cv.tenant, Some(cv.job_id)).await {
+            Ok(tx) => tx,
+            Err(e) => {
+                tracing::warn!(tenant = %cv.tenant, error = %e, "reading job settings for start data failed; using none");
+                return StartData::default();
+            }
+        };
+        match console_customer(&mut tx, cv.job_id).await {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(tenant = %cv.tenant, error = %e, "reading job settings for start data failed; using none");
+                return StartData::default();
+            }
+        }
+    };
+    if configured.as_deref() != Some(customer) {
+        return StartData::default();
+    }
+    let path = match crate::upstream::segment(customer, true) {
+        Ok(seg) => format!("/api/customers/{seg}/start-data"),
+        Err(_) => return StartData::default(),
+    };
+    let call = crate::upstream::call(
+        &cv.st.http,
+        "demo-backends",
+        cv.st.cfg.demo_backends_url.as_deref(),
+        crate::upstream::Auth {
+            token: cv.st.cfg.demo_backends_token.as_deref(),
+            ..crate::upstream::Auth::default()
+        },
+        reqwest::Method::GET,
+        &path,
+        None,
+    );
+    match tokio::time::timeout(PROFILE_TIMEOUT, call).await {
+        Ok(Ok(r)) if r.status.is_success() => serde_json::from_value(r.body).unwrap_or_else(|e| {
+            tracing::warn!(customer, error = %e, "demo-backends start data is not in the expected shape; using none");
+            StartData::default()
+        }),
+        Ok(Ok(r)) => {
+            tracing::warn!(customer, status = %r.status, "demo-backends start data rejected; using none");
+            StartData::default()
+        }
+        Ok(Err(e)) => {
+            tracing::warn!(customer, error = %e, "demo-backends start data lookup failed; using none");
+            StartData::default()
+        }
+        Err(_) => {
+            tracing::warn!(customer, "demo-backends start data lookup timed out; using none");
+            StartData::default()
+        }
+    }
+}
+
 async fn exists(bus: &Bus, id: &str) -> ApiResult<()> {
     let e: bool = bus.conn().exists(chat::conv_key(bus, id)).await?;
     if e {
@@ -199,7 +268,7 @@ async fn one(
     let customer: Option<String> = c.hget(chat::conv_key(&bus, &id), "customer_id").await?;
     Ok(Json(json!({
         "conversation_id": id,
-        "customer_id": customer.unwrap_or_else(|| DEMO_CUSTOMER.into()),
+        "customer_id": customer,
         "messages": messages,
         "case_ids": cases,
     })))
@@ -291,6 +360,15 @@ async fn job_id(s: &AppState, scope: &Scope) -> anyhow::Result<Uuid> {
         .fetch_optional(&mut *tx)
         .await?;
     id.ok_or_else(|| anyhow::anyhow!("scope {scope}: the tenant has no such job"))
+}
+
+/// The job's effective console customer for a scope outside a request (the Telegram channel).
+pub(crate) async fn console_customer_for_scope(st: &AppState, scope: &Scope) -> Option<String> {
+    let job_id = job_id(st, scope).await.ok()?;
+    let mut tx = begin_scoped(&st.db, scope.tenant, Some(job_id))
+        .await
+        .ok()?;
+    console_customer(&mut tx, job_id).await.ok().flatten()
 }
 
 /// Drains `scope`'s conversations whose texts wait with no lock holder (the holder's process died, or its lock
@@ -414,6 +492,10 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
             None
         }
     };
+    // The tenant's own records for this conversation, if its job's settings name this customer. A
+    // visitor or an unconfigured job gets none; the qualifier never sees another tenant's data.
+    let customer: Option<String> = c.hget(chat::conv_key(&cv.bus, id), "customer_id").await?;
+    let start = start_data_for(cv, customer.as_deref()).await;
     // The customer event is already logged (accept_customer); `text` may join several of them.
     // Qualified against the job's effective context spaces, read per turn: a space added in a release is a
     // request type the next message can be, without a redeploy.
@@ -427,9 +509,10 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
         job_id: cv.job_id,
         conversation_id: id.to_string(),
     });
-    let agent = Interaction::new(cv.bus.clone(), QualifierRef(qualifier))
+    let mut agent = Interaction::new(cv.bus.clone(), QualifierRef(qualifier))
         .with_spaces(spaces)
         .with_request_gate(gate);
+    agent.start = start;
     // Model usage of this turn into the usage ledger (always) and the billing outbox (only with METERING_EMIT_ENABLED).
     // The platform qualifier's calls carry this tenant (X-Effective-Tenant-Id) so its cost is billed to it; a
     // tenant's own `qualify` provider never gets the header (RigQualifier::with_client).

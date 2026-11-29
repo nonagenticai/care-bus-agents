@@ -261,7 +261,7 @@ export class ChatSession {
 		const api = this.o.api();
 		try {
 			let id = fresh ? null : (this.o.readUrl?.() ?? readValue(this.key));
-			let customerId = '';
+			let customerId: string | null = null;
 			// From POST /api/conversations (the server reads the demo customers table); null on a resume.
 			let profile: { name: string | null; tier: string | null } | null = null;
 			if (id) {
@@ -317,8 +317,8 @@ export class ChatSession {
 			this.feed = (this.o.createFeed ?? ((h) => new EventFeed(h)))(handlers);
 			this.feed.start();
 			// A start whose lookup failed answers nulls: the id alone is shown, no second lookup.
-			if (profile) this.customer = { id: customerId, ...profile };
-			else void this.loadCustomer(customerId, g);
+			if (profile && customerId) this.customer = { id: customerId, ...profile };
+			else if (customerId) void this.loadCustomer(customerId, g);
 			this.o.onStart?.();
 			try {
 				await this.rebuild();

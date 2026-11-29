@@ -38,8 +38,7 @@
 	</div>
 </header>
 <Callout kind="info" title="This is demo data">
-	Every record on these pages is generated. Resetting reseeds the same data from the seed, including customer
-	C-10482 used by the console script.
+	Every record on these pages is demo data stored by demo-backends. Resetting restores its standard data set.
 </Callout>
 
 <div class="grid g4">

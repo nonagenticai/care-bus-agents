@@ -580,6 +580,24 @@ async fn starters_and_demo_customer_are_job_settings() {
     .await;
     assert_eq!(g["effective"]["starters"], "Ask one\nAsk two");
     assert_eq!(g["effective"]["demo_customer"], "C-10482");
+    // Another job of the tenant has its own settings row: nothing is seeded into it.
+    sqlx::query(
+        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1::uuid, 'website_chat', 'Website chat')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .execute(crate::common::pool(&e))
+    .await
+    .expect("insert the website job");
+    let (_, other) = crate::common::send(
+        &e.app,
+        crate::common::get(
+            "/api/jobs/website_chat/settings",
+            Some(&crate::common::user()),
+        ),
+    )
+    .await;
+    assert!(other["effective"].get("starters").is_none(), "{other}");
+    assert!(other["effective"].get("demo_customer").is_none(), "{other}");
 }
 
 #[tokio::test]

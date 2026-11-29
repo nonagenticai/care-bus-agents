@@ -15,7 +15,7 @@ fn boot_bus(e: &crate::common::TestEnv) -> carebus::Bus {
 
 #[tokio::test]
 async fn return_is_held_until_reason_then_published_with_case_link() {
-    let e = crate::common::env("conv").await;
+    let e = crate::common::env_demo("conv").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
@@ -394,7 +394,7 @@ async fn finish_turn_keeps_the_lock_while_texts_wait_and_releases_it_when_empty(
 
 #[tokio::test]
 async fn simultaneous_sends_publish_the_case_at_most_once() {
-    let e = crate::common::env("conv-race").await;
+    let e = crate::common::env_demo("conv-race").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -496,7 +496,7 @@ async fn lock_release_only_deletes_the_holders_own_lock() {
 
 #[tokio::test]
 async fn case_history_carries_the_conversation_id_whichever_side_writes_first() {
-    let e = crate::common::env("conv-hist").await;
+    let e = crate::common::env_demo("conv-hist").await;
     let recorder = carebus_api::recorder::spawn(e.state.clone(), "conv-hist-test".into());
     let t = crate::common::user();
     let (_, c) = crate::common::send(
@@ -613,7 +613,7 @@ async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
 
 #[tokio::test]
 async fn dropping_the_request_mid_handle_releases_the_lock_and_publishes_exactly_once() {
-    let e = crate::common::env_with("conv-cancel", |_| {}).await;
+    let e = crate::common::env_demo("conv-cancel").await;
     let mut state = e.state.clone();
     state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
         carebus_api::chat_q::AnyQualifier::Slow(std::time::Duration::from_millis(400)),
@@ -727,7 +727,7 @@ async fn conversation_awaiting_reason(app: &axum::Router, t: &str) -> String {
 
 #[tokio::test]
 async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
-    let e = crate::common::env("conv-llm-down").await;
+    let e = crate::common::env_demo("conv-llm-down").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -789,7 +789,7 @@ async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
 
 #[tokio::test]
 async fn a_published_turn_answers_published_and_links_even_when_saving_the_draft_fails() {
-    let e = crate::common::env("conv-draft-fail").await;
+    let e = crate::common::env_demo("conv-draft-fail").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -1096,6 +1096,7 @@ async fn start_returns_the_customers_name_and_tier_from_the_demo_customers_table
         c.demo_backends_token = Some("demo-secret".into());
     })
     .await;
+    set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
@@ -1135,6 +1136,7 @@ async fn start_still_succeeds_with_null_profile_when_the_lookup_fails() {
             c.demo_backends_url = url
         })
         .await;
+        set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
         let t = crate::common::user();
         let (s, c) = crate::common::send(
             &e.app,
@@ -1156,9 +1158,10 @@ async fn start_still_succeeds_with_null_profile_when_the_lookup_fails() {
 
 #[tokio::test]
 async fn the_demo_job_keeps_its_demo_customer() {
-    // The bootstrap job's settings carry `demo_customer` (migration 0039), so a console conversation acts as
-    // that record even when demo-backends is not configured.
+    // The demo tenant's job-settings row carries `demo_customer`; the console acts as that record even
+    // when demo-backends is not configured.
     let e = crate::common::env("conv-demo-customer").await;
+    set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
@@ -1174,10 +1177,230 @@ async fn the_demo_job_keeps_its_demo_customer() {
     assert_eq!(c["customer_id"], "C-10482");
 }
 
+/// A demo-backends stand-in for conversation start data: records which customer was asked for and
+/// whether the bearer came along.
+async fn fake_start_data(
+    status: u16,
+    body: serde_json::Value,
+) -> (
+    String,
+    std::sync::Arc<std::sync::Mutex<Vec<(String, bool)>>>,
+) {
+    use axum::{extract::Path, http::HeaderMap, routing::get};
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let app = axum::Router::new().route(
+        "/api/customers/{id}/start-data",
+        get(move |Path(id): Path<String>, h: HeaderMap| {
+            let (log, body) = (log.clone(), body.clone());
+            async move {
+                let bearer = h
+                    .get("authorization")
+                    .is_some_and(|v| v == "Bearer demo-secret");
+                log.lock().unwrap().push((id, bearer));
+                (StatusCode::from_u16(status).unwrap(), axum::Json(body))
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, seen)
+}
+
+/// Write one job setting into the test database, standing in for the demo tenant's settings row.
+async fn set_job_setting(e: &crate::common::TestEnv, job: &str, key: &str, value: &str) {
+    sqlx::query(
+        "UPDATE jobs SET settings = settings || jsonb_build_object($1::text, $2::text) WHERE key = $3",
+    )
+    .bind(key)
+    .bind(value)
+    .bind(job)
+    .execute(&e.owner)
+    .await
+    .expect("set the job setting");
+}
+
 #[tokio::test]
-async fn a_job_without_a_demo_customer_starts_as_a_visitor() {
+async fn the_demo_job_reads_its_start_data_from_demo_backends_db() {
+    // The demo tenant's records live in demo-backends' database; the qualifier must see exactly those
+    // rows, not a compiled copy. "Where is my airfryer?" only qualifies to an order without asking when
+    // the backend's ORD-58790 is present.
+    let (url, seen) = fake_start_data(
+        200,
+        json!({
+            "customer": {"customer_id": "C-10482", "name": "Anna de Vries", "tier": "Gold"},
+            "orders": [{
+                "order_id": "ORD-58790", "customer_id": "C-10482", "placed": "2026-10-11",
+                "item": "Philips Airfryer XXL HD9285", "category": "kitchen", "amount": 229.0,
+                "status": "in_transit", "shipment_id": "SHP-88123", "delivered_on": null
+            }],
+            "payments": []
+        }),
+    )
+    .await;
+    let e = crate::common::env_with("conv-start-data", |c| {
+        c.demo_backends_url = Some(url);
+        c.demo_backends_token = Some("demo-secret".into());
+    })
+    .await;
+    set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(c["customer_id"], "C-10482");
+    let (s, turn) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!(
+                "/conversations/{}/messages",
+                c["conversation_id"].as_str().unwrap()
+            )),
+            Some(&t),
+            json!({"text": "Where is my airfryer?"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{turn}");
+    assert_eq!(
+        turn["turn"], "published",
+        "the backend's order made the delivery request complete: {turn}"
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![("C-10482".to_string(), true)],
+        "one start-data read for the conversation's own customer, with the demo-backends bearer"
+    );
+}
+
+#[tokio::test]
+async fn a_visitor_turn_gets_empty_start_data() {
+    // A job without demo_customer must never call demo-backends: the same question has no order to
+    // infer and the qualifier asks for one. The bootstrap job has the retail spaces, no demo setting.
+    let (url, seen) =
+        fake_start_data(200, json!({"customer": {}, "orders": [], "payments": []})).await;
+    let e = crate::common::env_with("conv-visitor-start", |c| {
+        c.demo_backends_url = Some(url);
+        c.demo_backends_token = Some("demo-secret".into());
+    })
+    .await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let (s, turn) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!(
+                "/conversations/{}/messages",
+                c["conversation_id"].as_str().unwrap()
+            )),
+            Some(&t),
+            json!({"text": "Where is my airfryer?"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{turn}");
+    assert_eq!(
+        turn["turn"], "ask",
+        "no records, so the order is missing: {turn}"
+    );
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "a visitor never calls demo-backends"
+    );
+}
+
+#[tokio::test]
+async fn a_demo_backends_failure_is_empty_start_data() {
+    // The demo customer is configured, but its backend is down: the turn still runs, with no records.
+    let e = crate::common::env_with("conv-start-down", |c| {
+        c.demo_backends_url = Some("http://127.0.0.1:9".into());
+        c.demo_backends_token = Some("demo-secret".into());
+    })
+    .await;
+    set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let (s, turn) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!(
+                "/conversations/{}/messages",
+                c["conversation_id"].as_str().unwrap()
+            )),
+            Some(&t),
+            json!({"text": "Where is my airfryer?"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{turn}");
+    assert_eq!(turn["turn"], "ask", "{turn}");
+}
+
+#[tokio::test]
+async fn no_seeded_demo_content_in_a_new_job() {
+    let e = crate::common::env("conv-no-seed").await;
+    // 0039 seeded the bootstrap job; 0040 removes it, so even the inherited base has no demo keys.
+    let seeded: serde_json::Value =
+        sqlx::query_scalar("SELECT settings FROM jobs WHERE key = 'customer_care_agent'")
+            .fetch_one(crate::common::pool(&e))
+            .await
+            .expect("the bootstrap job's settings");
+    assert!(seeded.get("starters").is_none(), "{seeded}");
+    assert!(seeded.get("demo_customer").is_none(), "{seeded}");
+    sqlx::query(
+        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1::uuid, 'website_chat', 'Website chat')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .execute(&e.owner)
+    .await
+    .expect("insert the website job");
+    let t = crate::common::user();
+    let (s, g) = crate::common::send(
+        &e.app,
+        crate::common::get("/api/jobs/website_chat/settings", Some(&t)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{g}");
+    assert!(g["effective"].get("starters").is_none(), "{g}");
+    assert!(g["effective"].get("demo_customer").is_none(), "{g}");
+}
+
+#[tokio::test]
+async fn a_job_without_a_console_customer_starts_as_a_visitor() {
     // A job created without `demo_customer` (the website's `website_chat`, and every other non-retail job)
-    // must not adopt the bootstrap demo record: the conversation belongs to a fresh visitor and no demo
+    // must not adopt a bootstrap demo record: the conversation belongs to a fresh visitor and no demo
     // profile is looked up.
     let e = crate::common::env("conv-visitor").await;
     sqlx::query(

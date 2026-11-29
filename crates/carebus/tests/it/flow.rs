@@ -138,7 +138,7 @@ async fn say(
 #[tokio::test]
 async fn delivery_status_is_qualified_from_start_data_and_completes() {
     let h = harness("delivery").await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!("should qualify in one turn")
@@ -152,7 +152,7 @@ async fn delivery_status_is_qualified_from_start_data_and_completes() {
 #[tokio::test]
 async fn resolution_comes_back_on_the_departments_customer_bus_and_reaches_the_customer() {
     let h = harness("resolved-path").await;
-    let agent = Arc::new(Interaction::new(h.bus.clone(), RuleQualifier));
+    let agent = Arc::new(crate::common::interaction(h.bus.clone()));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let replies = agent.clone();
     let task = tokio::spawn(async move {
@@ -197,7 +197,7 @@ async fn resolution_comes_back_on_the_departments_customer_bus_and_reaches_the_c
 #[tokio::test]
 async fn faq_answer_reaches_the_customer() {
     let h = harness("faq-reply").await;
-    let agent = Arc::new(Interaction::new(h.bus.clone(), RuleQualifier));
+    let agent = Arc::new(crate::common::interaction(h.bus.clone()));
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let replies = agent.clone();
     let task = tokio::spawn(async move {
@@ -232,7 +232,7 @@ async fn faq_answer_reaches_the_customer() {
 #[tokio::test]
 async fn return_is_held_until_reason_then_creates_one_rma() {
     let h = harness("return").await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     assert!(matches!(
         say(&agent, &mut draft, "I want to return my headphones").await,
@@ -262,7 +262,7 @@ async fn return_is_held_until_reason_then_creates_one_rma() {
 async fn retryable_tool_failure_is_retried_and_case_completes() {
     let h = harness("retry").await;
     h.tools.fail_next("order.get_order");
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!()
@@ -288,7 +288,7 @@ async fn retryable_tool_failure_is_retried_and_case_completes() {
 #[tokio::test]
 async fn old_order_needs_order_number_and_return_window_gate_stops_it() {
     let h = harness("gate").await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     assert!(matches!(
         say(&agent, &mut draft, "I want to return my drill because it is too heavy").await,
@@ -312,7 +312,7 @@ async fn old_order_needs_order_number_and_return_window_gate_stops_it() {
 #[tokio::test]
 async fn duplicate_qualified_message_resolves_once_and_refunds_once() {
     let h = harness("dup").await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "I think I was charged twice").await else {
         panic!()
@@ -501,7 +501,7 @@ async fn duplicate_result_does_not_advance_phase_while_a_sibling_is_open() {
 #[tokio::test]
 async fn tool_calls_round_trip_over_the_tool_bus() {
     let h = harness("toolbus").await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!()
@@ -531,7 +531,7 @@ async fn tool_calls_round_trip_over_the_tool_bus() {
 async fn executor_timeout_is_retried_and_the_case_completes() {
     let h = harness_with("ex-retry", Duration::from_millis(300)).await;
     h.mcp.delay_next("order_get_order", Duration::from_secs(2));
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!()
@@ -702,7 +702,7 @@ async fn procedure_lookup_failure_fails_the_case_with_a_reason() {
 async fn mcp_down_times_out_twice_and_fails_the_case_with_a_safe_reason() {
     let h = harness_with("mcp-down", Duration::from_millis(300)).await;
     h.mcp.delay_all("order_get_order", Duration::from_secs(2));
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!("should qualify")
@@ -754,7 +754,7 @@ async fn permanent_tool_failure_is_reported_as_unavailable_without_internals() {
         "order_get_order",
         "upstream http://demo-backends.test:9931/orders refused",
     );
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier);
+    let agent = crate::common::interaction(h.bus.clone());
     let mut draft = None;
     let Turn::Published(case) = say(&agent, &mut draft, "Where is my airfryer?").await else {
         panic!("should qualify")
@@ -856,7 +856,7 @@ async fn two_scopes_do_not_cross() {
         tasks,
     };
 
-    let agent = Interaction::new(bus_a.clone(), RuleQualifier);
+    let agent = crate::common::interaction(bus_a.clone());
     let mut draft = None;
     assert!(matches!(
         say(&agent, &mut draft, "I want to return my headphones").await,
@@ -913,7 +913,7 @@ fn with_returns_desk() -> SpaceCatalog {
 async fn new_space_is_routed() {
     let spaces = with_returns_desk();
     let h = harness_in("new-space", Duration::from_secs(3), spaces.clone()).await;
-    let agent = Interaction::new(h.bus.clone(), RuleQualifier).with_spaces(spaces);
+    let agent = crate::common::interaction(h.bus.clone()).with_spaces(spaces);
     let mut draft = None;
     assert_eq!(
         say(&agent, &mut draft, "I need returns b for my headphones").await,

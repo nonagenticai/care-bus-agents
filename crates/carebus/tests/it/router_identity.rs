@@ -11,10 +11,11 @@ use carebus::identity::{
     ACTOR_ID_HEADER, APP_ID_HEADER, PROJECT_ID_HEADER, tenant_level_project_id,
 };
 use carebus::interaction::{
-    EFFECTIVE_TENANT_HEADER, Qualifier, RigQualifier, conversation_start_data,
-    with_effective_tenant,
+    EFFECTIVE_TENANT_HEADER, Qualifier, RigQualifier, with_effective_tenant,
 };
 use carebus::spaces::SpaceCatalog;
+
+use crate::common::demo_start_data;
 
 const NAMES: [&str; 4] = [
     EFFECTIVE_TENANT_HEADER,
@@ -52,7 +53,7 @@ async fn qualify(q: &RigQualifier) {
         .extract(
             "I want to return my headphones",
             None,
-            &conversation_start_data(),
+            &demo_start_data(),
             &SpaceCatalog::bootstrap(),
         )
         .await;

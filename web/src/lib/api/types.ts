@@ -93,10 +93,11 @@ export interface ChatEvent {
 	case_id?: string;
 	at_ms: number;
 }
-// GET /api/conversations/{id}
+// GET /api/conversations/{id}. `customer_id` is null for a conversation whose stored hash lost it;
+// the console never invents a demo identity for it.
 export interface Conversation {
 	conversation_id: string;
-	customer_id: string;
+	customer_id: string | null;
 	messages: ChatEvent[];
 	case_ids: string[];
 }

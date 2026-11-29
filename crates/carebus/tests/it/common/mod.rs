@@ -33,6 +33,39 @@ pub fn executor_fast<M: carebus::mcp::McpClient>(
     }
 }
 
+/// The demo records in the shape a tenant backend serves. Test-only: production loads this from the
+/// tenant's own database.
+pub fn demo_start_data() -> carebus::interaction::StartData {
+    use serde_json::Value;
+    let orders: Vec<Value> = carebus::tools::orders()
+        .into_iter()
+        .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
+        .collect();
+    let ids: Vec<&str> = orders
+        .iter()
+        .filter_map(|o| o["order_id"].as_str())
+        .collect();
+    let payments = carebus::tools::payments()
+        .into_iter()
+        .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
+        .collect();
+    carebus::interaction::StartData {
+        customer: carebus::tools::customer(),
+        orders,
+        payments,
+    }
+}
+
+/// An interaction with the demo records, as the old compiled default had. Test-only: production
+/// carebus-api sets start data from the tenant's backend for each conversation.
+pub fn interaction(
+    bus: Bus,
+) -> carebus::interaction::Interaction<carebus::interaction::RuleQualifier> {
+    let mut a = carebus::interaction::Interaction::new(bus, carebus::interaction::RuleQualifier);
+    a.start = demo_start_data();
+    a
+}
+
 /// The root (unscoped) bus under a fresh per-test environment prefix: only the scope registry.
 pub async fn root(test: &str) -> Bus {
     let url = std::env::var("REDIS_URL").unwrap_or_else(|_| "redis://127.0.0.1:6391".into());

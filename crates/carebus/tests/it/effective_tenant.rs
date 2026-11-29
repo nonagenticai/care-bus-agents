@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
 use carebus::interaction::{
-    EFFECTIVE_TENANT_HEADER, Qualifier, RigQualifier, conversation_start_data,
-    with_effective_tenant,
+    EFFECTIVE_TENANT_HEADER, Qualifier, RigQualifier, with_effective_tenant,
 };
 use carebus::spaces::SpaceCatalog;
+
+use crate::common::demo_start_data;
 
 type Seen = Arc<Mutex<Vec<Option<String>>>>;
 
@@ -42,7 +43,7 @@ async fn qualify(q: &RigQualifier) {
         .extract(
             "I want to return my headphones",
             None,
-            &conversation_start_data(),
+            &demo_start_data(),
             &SpaceCatalog::bootstrap(),
         )
         .await;

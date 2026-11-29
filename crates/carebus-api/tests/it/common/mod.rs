@@ -470,6 +470,72 @@ pub async fn env(test: &str) -> TestEnv {
     env_with(test, |_| {}).await
 }
 
+/// The test double's records in the shape a tenant backend serves. Test-only: production gets them
+/// from the tenant's own backend database.
+fn demo_start_data() -> carebus::interaction::StartData {
+    use serde_json::Value;
+    let orders: Vec<Value> = carebus::tools::orders()
+        .into_iter()
+        .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
+        .collect();
+    let ids: Vec<&str> = orders
+        .iter()
+        .filter_map(|o| o["order_id"].as_str())
+        .collect();
+    let payments = carebus::tools::payments()
+        .into_iter()
+        .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
+        .collect();
+    carebus::interaction::StartData {
+        customer: carebus::tools::customer(),
+        orders,
+        payments,
+    }
+}
+
+/// A demo-backends stand-in serving the test double's records at the real start-data path.
+async fn demo_backends() -> String {
+    use axum::{Json, extract::Path, routing::get};
+    let body = serde_json::to_value(demo_start_data()).expect("demo start data");
+    let app = axum::Router::new().route(
+        "/api/customers/{id}/start-data",
+        get(move |Path(_): Path<String>| {
+            let body = body.clone();
+            async move { Json(body) }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    url
+}
+
+/// A fresh environment whose bootstrap job is the demo tenant: its settings row names C-10482 and
+/// its backend serves the demo records. Tests that need an order resolved from start data use this;
+/// production gets the same shape from the demo tenant's own rows and its demo-backends database.
+pub async fn env_demo(test: &str) -> TestEnv {
+    env_demo_with(test, |_| {}).await
+}
+
+/// [`env_demo`] with a hook to adjust the rest of the config (e.g. the loopback allowance of a laya stub).
+pub async fn env_demo_with(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
+    let url = demo_backends().await;
+    let e = env_with(test, |c| {
+        c.demo_backends_url = Some(url);
+        c.demo_backends_token = Some("demo-secret".into());
+        tweak(c);
+    })
+    .await;
+    sqlx::query(
+        "UPDATE jobs SET settings = settings || '{\"demo_customer\":\"C-10482\"}'::jsonb \
+         WHERE key = 'customer_care_agent'",
+    )
+    .execute(pool(&e))
+    .await
+    .expect("the demo job setting");
+    e
+}
+
 /// A fresh database and its test config, adjusted by `tweak`; nothing is built yet.
 pub async fn config_with(test: &str, tweak: impl FnOnce(&mut Config)) -> Config {
     let url = database().await;
