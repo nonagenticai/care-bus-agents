@@ -82,6 +82,8 @@ export interface ResearchRun {
 	/** The legal matter the run is filed under; only its members see the run. */
 	matter_id: string | null;
 	question: string;
+	/** The language the run was created with (migration 0042); null for a run written before it. */
+	language: string | null;
 	store_ids: string[];
 	status: RunStatus;
 	budget: ResearchBudget;
@@ -160,6 +162,7 @@ const RUN = keyMap<ResearchRun>()({
 	profile: true,
 	matter_id: true,
 	question: true,
+	language: true,
 	store_ids: true,
 	status: true,
 	budget: true,

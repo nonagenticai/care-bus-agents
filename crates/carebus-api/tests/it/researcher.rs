@@ -7,6 +7,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use axum::http::StatusCode;
 use carebus_api::research::SourceKind;
 use carebus_api::research::llm::{
     ChatReply, ChatRequest, DefaultLlm, Llm, LlmEndpoint, LlmError, Usage,
@@ -215,6 +216,8 @@ async fn db(test: &str) -> Db {
     }
 }
 
+/// A queued `legal` run written directly, as a pre-0042 row: no `language`, so the runner falls back to
+/// the job's effective language at claim time (the legacy behaviour).
 async fn insert_run(d: &Db, budget: Value) -> Uuid {
     let id = Uuid::new_v4();
     sqlx::query(
@@ -229,6 +232,26 @@ async fn insert_run(d: &Db, budget: Value) -> Uuid {
     .await
     .unwrap();
     id
+}
+
+/// The API's own environment (router, owner pool with session GUCs) plus the runner's view of the same
+/// database, so a test can create a run through the real route and then process it with a scripted model.
+async fn env_db(test: &str) -> (crate::common::TestEnv, Db) {
+    let e = crate::common::env(test).await;
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let job: Uuid = sqlx::query_scalar("SELECT id FROM jobs WHERE tenant_id = $1 AND key = $2")
+        .bind(tenant)
+        .bind(crate::common::BOOT_JOB)
+        .fetch_one(crate::common::pool(&e))
+        .await
+        .unwrap();
+    let d = Db {
+        app: crate::common::app_pool(&e).clone(),
+        owner: crate::common::pool(&e).clone(),
+        tenant,
+        job,
+    };
+    (e, d)
 }
 
 fn config(owner: &str) -> RunnerConfig {
@@ -1216,7 +1239,8 @@ async fn a_run_writes_in_the_jobs_language() {
         "{users:?}"
     );
 
-    // The tenant sets Polish on its job: the next run's system message follows it.
+    // The tenant sets Polish on its job. This run is written directly (a pre-0042 row: no recorded
+    // language), so it follows the job's current language, as every run did before migration 0042.
     sqlx::query(
         "UPDATE jobs SET settings_override = settings_override || jsonb_build_object('language', \
          jsonb_build_object('value', 'pl', 'base_hash', NULL)) WHERE tenant_id = $1 AND id = $2",
@@ -1227,6 +1251,13 @@ async fn a_run_writes_in_the_jobs_language() {
     .await
     .unwrap();
     let run = insert_run(&d, json!({})).await;
+    let recorded: Option<String> =
+        sqlx::query_scalar("SELECT language FROM research_runs WHERE id = $1")
+            .bind(run)
+            .fetch_one(&d.owner)
+            .await
+            .unwrap();
+    assert_eq!(recorded, None, "a direct insert is a legacy row");
     let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
     let r = runner(&d, "w-lang-pl", script.clone(), Arc::new(Fakes::default()));
     let s = r.claim_once().await.unwrap().expect("claimable");
@@ -1248,6 +1279,103 @@ async fn a_run_writes_in_the_jobs_language() {
             .all(|user| user.contains("Write everything the reader sees in Polish")),
         "{users:?}"
     );
+}
+
+/// A run filed while the job answered in Polish keeps Polish after the job is switched to English before
+/// the run is claimed; a legacy row (no recorded language) still follows the job; the stored report text
+/// is never rewritten by a language change.
+#[tokio::test]
+async fn a_run_keeps_the_language_it_was_created_with() {
+    let (e, d) = env_db("research_run_language").await;
+    let put_language = |language: &str| {
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": language}),
+        )
+    };
+
+    // The job answers in Polish when the run is filed through the real route.
+    let (status, body) = crate::common::send(&e.app, put_language("pl")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, run) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/research-runs"),
+            Some(&crate::common::user()),
+            json!({"profile": "legal", "question": "Kto ma obowiązek alimentacyjny wobec dziecka?"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{run}");
+    assert_eq!(
+        run["language"], "pl",
+        "the create stores the effective language"
+    );
+    let run_id: Uuid = run["id"].as_str().unwrap().parse().unwrap();
+
+    // The admin switches the job to English before the queued run is claimed.
+    let (status, body) = crate::common::send(&e.app, put_language("en")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // The claim still writes in the language the run was created with.
+    let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
+    let r = runner(
+        &d,
+        "w-created-lang",
+        script.clone(),
+        Arc::new(Fakes::default()),
+    );
+    let s = r.claim_once().await.unwrap().expect("claimable");
+    assert_eq!(s.run, run_id);
+    let (_tx, rx) = watch::channel(false);
+    assert_eq!(r.process(s, &rx).await.unwrap(), Outcome::Done);
+    let systems = script.systems();
+    assert!(!systems.is_empty());
+    assert!(
+        systems[0].contains("Write everything the reader sees in Polish"),
+        "the first system message is the Polish directive: {}",
+        systems[0]
+    );
+    assert!(
+        systems
+            .iter()
+            .all(|sys| !sys.contains("Write everything the reader sees in English")),
+        "{systems:?}"
+    );
+
+    let recorded: Option<String> =
+        sqlx::query_scalar("SELECT language FROM research_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_one(&d.owner)
+            .await
+            .unwrap();
+    assert_eq!(recorded.as_deref(), Some("pl"));
+    let (_, _, _, report, _, _) = run_row(&d, run_id).await;
+    let report = report.expect("the verified memo");
+    assert!(
+        report.contains("Rodzice są zobowiązani do alimentacji dziecka."),
+        "{report}"
+    );
+
+    // A later language change never rewrites the stored report text or the recorded language.
+    let (status, body) = crate::common::send(&e.app, put_language("nl")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, _, _, after, _, _) = run_row(&d, run_id).await;
+    assert_eq!(
+        after.as_deref(),
+        Some(report.as_str()),
+        "the stored report is untouched"
+    );
+    let recorded: Option<String> =
+        sqlx::query_scalar("SELECT language FROM research_runs WHERE id = $1")
+            .bind(run_id)
+            .fetch_one(&d.owner)
+            .await
+            .unwrap();
+    assert_eq!(recorded.as_deref(), Some("pl"));
 }
 
 #[tokio::test]
