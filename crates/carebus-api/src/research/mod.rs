@@ -37,11 +37,12 @@ pub const LEGAL_TOOLS: [&str; 16] = [
     "web_scrape",
 ];
 
-/// MCP tools the generic `research` profile may call (literature: discovery-engine; stats: scientific-processor).
-pub const RESEARCH_TOOLS: [&str; 6] = [
+/// MCP tools the generic `research` profile may call (stats: scientific-processor). discovery-engine, the
+/// literature backend behind `research_literature_*`, was retired 2026-11-04; the tools stay out of the
+/// profile so the model is never offered a call that can only fail. Citation verification for literature
+/// steps already stored is kept below.
+pub const RESEARCH_TOOLS: [&str; 4] = [
     "web_scrape",
-    "research_literature_search",
-    "research_literature_record",
     "research_stats_meta_analysis",
     "research_stats_confidence_interval",
     "research_stats_trend",
@@ -326,5 +327,20 @@ mod tests {
         assert!(SourceKind::parse("lex").is_none());
         assert_eq!(Profile::parse("legal"), Some(Profile::Legal));
         assert!(Profile::Legal.mcp_allow_list().contains(&"legal_eli_act"));
+    }
+
+    #[test]
+    fn the_research_profile_does_not_offer_literature() {
+        let tools = Profile::Research.mcp_allow_list();
+        assert!(!tools.contains(&"research_literature_search"), "{tools:?}");
+        assert!(!tools.contains(&"research_literature_record"), "{tools:?}");
+        for offered in [
+            "web_scrape",
+            "research_stats_meta_analysis",
+            "research_stats_confidence_interval",
+            "research_stats_trend",
+        ] {
+            assert!(tools.contains(&offered), "{offered} missing from {tools:?}");
+        }
     }
 }

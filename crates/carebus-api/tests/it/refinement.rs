@@ -557,6 +557,32 @@ async fn settings_overlay() {
 }
 
 #[tokio::test]
+async fn starters_and_demo_customer_are_job_settings() {
+    // The live console reads both from the job's effective settings; a tenant writes them through the
+    // same overlay as preamble/actor/stance.
+    let e = crate::common::env("refine-starters").await;
+    let a = crate::common::admin();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&a),
+            json!({"starters": "Ask one\nAsk two", "demo_customer": "C-10482"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let (_, g) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/settings"), Some(&crate::common::user())),
+    )
+    .await;
+    assert_eq!(g["effective"]["starters"], "Ask one\nAsk two");
+    assert_eq!(g["effective"]["demo_customer"], "C-10482");
+}
+
+#[tokio::test]
 async fn connector_put_overrides_a_base_slot_and_test_writes_health_only() {
     let e = crate::common::env("refine-connector").await;
     let owner = crate::common::pool(&e);

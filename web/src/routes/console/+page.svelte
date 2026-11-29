@@ -22,6 +22,7 @@
 		summary,
 	} from '$lib/console/bus';
 	import { CONVERSATION_KEY } from '$lib/console/outbox';
+	import { parseStarters } from '$lib/console/starters';
 	import { ChatSession } from '$lib/chat/session.svelte';
 	import type { FeedStatus } from '$lib/api/sse';
 	import AgentStrip from './AgentStrip.svelte';
@@ -81,13 +82,10 @@
 		onStart: () => void loadAgents(),
 	});
 	const store = chat.store;
-	const CHIPS = [
-		'Where is my airfryer?',
-		'I want to return my headphones',
-		'I think I was charged twice',
-		'My drill stopped working',
-		'How long does a refund take?',
-	];
+	/** The job's own starter prompts (its `starters` setting); none when the job configures none. */
+	let starters = $state<string[]>([]);
+	/** The job's demo customer id (`demo_customer` setting); null when the job has no demo record. */
+	let demoCustomer = $state<string | null>(null);
 	const LANES = [
 		{
 			id: 'customer',
@@ -186,6 +184,21 @@
 			/* the strip falls back to bus-derived status with runtime "unknown" */
 		}
 	}
+	/**
+	 * The job owns the console's demo content: its starter prompts and, when it has one, the demo record to
+	 * act as. A job that configures neither shows no starters and opens a visitor conversation.
+	 */
+	async function loadConsoleSettings() {
+		try {
+			const v = await api().jobSettings();
+			starters = parseStarters(v.effective.starters);
+			demoCustomer = v.effective.demo_customer?.trim() || null;
+		} catch {
+			/* an older API or a failed read: offer nothing rather than another job's content */
+			starters = [];
+			demoCustomer = null;
+		}
+	}
 	function send(msg: string) {
 		if (chat.send(msg)) text = '';
 	}
@@ -209,7 +222,12 @@
 		if (agentsTimer) clearTimeout(agentsTimer);
 		clearInterval(nowTimer);
 	});
-	void chat.start();
+	// Read the job's demo content after the conversation start, so the extra request never races the
+	// first turn (the outbox sends it as soon as the conversation exists).
+	void (async () => {
+		await chat.start();
+		await loadConsoleSettings();
+	})();
 </script>
 
 <div class="console-host">
@@ -222,16 +240,19 @@
 				<span class="label">Customer care · live</span>
 				<h1>Care Bus Console</h1>
 				<p class="sub">
-					Chat as the demo customer. Every message the agents exchange appears on the buses to the right. Live
-					feed: <span class="conn" data-s={chat.feedStatus} role="status">{FEED[chat.feedStatus]}</span>
+					Chat as {demoCustomer ? 'the demo customer' : 'a customer'}. Every message the agents exchange
+					appears on the buses to the right. Live feed:
+					<span class="conn" data-s={chat.feedStatus} role="status">{FEED[chat.feedStatus]}</span>
 				</p>
 				{#if chat.customer}
 					<div class="cust">
 						{#if chat.customer.name}<b>{chat.customer.name}</b>{/if}<span class="tag">
 							{chat.customer.id}
-						</span>{#if chat.customer.tier}<span class="tag">{chat.customer.tier}</span>{/if}<span>
-							demo customer
-						</span>
+						</span>{#if chat.customer.tier}<span class="tag">
+								{chat.customer.tier}
+							</span>{/if}{#if demoCustomer && chat.customer.id === demoCustomer}<span>
+								demo customer
+							</span>{/if}
 					</div>
 				{/if}
 			</header>
@@ -303,11 +324,13 @@
 					</div>
 				</div>
 			{/if}
-			<div class="qchips">
-				{#each CHIPS as c (c)}
-					<button type="button" class="qchip" disabled={unknown} onclick={() => send(c)}>{c}</button>
-				{/each}
-			</div>
+			{#if starters.length}
+				<div class="qchips">
+					{#each starters as c (c)}
+						<button type="button" class="qchip" disabled={unknown} onclick={() => send(c)}>{c}</button>
+					{/each}
+				</div>
+			{/if}
 			<form
 				class="send"
 				onsubmit={(e) => {

@@ -355,8 +355,26 @@ export async function mockApi(
 		me?: Record<string, unknown>;
 		/** `GET /api/jobs` items (default: the bootstrap job only). */
 		jobs?: { key: string; label: string; on_bus?: boolean }[];
+		/** `GET /api/jobs/{job}/settings` (default: the demo customer and the five demo starters). */
+		jobSettings?: {
+			base?: Record<string, string | null>;
+			override?: Record<string, string | null>;
+			effective?: Record<string, string | null>;
+		};
 	} = {},
 ): Promise<Sent[]> {
+	const starters = [
+		'Where is my airfryer?',
+		'I want to return my headphones',
+		'I think I was charged twice',
+		'My drill stopped working',
+		'How long does a refund take?',
+	].join('\n');
+	const jobSettings = opts.jobSettings ?? {
+		base: { demo_customer: 'C-10482', starters },
+		override: {},
+		effective: { demo_customer: 'C-10482', starters },
+	};
 	const me = opts.me ?? {
 		sub: E2E_ACTOR,
 		actor: E2E_ACTOR,
@@ -400,6 +418,7 @@ export async function mockApi(
 				})),
 				next: null,
 			});
+		if (p === '/api/settings' && method === 'GET') return ok(route, jobSettings);
 		if (opts.down?.some((d) => p.startsWith(d)))
 			return ok(
 				route,

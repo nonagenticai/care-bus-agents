@@ -9,7 +9,7 @@
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 
 	/** routes::settings::setting_key: the job settings a release and a tenant may set. */
-	const KEYS = ['preamble', 'actor', 'stance'] as const;
+	const KEYS = ['preamble', 'actor', 'stance', 'starters'] as const;
 	const settings = new Resource<JobSettingsView>(
 		() => api().jobSettings(),
 		() => false,
@@ -51,21 +51,40 @@
 				<tbody>
 					{#each KEYS as k}
 						<tr data-key={k}>
-							<td class="mono" data-label="Setting">{k}</td>
+							<td class="mono" data-label="Setting">
+								{k}{#if k === 'starters'}<span class="muted">
+										one prompt per line; the live console shows them
+									</span>{/if}
+							</td>
 							<td data-label="Base (release)">{fmtValue(v.base[k])}</td>
 							<td data-label="Yours">
-								<input
-									class="input"
-									aria-label={`Your ${k}`}
-									disabled={!canWrite || busy}
-									placeholder={has(v.override, k)
-										? v.override[k] === null
-											? 'Hidden'
-											: ''
-										: 'Uses the base'}
-									value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
-									oninput={(e) => (drafts[k] = e.currentTarget.value)}
-								/>
+								{#if k === 'starters'}
+									<textarea
+										class="input"
+										rows="3"
+										aria-label={`Your ${k}`}
+										disabled={!canWrite || busy}
+										placeholder={has(v.override, k)
+											? v.override[k] === null
+												? 'Hidden'
+												: ''
+											: 'Uses the base'}
+										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										oninput={(e) => (drafts[k] = e.currentTarget.value)}></textarea>
+								{:else}
+									<input
+										class="input"
+										aria-label={`Your ${k}`}
+										disabled={!canWrite || busy}
+										placeholder={has(v.override, k)
+											? v.override[k] === null
+												? 'Hidden'
+												: ''
+											: 'Uses the base'}
+										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										oninput={(e) => (drafts[k] = e.currentTarget.value)}
+									/>
+								{/if}
 							</td>
 							<td data-label="Effective">{fmtValue(v.effective[k])}</td>
 							<td class="r" data-label="">
