@@ -15,7 +15,7 @@ fn boot_bus(e: &crate::common::TestEnv) -> carebus::Bus {
 
 #[tokio::test]
 async fn return_is_held_until_reason_then_published_with_case_link() {
-    let e = crate::common::env("conv").await;
+    let e = crate::common::env_demo("conv").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
@@ -394,7 +394,7 @@ async fn finish_turn_keeps_the_lock_while_texts_wait_and_releases_it_when_empty(
 
 #[tokio::test]
 async fn simultaneous_sends_publish_the_case_at_most_once() {
-    let e = crate::common::env("conv-race").await;
+    let e = crate::common::env_demo("conv-race").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -496,7 +496,7 @@ async fn lock_release_only_deletes_the_holders_own_lock() {
 
 #[tokio::test]
 async fn case_history_carries_the_conversation_id_whichever_side_writes_first() {
-    let e = crate::common::env("conv-hist").await;
+    let e = crate::common::env_demo("conv-hist").await;
     let recorder = carebus_api::recorder::spawn(e.state.clone(), "conv-hist-test".into());
     let t = crate::common::user();
     let (_, c) = crate::common::send(
@@ -613,7 +613,7 @@ async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
 
 #[tokio::test]
 async fn dropping_the_request_mid_handle_releases_the_lock_and_publishes_exactly_once() {
-    let e = crate::common::env_with("conv-cancel", |_| {}).await;
+    let e = crate::common::env_demo("conv-cancel").await;
     let mut state = e.state.clone();
     state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
         carebus_api::chat_q::AnyQualifier::Slow(std::time::Duration::from_millis(400)),
@@ -727,7 +727,7 @@ async fn conversation_awaiting_reason(app: &axum::Router, t: &str) -> String {
 
 #[tokio::test]
 async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
-    let e = crate::common::env("conv-llm-down").await;
+    let e = crate::common::env_demo("conv-llm-down").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -789,7 +789,7 @@ async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
 
 #[tokio::test]
 async fn a_published_turn_answers_published_and_links_even_when_saving_the_draft_fails() {
-    let e = crate::common::env("conv-draft-fail").await;
+    let e = crate::common::env_demo("conv-draft-fail").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -1285,8 +1285,8 @@ async fn the_demo_job_reads_its_start_data_from_demo_backends_db() {
 
 #[tokio::test]
 async fn a_visitor_turn_gets_empty_start_data() {
-    // The website job has no demo_customer: its visitor must never call demo-backends, so the same
-    // question has no order to infer and the qualifier asks for one.
+    // A job without demo_customer must never call demo-backends: the same question has no order to
+    // infer and the qualifier asks for one. The bootstrap job has the retail spaces, no demo setting.
     let (url, seen) =
         fake_start_data(200, json!({"customer": {}, "orders": [], "payments": []})).await;
     let e = crate::common::env_with("conv-visitor-start", |c| {
@@ -1294,19 +1294,12 @@ async fn a_visitor_turn_gets_empty_start_data() {
         c.demo_backends_token = Some("demo-secret".into());
     })
     .await;
-    sqlx::query(
-        "INSERT INTO jobs (tenant_id, key, label) VALUES ($1::uuid, 'website_chat', 'Website chat')",
-    )
-    .bind(crate::common::BOOT_TENANT)
-    .execute(&e.owner)
-    .await
-    .expect("insert the website job");
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
         crate::common::json(
             "POST",
-            "/api/jobs/website_chat/conversations",
+            &crate::common::j("/conversations"),
             Some(&t),
             json!({}),
         ),
@@ -1317,10 +1310,10 @@ async fn a_visitor_turn_gets_empty_start_data() {
         &e.app,
         crate::common::json(
             "POST",
-            &format!(
-                "/api/jobs/website_chat/conversations/{}/messages",
+            &crate::common::j(&format!(
+                "/conversations/{}/messages",
                 c["conversation_id"].as_str().unwrap()
-            ),
+            )),
             Some(&t),
             json!({"text": "Where is my airfryer?"}),
         ),

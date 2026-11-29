@@ -775,7 +775,8 @@ async fn unbound_gates_are_skipped_and_logged() {
 
 #[tokio::test]
 async fn the_request_gate_stops_publishing_and_replies_with_the_message() {
-    let e = env("gates-turn").await;
+    let e =
+        crate::common::env_demo_with("gates-turn", |c| c.source_fetch_allow_loopback = true).await;
     let laya = laya_stub().await;
     bind_laya(&e, &laya.url).await;
     let t = user();
