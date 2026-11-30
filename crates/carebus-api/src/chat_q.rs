@@ -218,6 +218,9 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
 /// A side effect run by [`AnyQualifier::Then`] (test hook).
 pub type Hook = std::sync::Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
+/// Test hook: every (message, job preamble) a turn was asked to qualify.
+pub type PreambleLog = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
 pub enum AnyQualifier {
     Rules(RuleQualifier),
     Rig(Box<RigQualifier>),
@@ -233,7 +236,7 @@ pub enum AnyQualifier {
         std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     ),
     /// Test hook: records every (text, job preamble) it is asked to qualify, then rules at once.
-    RecordPreamble(std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>),
+    RecordPreamble(PreambleLog),
     /// Test hook: rules, recording this model usage as the rig extractor would (plan 15 metering).
     Metered(carebus::interaction::LlmUsage),
     /// Test hook: rules after a delay for the first `n` calls, then every extraction fails.
