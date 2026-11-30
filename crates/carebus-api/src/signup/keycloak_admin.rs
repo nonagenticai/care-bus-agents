@@ -46,13 +46,31 @@ impl KeycloakAdmin {
         format!("{}/{path}", self.api)
     }
 
+    /// Send `req`; a 401 (only) is retried exactly once with a fresh service token: the cached one was refused, so it
+    /// is dropped and the same request goes again. The second response is returned as it came (the callers' non-success
+    /// mapping turns a second 401 into an [`UpstreamError`]). A builder that cannot be cloned is sent once.
     async fn send(
         &self,
         req: reqwest::RequestBuilder,
         what: &str,
     ) -> Result<reqwest::Response, UpstreamError> {
+        let retry = req.try_clone();
         let token = self.token.get().await?;
-        req.bearer_auth(token)
+        let resp = req
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| UpstreamError::transport(what, &e))?;
+        let Some(retry) = retry else {
+            return Ok(resp);
+        };
+        if resp.status() != StatusCode::UNAUTHORIZED {
+            return Ok(resp);
+        }
+        self.token.forget().await;
+        let token = self.token.get().await?;
+        retry
+            .bearer_auth(token)
             .send()
             .await
             .map_err(|e| UpstreamError::transport(what, &e))
