@@ -388,7 +388,10 @@ async fn a_hung_session_open_for_one_tenant_does_not_block_another() {
     let log = McpLog::default();
     *log.hang_initialize_for.lock().unwrap() = Some(format!("Bearer {}", lic(A, 1)));
     let mut mcp = HttpMcp::new(mcp_server(log.clone()).await, issuer.creds(long));
-    mcp.connect_timeout = Duration::from_millis(700);
+    // Load-tolerant but still discriminating: if B waited on A's hung open it would wait the full
+    // connect timeout (5 s); a healthy B finishes in milliseconds even on a busy runner. The old
+    // 700 ms/500 ms pair flaked on the coding gate's pod (2026-11-30).
+    mcp.connect_timeout = Duration::from_secs(5);
     let mcp = Arc::new(mcp);
     let hung = {
         let a = mcp.for_tenant(A);
@@ -401,18 +404,18 @@ async fn a_hung_session_open_for_one_tenant_does_not_block_another() {
         .await
         .unwrap();
     assert!(
-        started.elapsed() < Duration::from_millis(500),
+        started.elapsed() < Duration::from_secs(2),
         "B waited on A: {:?}",
         started.elapsed()
     );
-    let err = tokio::time::timeout(Duration::from_secs(3), hung)
+    let err = tokio::time::timeout(Duration::from_secs(15), hung)
         .await
         .expect("the connect timeout bounds A")
         .unwrap()
         .unwrap_err();
     assert!(err.retryable, "{}", err.message);
     assert!(
-        err.message.contains("no answer within 700 ms"),
+        err.message.contains("no answer within 5000 ms"),
         "{}",
         err.message
     );
