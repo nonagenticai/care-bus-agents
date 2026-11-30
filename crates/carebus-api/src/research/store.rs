@@ -33,6 +33,8 @@ pub async fn claim(db: &PgPool, owner: &str, lease_s: i32) -> Result<Option<RunS
 pub struct RunRow {
     pub profile: String,
     pub question: String,
+    /// The language the run was created with (migration 0042); `None` for a row written before it.
+    pub language: Option<String>,
     pub store_ids: Vec<String>,
     pub status: String,
     pub budget: Value,
@@ -53,7 +55,8 @@ pub struct RunRow {
 pub async fn load_run(db: &PgPool, s: RunScope) -> Result<Option<RunRow>> {
     let mut tx = begin_scoped(db, s.tenant, Some(s.job)).await?;
     Ok(sqlx::query_as(
-        "SELECT profile, question, store_ids, status, budget, tokens_used, cancel_requested, lease_owner, attempts,
+        "SELECT profile, question, language, store_ids, status, budget, tokens_used, cancel_requested, lease_owner,
+                attempts,
                 extract(epoch FROM now() - coalesce(started_at, now()))::float8 AS elapsed_s,
                 coalesce((SELECT j.key FROM jobs j WHERE j.id = research_runs.job_id), '') AS job_key,
                 matter_id, created_by
@@ -95,7 +98,8 @@ pub async fn external_llm_allowed(db: &PgPool, tenant: Uuid) -> Result<bool> {
 }
 
 /// The job's answer language: its effective `language` setting (the tenant's override over the release's
-/// base), read under the job's RLS scope. Absent or unknown reads as English.
+/// base), read under the job's RLS scope. Absent or unknown reads as English. This is the legacy fallback
+/// for a run that recorded no language of its own (migration 0042); a recorded language always wins.
 pub async fn job_language(db: &PgPool, s: RunScope) -> Result<String> {
     let mut tx = begin_scoped(db, s.tenant, Some(s.job)).await?;
     let view = crate::routes::settings::view(&mut tx, s.job)

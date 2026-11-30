@@ -45,6 +45,7 @@ const run = (over: Partial<ResearchRun> = {}): ResearchRun => ({
 	profile: 'legal',
 	matter_id: MATTER_ID,
 	question: 'Czy najemca może wypowiedzieć umowę najmu bez zachowania terminu?',
+	language: 'pl',
 	store_ids: [STORE],
 	status: 'done',
 	budget: { max_steps: 20 },

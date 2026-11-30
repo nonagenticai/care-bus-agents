@@ -34,6 +34,7 @@ pub mod sources;
 pub mod streams;
 pub mod telegram;
 pub mod tenancy;
+pub mod tenant_settings;
 pub mod tools;
 pub mod usage;
 pub mod webchat;
@@ -55,6 +56,7 @@ pub fn all() -> Router<AppState> {
         .merge(knowledge::routes())
         .merge(knowledge_eval::routes())
         .merge(llm_providers::routes())
+        .merge(tenant_settings::routes())
         .merge(providers::routes())
         .merge(tenancy::routes())
         .merge(telegram::routes())

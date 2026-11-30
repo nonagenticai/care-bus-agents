@@ -843,9 +843,14 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
         let Some(profile) = Profile::parse(&run.profile) else {
             return self.fail(s, "unknown_profile").await;
         };
-        // The job's answer language (its `language` setting; absent = English), read once per claim so
-        // every model turn replayed for this claim carries the same directive.
-        let language = store::job_language(&self.db, s).await?;
+        // The language the run was created with (migration 0042), normalised: a job language changed after
+        // the run was filed must not switch the answer this run was asked for. Only a legacy row that
+        // recorded no language (NULL) follows the job's current effective language, as every run did
+        // before the column existed.
+        let language = match run.language.as_deref() {
+            Some(stored) => carebus::language::normalise(Some(stored)).to_string(),
+            None => store::job_language(&self.db, s).await?,
+        };
         // The walls are re-checked at every claim, not only when the run was filed: a store walled since for a
         // matter this run may not search stops it before it searches again.
         if let Some(st) = self.walled_store(s, &run).await? {

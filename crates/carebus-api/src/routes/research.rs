@@ -23,6 +23,7 @@ use crate::{
     audit,
     error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
     page::{Page, Paged, ts_cursor},
+    routes::settings,
     state::AppState,
     tenancy::JobMember,
     walls,
@@ -87,6 +88,8 @@ struct RunView {
     profile: String,
     matter_id: Option<Uuid>,
     question: String,
+    /// The language the run was created with (migration 0042); null for a run written before it.
+    language: Option<String>,
     store_ids: Vec<String>,
     status: String,
     budget: Value,
@@ -104,8 +107,8 @@ struct RunView {
 }
 
 const RUN_COLUMNS: &str =
-    "id, profile, matter_id, question, store_ids, status, budget, steps_used, tokens_used, attempts, report, error,
-     cancel_requested, created_by, created_at, started_at, finished_at, updated_at";
+    "id, profile, matter_id, question, language, store_ids, status, budget, steps_used, tokens_used, attempts, report,
+     error, cancel_requested, created_by, created_at, started_at, finished_at, updated_at";
 
 #[derive(Serialize, sqlx::FromRow)]
 struct RunSummary {
@@ -371,13 +374,23 @@ async fn create(
     check_stores(&mut tx, &stores).await?;
     check_matter(&mut tx, &ctx.t.caller.sub, i.matter_id, &stores).await?;
     check_reach(&s, &mut tx, ctx.t.tenant, i.matter_id, &stores).await?;
+    // The run keeps the language it was created with (migration 0042): resolved here, inside the job's
+    // transaction and from the same effective settings every consumer reads, so a later change of the
+    // job's (or tenant's) language cannot rewrite the answer this run was asked for.
+    let view = settings::view(&mut tx, ctx.job_id).await?;
+    let language = carebus::language::normalise(
+        view.get("effective")
+            .and_then(|effective| effective.get("language"))
+            .and_then(Value::as_str),
+    );
     let run: RunView = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "INSERT INTO research_runs (id, profile, question, store_ids, budget, created_by, matter_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING {RUN_COLUMNS}"
+        "INSERT INTO research_runs (id, profile, question, language, store_ids, budget, created_by, matter_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING {RUN_COLUMNS}"
     )))
     .bind(id)
     .bind(&i.profile)
     .bind(question)
+    .bind(language)
     .bind(&stores)
     .bind(&budget)
     .bind(&ctx.t.caller.sub)

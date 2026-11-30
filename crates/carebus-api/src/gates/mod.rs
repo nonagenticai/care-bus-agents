@@ -20,9 +20,7 @@ pub mod laya;
 use std::time::{Duration, Instant};
 
 use carebus::domain::QualifiedRequest;
-use carebus::gates::{
-    DEFAULT_HANDOFF, GATE_BUDGET_SECS, LAYA_TIMEOUT_MS, RequestDecision, RequestGate,
-};
+use carebus::gates::{GATE_BUDGET_SECS, LAYA_TIMEOUT_MS, RequestDecision, RequestGate};
 use carebus::interaction::Draft;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
@@ -207,12 +205,19 @@ impl Evaluation {
         }
     }
 
-    /// The customer-facing text of a stopping verdict.
+    /// The customer-facing text of a stopping verdict, in English.
     pub fn customer_text(&self) -> String {
+        self.customer_text_in("en")
+    }
+
+    /// The customer-facing text of a stopping verdict in `language`: the question's own message when it has
+    /// one, else the fixed block/handoff for `language` (an unknown language reads as English).
+    pub fn customer_text_in(&self, language: &str) -> String {
+        let catalog = carebus::messages::catalog(language);
         match self.message.as_deref().map(str::trim) {
             Some(m) if !m.is_empty() => m.to_string(),
-            _ if self.action.as_deref() == Some("block") => DEFAULT_BLOCK.into(),
-            _ => DEFAULT_HANDOFF.into(),
+            _ if self.action.as_deref() == Some("block") => catalog.gate_block.into(),
+            _ => catalog.gate_handoff.into(),
         }
     }
 }
@@ -608,6 +613,8 @@ pub struct TurnGate {
     pub tenant: Uuid,
     pub job_id: Uuid,
     pub conversation_id: String,
+    /// The job's effective language this turn: the customer's fixed gate texts compose in it.
+    pub language: String,
 }
 
 /// The request point's state: this turn's message, and the request it completes (`req`) or the request so far
@@ -691,8 +698,11 @@ impl RequestGate for TurnGate {
                 case_id: req.map(|r| r.case_id.as_str()),
             };
             // `evaluate` keeps its own budget; this is the backstop for the whole in-process evaluation.
+            let catalog = carebus::messages::catalog(&self.language);
             match tokio::time::timeout(GATE_BUDGET, evaluate(&self.st, &input)).await {
-                Ok(Ok(ev)) if ev.stops() => RequestDecision::Stop(ev.customer_text()),
+                Ok(Ok(ev)) if ev.stops() => {
+                    RequestDecision::Stop(ev.customer_text_in(&self.language))
+                }
                 Ok(Ok(ev)) if ev.outcome == "fired" => RequestDecision::Annotate(
                     json!({"fired_keys": ev.fired_keys, "answers": ev.answers}),
                 ),
@@ -700,12 +710,12 @@ impl RequestGate for TurnGate {
                 // The questions could not be read: the request gate is a safety gate, so it fails closed.
                 Ok(Err(e)) => {
                     tracing::warn!(conversation = %self.conversation_id, error = ?e, "request gate failed; handing off");
-                    RequestDecision::Stop(DEFAULT_HANDOFF.into())
+                    RequestDecision::Stop(catalog.gate_handoff.into())
                 }
                 // Out of budget with the questions unknown: a transport failure, failed closed.
                 Err(_) => {
                     tracing::warn!(conversation = %self.conversation_id, "request gate timed out; handing off");
-                    RequestDecision::Stop(DEFAULT_HANDOFF.into())
+                    RequestDecision::Stop(catalog.gate_handoff.into())
                 }
             }
         })
@@ -900,5 +910,27 @@ mod tests {
     #[test]
     fn handoff_outranks_block_outranks_annotate() {
         assert!(rank("handoff") > rank("block") && rank("block") > rank("annotate"));
+    }
+
+    /// The fixed gate texts follow the turn's language; English stays byte-identical to the constants, and a
+    /// question's own message wins in every language.
+    #[test]
+    fn gate_defaults_follow_the_language() {
+        use carebus::gates::DEFAULT_HANDOFF;
+        let mut ev = Evaluation::plain("fired", true);
+        ev.action = Some("block".into());
+        assert_eq!(
+            ev.customer_text_in("pl"),
+            carebus::messages::catalog("pl").gate_block
+        );
+        assert_eq!(ev.customer_text_in("en"), DEFAULT_BLOCK);
+        ev.action = Some("handoff".into());
+        assert_eq!(
+            ev.customer_text_in("pl"),
+            carebus::messages::catalog("pl").gate_handoff
+        );
+        assert_eq!(ev.customer_text_in("en"), DEFAULT_HANDOFF);
+        ev.message = Some("A colleague will call you.".into());
+        assert_eq!(ev.customer_text_in("pl"), "A colleague will call you.");
     }
 }

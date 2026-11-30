@@ -6,6 +6,7 @@
 	import { ApiError } from '$lib/api/client';
 	import { afterPollError } from '$lib/poll';
 	import { fmt } from '$lib/format';
+	import { languageName } from '$lib/languages';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		LEGAL_BANNER,
@@ -189,6 +190,7 @@
 	<KeyValues
 		pairs={[
 			['Profile', PROFILE_LABEL[r.profile] ?? r.profile],
+			['Language', r.language ? languageName(r.language) : 'not recorded'],
 			['Steps', fmt.n(r.steps_used)],
 			['Tokens', fmt.n(r.tokens_used)],
 			['Attempts', fmt.n(r.attempts)],

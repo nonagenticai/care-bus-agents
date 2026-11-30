@@ -983,7 +983,7 @@ async fn a_queued_turn_that_fails_tells_the_conversation_and_releases_the_lock()
         log.last().unwrap(),
         &(
             "agent".to_string(),
-            carebus_api::routes::conversations::TURN_FAILED.to_string()
+            carebus::messages::catalog("en").turn_failed.to_string()
         ),
         "the failed queued turn is visible in the conversation"
     );
@@ -1426,4 +1426,190 @@ async fn a_job_without_a_console_customer_starts_as_a_visitor() {
     assert!(customer.starts_with("visitor-"), "{customer}");
     assert!(c["customer_name"].is_null(), "{c}");
     assert!(c["customer_tier"].is_null(), "{c}");
+}
+
+/// The fixed reply a turn composes (here the unclear answer, which needs no model) follows the job's effective
+/// language: today's English while none is set, Polish once the job's setting is "pl".
+#[tokio::test]
+async fn the_turn_replies_in_the_jobs_language() {
+    let e = crate::common::env("conv-language").await;
+    let t = crate::common::user();
+    let (_, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    let id = c["conversation_id"].as_str().unwrap().to_string();
+    let url = crate::common::j(&format!("/conversations/{id}/messages"));
+    // No language is set: the unclear turn reads today's English text, byte-identical.
+    let (s, en) = crate::common::send(
+        &e.app,
+        crate::common::json("POST", &url, Some(&t), json!({"text": "hello"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{en}");
+    assert_eq!(en["turn"], "unclear", "{en}");
+    assert_eq!(
+        en["text"],
+        carebus::messages::catalog("en").unclear_bootstrap,
+        "{en}"
+    );
+    wait_idle(&boot_bus(&e), &id).await;
+    // The job's own language is Polish: the same unclear turn composes in Polish.
+    let (s, set) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": "pl"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{set}");
+    let (s, pl) = crate::common::send(
+        &e.app,
+        crate::common::json("POST", &url, Some(&t), json!({"text": "hello"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{pl}");
+    assert_eq!(pl["turn"], "unclear", "{pl}");
+    assert_eq!(
+        pl["text"],
+        carebus::messages::catalog("pl").unclear_bootstrap,
+        "{pl}"
+    );
+    assert!(
+        pl["text"].as_str().unwrap().contains("Pomogę"),
+        "the turn answers in the job's language: {pl}"
+    );
+    wait_idle(&boot_bus(&e), &id).await;
+}
+
+/// The published turn's acknowledgement is a fixed reply too: it follows the job's effective language — English
+/// (byte-identical to the old literal) while none is set, Polish once the job's setting is "pl".
+#[tokio::test]
+async fn the_published_acknowledgement_follows_the_jobs_language() {
+    let e = crate::common::env_demo("conv-language-published").await;
+    let t = crate::common::user();
+    // No language is set: the published turn acknowledges with today's English text, byte-identical.
+    let id = conversation_awaiting_reason(&e.app, &t).await;
+    wait_idle(&boot_bus(&e), &id).await;
+    let (s, en) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!("/conversations/{id}/messages")),
+            Some(&t),
+            json!({"text":"they're too uncomfortable"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{en}");
+    assert_eq!(en["turn"], "published", "{en}");
+    assert_eq!(
+        en["text"],
+        carebus::messages::catalog("en").checking,
+        "{en}"
+    );
+    wait_idle(&boot_bus(&e), &id).await;
+    // The job's own language is Polish: the same published turn acknowledges in Polish.
+    let (s, set) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": "pl"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{set}");
+    assert_eq!(set["effective"]["language"], "pl", "{set}");
+    let id = conversation_awaiting_reason(&e.app, &t).await;
+    wait_idle(&boot_bus(&e), &id).await;
+    let (s, pl) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!("/conversations/{id}/messages")),
+            Some(&t),
+            json!({"text":"they're too uncomfortable"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{pl}");
+    assert_eq!(pl["turn"], "published", "{pl}");
+    assert_eq!(
+        pl["text"],
+        carebus::messages::catalog("pl").checking,
+        "{pl}"
+    );
+    wait_idle(&boot_bus(&e), &id).await;
+}
+
+/// The conversation start and read responses carry the job's effective language (tenant default included), so the
+/// Customer chat page's chrome can follow it: English while none is set, the job's "pl" once it is.
+#[tokio::test]
+async fn the_conversation_carries_the_jobs_language() {
+    let e = crate::common::env("conv-language-response").await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(c["language"], "en", "{c}");
+    let id = c["conversation_id"].as_str().unwrap().to_string();
+    let (s, g) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j(&format!("/conversations/{id}")), Some(&t)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{g}");
+    assert_eq!(g["language"], "en", "{g}");
+    // The job's own language is Polish: a new conversation's start and read both carry "pl".
+    let (s, set) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            &crate::common::j("/settings"),
+            Some(&crate::common::admin()),
+            json!({"language": "pl"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{set}");
+    assert_eq!(set["effective"]["language"], "pl", "{set}");
+    let (s, c) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    assert_eq!(c["language"], "pl", "{c}");
+    let id = c["conversation_id"].as_str().unwrap().to_string();
+    let (s, g) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j(&format!("/conversations/{id}")), Some(&t)),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{g}");
+    assert_eq!(g["language"], "pl", "{g}");
 }

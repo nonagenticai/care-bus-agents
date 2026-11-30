@@ -45,10 +45,6 @@ const SENT_CLAIM_SECS: u64 = 24 * 3600;
 /// Delay before the forwarder resubscribes after its subscription failed or closed.
 const RESUBSCRIBE: Duration = Duration::from_secs(5);
 
-pub const GREETING: &str = "Hello! I am the care-bus assistant. Send me a message and I will help. Send /new to start a fresh conversation.";
-pub const NEW_CONVERSATION: &str = "Started a new conversation. What can I help you with?";
-pub const TEXT_ONLY: &str = "Sorry, I can only read text messages.";
-
 /// `TELEGRAM_*`. Present in [`crate::config::Config`] only when `TELEGRAM_ENABLED=true`.
 #[derive(Clone)]
 pub struct TelegramConfig {
@@ -403,15 +399,38 @@ pub async fn handle_update(st: AppState, update: Update) {
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
     else {
-        reply(&tg, place, TEXT_ONLY).await;
+        // Only the fixed replies need the job's language; a normal turn reads it again inside the turn.
+        let language = conversations::scope_language(&st, &cfg.scope).await;
+        reply(
+            &tg,
+            place,
+            carebus::messages::catalog(&language).telegram_text_only,
+        )
+        .await;
         return;
     };
     let bus = st.bus.scoped(&cfg.scope);
     let customer = customer_for(&st, cfg).await;
     match command(&text) {
-        Some("/start") => reply(&tg, place, GREETING).await,
+        Some("/start") => {
+            let language = conversations::scope_language(&st, &cfg.scope).await;
+            reply(
+                &tg,
+                place,
+                carebus::messages::catalog(&language).telegram_greeting,
+            )
+            .await
+        }
         Some("/new") => match map_new_conversation(&bus, place, &customer).await {
-            Ok(_) => reply(&tg, place, NEW_CONVERSATION).await,
+            Ok(_) => {
+                let language = conversations::scope_language(&st, &cfg.scope).await;
+                reply(
+                    &tg,
+                    place,
+                    carebus::messages::catalog(&language).telegram_new,
+                )
+                .await
+            }
             Err(e) => {
                 tracing::warn!(place = %place, error = %format!("{e:#}"), "telegram /new failed")
             }

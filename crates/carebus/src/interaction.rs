@@ -19,6 +19,9 @@ use crate::domain::{
     Outcome, QualifiedRequest, REQUEST_QUALIFIED, REQUEST_RESOLVED, RequestType, Resolution, Slots,
 };
 use crate::gates::{GateClient, RequestDecision, RequestGate, Verdict, response_state};
+use crate::language;
+use crate::language_source::{FixedLanguage, LanguageSource};
+use crate::messages;
 use crate::spaces::{ContextSpace, SpaceCatalog};
 
 pub const GROUP: &str = "interaction";
@@ -488,6 +491,8 @@ pub struct Interaction<Q: Qualifier> {
     request_gate: Option<Arc<dyn RequestGate>>,
     /// The response point through carebus-api (the daemon); `None`: replies are sent as composed.
     gates: Option<GateClient>,
+    /// Where this agent reads the language of its fixed replies (job, then tenant); English when unset.
+    language: Arc<dyn LanguageSource>,
 }
 
 impl<Q: Qualifier> Interaction<Q> {
@@ -499,6 +504,7 @@ impl<Q: Qualifier> Interaction<Q> {
             spaces: SpaceCatalog::bootstrap(),
             request_gate: None,
             gates: None,
+            language: Arc::new(FixedLanguage::new(language::DEFAULT)),
         }
     }
 
@@ -511,6 +517,18 @@ impl<Q: Qualifier> Interaction<Q> {
     /// Gate every composed reply (point `response`) through carebus-api; `None` leaves replies ungated.
     pub fn with_gates(mut self, gates: Option<GateClient>) -> Self {
         self.gates = gates;
+        self
+    }
+
+    /// Read the fixed replies' language from `language` (the daemon's carebus-api client).
+    pub fn with_language_source(mut self, language: Arc<dyn LanguageSource>) -> Self {
+        self.language = language;
+        self
+    }
+
+    /// Write every fixed reply in `code` (normalised leniently; an unknown code is English).
+    pub fn with_language(mut self, code: impl Into<String>) -> Self {
+        self.language = Arc::new(FixedLanguage::new(code));
         self
     }
 
@@ -529,6 +547,8 @@ impl<Q: Qualifier> Interaction<Q> {
     }
 
     pub async fn handle(&self, draft: &mut Option<Draft>, text: &str) -> Result<Turn> {
+        // Once per turn: every fixed string this turn composes reads in the job's language.
+        let language = self.language.language(self.bus.scope().cloned()).await;
         let ex = self
             .qualifier
             .extract(text, draft.as_ref(), &self.start, &self.spaces)
@@ -547,7 +567,7 @@ impl<Q: Qualifier> Interaction<Q> {
         let mut ready: Option<&ContextSpace> = None;
         if !keep {
             match named {
-                None => answer = Some(Turn::Unclear(self.unclear())),
+                None => answer = Some(Turn::Unclear(self.unclear_in(&language))),
                 Some(rt) => {
                     *draft = Some(Draft {
                         request_type: rt,
@@ -565,13 +585,13 @@ impl<Q: Qualifier> Interaction<Q> {
                 None => {
                     // A stored draft whose context space the job no longer has (a release removed it): start over.
                     *draft = None;
-                    answer = Some(Turn::Unclear(self.unclear()));
+                    answer = Some(Turn::Unclear(self.unclear_in(&language)));
                 }
                 Some(space) => {
                     fill_question(&space.required, &mut d.slots, text);
                     if let Some(first) = d.slots.missing(&space.required).first() {
                         d.awaiting = Some((*first).to_string());
-                        answer = Some(Turn::Ask(self.question(first)));
+                        answer = Some(Turn::Ask(self.question_in(first, &language)));
                     } else {
                         ready = Some(space);
                     }
@@ -631,8 +651,9 @@ impl<Q: Qualifier> Interaction<Q> {
         Ok(())
     }
 
-    /// What the customer reads when no request type of this job was recognised.
-    fn unclear(&self) -> String {
+    /// What the customer reads when no request type of this job was recognised, in `language`.
+    fn unclear_in(&self, language: &str) -> String {
+        let catalog = messages::catalog(language);
         let names: Vec<String> = self
             .spaces
             .spaces()
@@ -644,15 +665,24 @@ impl<Q: Qualifier> Interaction<Q> {
                 .iter()
                 .all(|b| self.spaces.by_request_type(b).is_some());
         if names.is_empty() {
-            "I can't take requests here yet. A colleague will reply by email.".into()
+            catalog.unclear_empty.into()
         } else if bootstrap {
-            "I can help with returns, warranty claims, deliveries, payments and general questions. What do you need?".into()
+            catalog.unclear_bootstrap.into()
         } else {
-            format!("I can help with: {}. What do you need?", names.join(", "))
+            let names = names.join(", ");
+            messages::fill(catalog.unclear_named, &[("names", names.as_str())])
         }
     }
 
-    fn question(&self, slot: &str) -> String {
+    /// [`Self::unclear_in`] in English: the reference text the other languages translate.
+    #[allow(dead_code)] // kept for the English unit tests; every turn goes through `unclear_in`
+    fn unclear(&self) -> String {
+        self.unclear_in(language::DEFAULT)
+    }
+
+    /// The question for `slot`, in `language`.
+    fn question_in(&self, slot: &str, language: &str) -> String {
+        let catalog = messages::catalog(language);
         match slot {
             "order_id" => {
                 let items: Vec<String> = self
@@ -667,17 +697,24 @@ impl<Q: Qualifier> Interaction<Q> {
                         )
                     })
                     .collect();
-                format!(
-                    "Which order is this about? I can see {}. For older orders, please share the order number.",
-                    items.join(" and ")
-                )
+                let items = items.join(" and ");
+                messages::fill(catalog.ask_order, &[("items", items.as_str())])
             }
-            "reason" => "What's the reason you'd like to return it?".into(),
-            "defect" => "What exactly is wrong with it?".into(),
-            "error_type" => "Were you charged twice, or was a payment declined?".into(),
-            "question" => "What's your question?".into(),
-            other => format!("Could you tell me the {}?", other.replace('_', " ")),
+            "reason" => catalog.ask_reason.into(),
+            "defect" => catalog.ask_defect.into(),
+            "error_type" => catalog.ask_error_type.into(),
+            "question" => catalog.ask_question.into(),
+            other => {
+                let field = other.replace('_', " ");
+                messages::fill(catalog.ask_other, &[("field", field.as_str())])
+            }
         }
+    }
+
+    /// [`Self::question_in`] in English: the reference text the other languages translate.
+    #[allow(dead_code)] // kept for the English unit tests; every turn goes through `question_in`
+    fn question(&self, slot: &str) -> String {
+        self.question_in(slot, language::DEFAULT)
     }
 
     /// Consume resolutions and hand each composed reply to `reply` once per case.
@@ -733,7 +770,8 @@ impl<Q: Qualifier> Interaction<Q> {
     /// reuses it. A transport error to carebus-api counts as failed closed for this delivery only (whether the
     /// point has fail-closed questions is unknown then, and the response gate is a safety gate); it is not stored.
     async fn gated_reply(&self, res: &Resolution) -> Result<String> {
-        let reply = compose_reply(res);
+        let language = self.language.language(self.bus.scope().cloned()).await;
+        let reply = compose_reply_in(res, &language);
         let (Some(gates), Some(scope)) = (&self.gates, self.bus.scope()) else {
             return Ok(reply);
         };
@@ -753,7 +791,9 @@ impl<Q: Qualifier> Interaction<Q> {
                         // Not stored: a transport error is not carebus-api's verdict, so a redelivery asks again.
                         // This delivery still fails closed.
                         tracing::warn!(case = %res.case_id, error = %format!("{e:#}"), "response gate unreachable; failing closed");
-                        return Ok(Verdict::failed_closed("carebus-api unreachable").text());
+                        return Ok(
+                            Verdict::failed_closed("carebus-api unreachable").text_in(&language)
+                        );
                     }
                 };
                 // First verdict wins: a concurrent delivery that stored one already decides for both.
@@ -771,7 +811,7 @@ impl<Q: Qualifier> Interaction<Q> {
             }
         };
         Ok(if verdict.stops() {
-            verdict.text()
+            verdict.text_in(&language)
         } else {
             reply
         })
@@ -838,8 +878,15 @@ fn without_citation_markers(text: &str, max: usize) -> String {
     out.trim().to_string()
 }
 
-/// Template replies. A rig agent can phrase these instead; the facts stay the same.
+/// Template replies in English, the default language. A rig agent can phrase these instead; the
+/// facts stay the same.
 pub fn compose_reply(r: &Resolution) -> String {
+    compose_reply_in(r, language::DEFAULT)
+}
+
+/// [`compose_reply`] in `language`: the same facts through the fixed templates of [`crate::messages`].
+pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
+    let c = messages::catalog(language);
     let f = &r.facts;
     let s = |obj: &str, k: &str| {
         f.get(obj)
@@ -852,46 +899,83 @@ pub fn compose_reply(r: &Resolution) -> String {
             .unwrap_or_default()
     };
     match r.outcome {
-        Outcome::Failed => format!(
-            "I couldn't finish this automatically ({}). A colleague will follow up by email today.",
-            r.reason.as_deref().unwrap_or("unknown error")
+        Outcome::Failed => messages::fill(
+            c.failed,
+            &[("reason", r.reason.as_deref().unwrap_or("unknown error"))],
         ),
         Outcome::NotEligible => r
             .reason
             .clone()
-            .unwrap_or_else(|| "This request isn't eligible.".into()),
+            .unwrap_or_else(|| c.not_eligible.to_string()),
         Outcome::Completed => match r.request_type.as_str() {
-            "delivery_status" if s("shipment", "status") == "delivered" => format!(
-                "Your {} was delivered on {}.",
-                s("order", "item"),
-                s("shipment", "delivered_at")
-            ),
-            "delivery_status" => format!(
-                "Your {} is with {}. Last update: {}. Expected: {}.",
-                s("order", "item"),
-                s("shipment", "carrier"),
-                s("shipment", "last_event"),
-                s("shipment", "eta")
-            ),
-            "return" => format!(
-                "Return approved: {} for your {}. A prepaid {} label is on its way by email.",
-                s("rma", "rma_id"),
-                s("order", "item"),
-                s("rma", "carrier")
-            ),
-            "warranty_claim" => format!(
-                "Warranty claim {} registered for your {}. {}",
-                s("claim", "claim_id"),
-                s("order", "item"),
-                s("claim", "next_step")
-            ),
-            "payment_error" => format!(
-                "{} was a duplicate charge. Refund {} of €{} is issued and arrives within {}.",
-                s("rules", "refund_payment_id"),
-                s("refund", "refund_id"),
-                s("refund", "amount"),
-                s("refund", "eta")
-            ),
+            "delivery_status" if s("shipment", "status") == "delivered" => {
+                let (item, date) = (s("order", "item"), s("shipment", "delivered_at"));
+                messages::fill(
+                    c.delivered,
+                    &[("item", item.as_str()), ("date", date.as_str())],
+                )
+            }
+            "delivery_status" => {
+                let (item, carrier, event, eta) = (
+                    s("order", "item"),
+                    s("shipment", "carrier"),
+                    s("shipment", "last_event"),
+                    s("shipment", "eta"),
+                );
+                messages::fill(
+                    c.in_transit,
+                    &[
+                        ("item", item.as_str()),
+                        ("carrier", carrier.as_str()),
+                        ("event", event.as_str()),
+                        ("eta", eta.as_str()),
+                    ],
+                )
+            }
+            "return" => {
+                let (rma, item, carrier) =
+                    (s("rma", "rma_id"), s("order", "item"), s("rma", "carrier"));
+                messages::fill(
+                    c.return_approved,
+                    &[
+                        ("rma", rma.as_str()),
+                        ("item", item.as_str()),
+                        ("carrier", carrier.as_str()),
+                    ],
+                )
+            }
+            "warranty_claim" => {
+                let (claim, item, next_step) = (
+                    s("claim", "claim_id"),
+                    s("order", "item"),
+                    s("claim", "next_step"),
+                );
+                messages::fill(
+                    c.warranty_claim,
+                    &[
+                        ("claim", claim.as_str()),
+                        ("item", item.as_str()),
+                        ("next_step", next_step.as_str()),
+                    ],
+                )
+            }
+            "payment_error" => {
+                let (payment, refund, amount, eta) = (
+                    s("rules", "refund_payment_id"),
+                    s("refund", "refund_id"),
+                    s("refund", "amount"),
+                    s("refund", "eta"),
+                );
+                messages::fill(
+                    c.payment_error,
+                    &[
+                        ("payment", payment.as_str()),
+                        ("refund", refund.as_str()),
+                        ("amount", amount.as_str()),
+                        ("eta", eta.as_str()),
+                    ],
+                )
+            }
             // faq_ask returns `{answer, citations, sources, timings_ms}`. Only an answer
             // that cites at least one source is grounded; anything else escalates. The stored
             // answer keeps its markers and ids (the audit trail); what the visitor reads does not.
@@ -921,7 +1005,7 @@ pub fn compose_reply(r: &Resolution) -> String {
                     .filter(|a| !a.is_empty());
                 match answer {
                     Some(a) if cited > 0 => without_citation_markers(&unescaped_newlines(a), bound),
-                    _ => FAQ_FALLBACK.into(),
+                    _ => c.faq_fallback.into(),
                 }
             }
             // The website actions. The step's `as` name is the request type, so the tool's
@@ -930,20 +1014,22 @@ pub fn compose_reply(r: &Resolution) -> String {
                 let (email, edition) = (s("ebook", "email"), s("ebook", "edition"));
                 match s("ebook", "status").as_str() {
                     "sent" => {
+                        let mut text = messages::fill(
+                            c.ebook_sent,
+                            &[("edition", edition.as_str()), ("email", email.as_str())],
+                        );
                         let link = s("ebook", "link");
-                        if link.is_empty() {
-                            format!("Done — the {edition} ebook is on its way to {email}.")
-                        } else {
-                            format!("Done — the {edition} ebook is on its way to {email}.\n{link}")
+                        if !link.is_empty() {
+                            text.push('\n');
+                            text.push_str(&link);
                         }
+                        text
                     }
-                    "waitlist" => format!(
-                        "The {edition} edition isn't published yet, so {email} is on its waitlist. \
-                         George will send the link once it is published."
+                    "waitlist" => messages::fill(
+                        c.ebook_waitlist,
+                        &[("edition", edition.as_str()), ("email", email.as_str())],
                     ),
-                    _ => "I couldn't file the ebook request. Please try again, or use \
-                          https://nonagentic.ai/book/request."
-                        .into(),
+                    _ => c.ebook_failed.into(),
                 }
             }
             "early_access" => {
@@ -952,29 +1038,30 @@ pub fn compose_reply(r: &Resolution) -> String {
                     "proposed" => {
                         let summary = s("early_access", "summary");
                         if summary.is_empty() {
-                            format!(
-                                "I can ask for early access to {product} for {email}. Reply yes to confirm."
+                            messages::fill(
+                                c.early_proposed,
+                                &[("product", product.as_str()), ("email", email.as_str())],
                             )
                         } else {
-                            format!("{summary} Reply yes to confirm.")
+                            messages::fill(
+                                c.early_summary_confirm,
+                                &[("summary", summary.as_str())],
+                            )
                         }
                     }
-                    "filed" => format!(
-                        "Filed — early access to {product} is registered for {email}. \
-                         A confirmation is on its way."
+                    "filed" => messages::fill(
+                        c.early_filed,
+                        &[("product", product.as_str()), ("email", email.as_str())],
                     ),
-                    _ => "I couldn't file the early-access request. Please try again in a moment."
-                        .into(),
+                    _ => c.early_failed.into(),
                 }
             }
-            "handover" => {
-                "I've brought George into this conversation — he may join shortly.".into()
-            }
+            "handover" => c.handover.into(),
             // A request type of a context space added in a release: no template, a plain confirmation.
-            other => format!(
-                "Your {} request is done. A confirmation is on its way by email.",
-                other.replace('_', " ")
-            ),
+            other => {
+                let request = other.replace('_', " ");
+                messages::fill(c.generic_done, &[("request", request.as_str())])
+            }
         },
     }
 }
@@ -1475,6 +1562,40 @@ mod tests {
         assert_eq!(
             compose_reply(&r),
             "I've brought George into this conversation — he may join shortly."
+        );
+    }
+
+    #[test]
+    fn fixed_replies_follow_the_language() {
+        let ebook = completed(
+            "ebook",
+            serde_json::json!({"ebook": {"status": "sent", "edition": "English",
+                "email": "a@example.com", "link": "https://nonagentic.ai/book/download/7000"}}),
+        );
+        let handover = completed(
+            "handover",
+            serde_json::json!({"handover": {"status": "handed_over"}}),
+        );
+        let not_eligible = Resolution {
+            case_id: "CASE-1".into(),
+            request_type: RequestType::new("return").unwrap(),
+            outcome: Outcome::NotEligible,
+            reason: None,
+            facts: serde_json::Map::new(),
+        };
+        for r in [&ebook, &handover, &not_eligible] {
+            // The English templates are pinned one by one in messages::tests; here the point is that the same
+            // facts read differently when the job language is Polish.
+            assert_ne!(compose_reply_in(r, "pl"), compose_reply_in(r, "en"));
+        }
+        assert_eq!(
+            compose_reply_in(&not_eligible, "pl"),
+            messages::catalog("pl").not_eligible
+        );
+        // The language value is read leniently, the same as every other language read.
+        assert_eq!(
+            compose_reply_in(&handover, "de-DE"),
+            messages::catalog("de").handover
         );
     }
 }

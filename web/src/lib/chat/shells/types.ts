@@ -1,5 +1,6 @@
 import type { Snippet } from 'svelte';
 import type { ChatLine } from '../looks';
+import type { ChatLanguage } from '../messages';
 
 /** What every look draws; the page owns the conversation, a shell only presents it. */
 export interface ShellProps {
@@ -7,6 +8,8 @@ export interface ShellProps {
 	/** A turn is in flight: show the agent typing. */
 	typing: boolean;
 	agentName: string;
+	/** The conversation's language: the chrome and the clock follow it. */
+	lang: ChatLanguage;
 	customerName: string;
 	/** The composer's text (bindable). */
 	text: string;

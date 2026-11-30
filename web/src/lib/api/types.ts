@@ -76,12 +76,14 @@ export interface BusAck {
 	correlation_id: string;
 }
 // POST /api/conversations (201). Name and tier come from the demo customers table; null when that
-// lookup failed (the conversation still starts).
+// lookup failed (the conversation still starts). `language` is the job's effective language for the
+// page chrome; optional so older servers and mocks still type-check.
 export interface ConversationStart {
 	conversation_id: string;
 	customer_id: string;
 	customer_name: string | null;
 	customer_tier: string | null;
+	language?: string | null;
 }
 // carebus::chat::ChatEvent (SSE `event: chat`, Conversation.messages). `case_id` is
 // `skip_serializing_if = "Option::is_none"`: the key is absent, never null. Only the agent reply
@@ -94,12 +96,14 @@ export interface ChatEvent {
 	at_ms: number;
 }
 // GET /api/conversations/{id}. `customer_id` is null for a conversation whose stored hash lost it;
-// the console never invents a demo identity for it.
+// the console never invents a demo identity for it. `language` is the conversation's effective job
+// language; optional so older servers and mocks still type-check.
 export interface Conversation {
 	conversation_id: string;
 	customer_id: string | null;
 	messages: ChatEvent[];
 	case_ids: string[];
+	language?: string | null;
 }
 // POST /api/conversations/{id}/messages: 200 with the turn, or 202 `queued` (another turn is running; the server
 // qualifies this text with everything else queued and the reply arrives as a `chat` event; `text` is "").
@@ -882,11 +886,17 @@ export interface KnowledgeStoreItem extends Overlay {
 	description: string | null;
 	strata_store_id: string | null;
 }
+/** routes::tenant_settings (GET/PUT /api/tenant/settings): the tenant-wide language default; null = English. */
+export interface TenantSettings {
+	language: string | null;
+}
 /** routes::settings (GET /api/jobs/{job}/settings): `override` maps a key to a string, or null = base value hidden. */
 export interface JobSettingsView {
 	base: Record<string, string | null>;
 	override: Record<string, string | null>;
 	effective: Record<string, string | null>;
+	/** The tenant's default language (routes::tenant_settings); absent on a server that predates it, null when unset. */
+	tenant?: { language: string | null };
 }
 export type ConflictKind =
 	'base_changed' | 'base_removed' | 'base_added' | 'parent_missing' | 'base_shadowed';

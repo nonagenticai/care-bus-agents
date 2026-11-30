@@ -1,35 +1,37 @@
 <script lang="ts">
+	import { t, type ChatLanguage } from './messages';
 	import type { ChatSession } from './session.svelte';
 
 	/** The console's resend affordances: an unknown outcome, a rejected send, a conversation that did not load. */
-	let { chat }: { chat: ChatSession } = $props();
+	let { chat, lang }: { chat: ChatSession; lang: ChatLanguage } = $props();
 </script>
 
 {#if chat.unknown}
 	<div class="cn err" role="alert">
-		Send outcome unknown: the connection failed before the server answered, so it may or may not have received
-		your message. New messages are paused until you settle this.
+		{t(lang, 'notice_unknown')}
 		<div class="cn-row">
-			<button class="btn sm" type="button" onclick={() => chat.retry()}>Reload conversation</button>
-			<button class="btn sm" type="button" onclick={() => chat.resendAnyway()}>Resend anyway</button>
-			<button class="btn sm" type="button" onclick={() => chat.discard()}>Discard</button>
+			<button class="btn sm" type="button" onclick={() => chat.retry()}>{t(lang, 'notice_reload')}</button>
+			<button class="btn sm" type="button" onclick={() => chat.resendAnyway()}>
+				{t(lang, 'notice_resend')}
+			</button>
+			<button class="btn sm" type="button" onclick={() => chat.discard()}>{t(lang, 'notice_discard')}</button>
 		</div>
 	</div>
 {:else if chat.failedSend}
 	<div class="cn err">
-		Not sent: {chat.outbox.error ?? 'the server rejected it before the page was reloaded.'}
+		{t(lang, 'notice_not_sent', { error: chat.outbox.error ?? t(lang, 'notice_not_sent_fallback') })}
 		<div class="cn-row">
-			<button class="btn sm" type="button" onclick={() => chat.retrySend()}>Retry message</button>
-			<button class="btn sm" type="button" onclick={() => chat.discard()}>Discard</button>
+			<button class="btn sm" type="button" onclick={() => chat.retrySend()}>{t(lang, 'notice_retry')}</button>
+			<button class="btn sm" type="button" onclick={() => chat.discard()}>{t(lang, 'notice_discard')}</button>
 		</div>
 	</div>
 {/if}
 {#if chat.error}
 	<div class="cn err" role="status">
-		Conversation unavailable: {chat.error}
+		{t(lang, 'notice_unavailable', { error: chat.error })}
 		<div class="cn-row">
 			<button class="btn sm" type="button" onclick={() => chat.retry()}>
-				{chat.conversationId || chat.unreachable ? 'Reload conversation' : 'Start conversation'}
+				{chat.conversationId || chat.unreachable ? t(lang, 'notice_reload') : t(lang, 'notice_start')}
 			</button>
 		</div>
 	</div>

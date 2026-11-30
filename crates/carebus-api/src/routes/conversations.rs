@@ -68,6 +68,23 @@ impl Conv {
     }
 }
 
+/// The job's console settings from one `settings::view`: the effective `demo_customer` (trimmed,
+/// non-empty) and the effective answer language (the job's own setting, else the tenant default),
+/// normalised. Shared by the conversation's start/read responses and the turn's fixed replies.
+pub(crate) async fn console_settings(
+    conn: &mut sqlx::PgConnection,
+    job_id: Uuid,
+) -> ApiResult<(Option<String>, String)> {
+    let view = settings::view(conn, job_id).await?;
+    let customer = view["effective"]["demo_customer"]
+        .as_str()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned);
+    let language = carebus::language::normalise(view["effective"]["language"].as_str()).to_owned();
+    Ok((customer, language))
+}
+
 /// The record the console acts as for this job: its effective `demo_customer` setting. That is tenant
 /// data from the job's settings row, never a compiled default; absent means the console opens a visitor
 /// conversation.
@@ -75,12 +92,7 @@ pub(crate) async fn console_customer(
     conn: &mut sqlx::PgConnection,
     job_id: Uuid,
 ) -> ApiResult<Option<String>> {
-    let view = settings::view(conn, job_id).await?;
-    Ok(view["effective"]["demo_customer"]
-        .as_str()
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(str::to_owned))
+    Ok(console_settings(conn, job_id).await?.0)
 }
 
 /// A conversation nobody is a record of: the job has no `demo_customer`, so it acts as a fresh visitor.
@@ -106,10 +118,11 @@ async fn create(
     State(s): State<AppState>,
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     // The job owns the console's demo identity. Without one (a website or other non-retail job) the
-    // conversation is a visitor's: no demo record is read and no other tenant's profile is shown.
-    let demo_customer = {
+    // conversation is a visitor's: no demo record is read and no other tenant's profile is shown. The
+    // same one settings read yields the language the chat page's chrome follows.
+    let (demo_customer, language) = {
         let mut tx = ctx.begin(&s.db).await?;
-        console_customer(&mut tx, ctx.job_id).await?
+        console_settings(&mut tx, ctx.job_id).await?
     };
     let customer = demo_customer.clone().unwrap_or_else(visitor_customer);
     let bus = s.bus.scoped(&ctx.scope());
@@ -125,6 +138,7 @@ async fn create(
             "customer_id": customer,
             "customer_name": name,
             "customer_tier": tier,
+            "language": language,
         })),
     ))
 }
@@ -266,11 +280,28 @@ async fn one(
         .collect();
     let cases: Vec<String> = c.lrange(chat::cases_key(&bus, &id), 0, -1).await?;
     let customer: Option<String> = c.hget(chat::conv_key(&bus, &id), "customer_id").await?;
+    // The job's effective language, so the Customer chat page's chrome follows it. A failed read never
+    // fails the conversation: the response carries English, and the warning says why.
+    let language = {
+        let result: ApiResult<String> = async {
+            let mut tx = ctx.begin(&s.db).await?;
+            Ok(console_settings(&mut tx, ctx.job_id).await?.1)
+        }
+        .await;
+        match result {
+            Ok(language) => language,
+            Err(e) => {
+                tracing::warn!(conversation = %id, error = %e, "reading the job language failed; the conversation reads in English");
+                carebus::language::DEFAULT.to_string()
+            }
+        }
+    };
     Ok(Json(json!({
         "conversation_id": id,
         "customer_id": customer,
         "messages": messages,
         "case_ids": cases,
+        "language": language,
     })))
 }
 
@@ -344,9 +375,6 @@ async fn accept(c: &Conv, id: &str, text: &str) -> ApiResult<Option<String>> {
 }
 
 type Reply = ApiResult<(StatusCode, Json<Value>)>;
-
-/// Logged to the conversation when a turn fails (mirrors the POST's 503 "llm is unavailable").
-pub const TURN_FAILED: &str = "Sorry, I could not process your last message: the assistant is unavailable right now. Please send it again.";
 
 /// How often [`spawn_inbox_sweeper`] looks for stranded inboxes, and how many it drains per tick (per scope).
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
@@ -452,9 +480,10 @@ async fn drain(
             // The drained texts may belong to other senders (who got 202): tell the conversation, not only
             // the holder's POST. They are not requeued, so a model outage cannot loop.
             tracing::warn!(conversation = %id, error = ?e, "a turn failed; asking the customer to resend");
+            let language = effective_language(c).await;
+            let failed = carebus::messages::catalog(&language).turn_failed;
             if let Err(e) =
-                chat::append_and_publish(&c.bus, &ChatEvent::new(id, "agent", TURN_FAILED, None))
-                    .await
+                chat::append_and_publish(&c.bus, &ChatEvent::new(id, "agent", failed, None)).await
             {
                 tracing::warn!(conversation = %id, error = %format!("{e:#}"), "logging the failed-turn notice failed");
             }
@@ -481,6 +510,43 @@ async fn drain(
     }
 }
 
+/// The job's effective answer language for this turn (its own setting, else the tenant default), normalised.
+/// Any failure answers in English and logs; a turn never fails because the language cannot be read.
+async fn effective_language(cv: &Conv) -> String {
+    let result: ApiResult<String> = async {
+        let mut tx = begin_scoped(&cv.st.db, cv.tenant, Some(cv.job_id)).await?;
+        Ok(console_settings(&mut tx, cv.job_id).await?.1)
+    }
+    .await;
+    match result {
+        Ok(language) => language,
+        Err(e) => {
+            tracing::warn!(tenant = %cv.tenant, job = %cv.job_id, error = %e, "reading the job language failed; answering in English");
+            carebus::language::DEFAULT.to_string()
+        }
+    }
+}
+
+/// The job's effective answer language for a scope outside a request (the Telegram channel, the handover
+/// reply): its own setting, else the tenant default, normalised. Any failure answers in English and logs;
+/// those replies never fail because the language cannot be read.
+pub(crate) async fn scope_language(st: &AppState, scope: &Scope) -> String {
+    let result: ApiResult<String> = async {
+        let job_id = job_id(st, scope).await.map_err(ApiError::Internal)?;
+        let mut tx = begin_scoped(&st.db, scope.tenant, Some(job_id)).await?;
+        let view = settings::view(&mut tx, job_id).await?;
+        Ok(carebus::language::normalise(view["effective"]["language"].as_str()).to_owned())
+    }
+    .await;
+    match result {
+        Ok(language) => language,
+        Err(e) => {
+            tracing::warn!(tenant = %scope.tenant, job = %scope.job, error = %e, "reading the job language failed; answering in English");
+            carebus::language::DEFAULT.to_string()
+        }
+    }
+}
+
 async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     let mut c = cv.bus.conn();
     let raw: Option<String> = c.hget(chat::conv_key(&cv.bus, id), "draft").await?;
@@ -502,16 +568,22 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     let spaces = scope_spaces(cv).await?;
     // The tenant's `qualify` binding, else the platform default (chat_q::qualifier_for).
     let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant).await?;
+    // The language every fixed reply of this turn composes in (tenant default, job override wins).
+    let language = effective_language(cv).await;
     // The request gate (spec 2026-10-18 §3): after qualifying, before `request.qualified` is published.
     let gate = std::sync::Arc::new(crate::gates::TurnGate {
         st: cv.st.clone(),
         tenant: cv.tenant,
         job_id: cv.job_id,
         conversation_id: id.to_string(),
+        language: language.clone(),
     });
     let mut agent = Interaction::new(cv.bus.clone(), QualifierRef(qualifier))
         .with_spaces(spaces)
-        .with_request_gate(gate);
+        .with_request_gate(gate)
+        .with_language_source(std::sync::Arc::new(
+            carebus::language_source::FixedLanguage::new(language.clone()),
+        ));
     agent.start = start;
     // Model usage of this turn into the usage ledger (always) and the billing outbox (only with METERING_EMIT_ENABLED).
     // The platform qualifier's calls carry this tenant (X-Effective-Tenant-Id) so its cost is billed to it; a
@@ -579,7 +651,7 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
             tokio::spawn(async move { stamp_conversation(&c, &conv_id, &case_id).await });
             (
                 "published",
-                "Thanks, I have everything I need. Checking this for you now.".to_string(),
+                carebus::messages::catalog(&language).checking.to_string(),
                 Some(case),
             )
         }

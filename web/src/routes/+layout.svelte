@@ -124,7 +124,10 @@
 								? ([['/admin/onboarding', 'Onboarding', 'onboarding']] as [string, string, string][])
 								: []),
 							...(session.can('tenant_admin')
-								? ([['/admin/users', 'Users', 'agents']] as [string, string, string][])
+								? ([
+										['/admin/users', 'Users', 'agents'],
+										['/admin/tenant', 'Tenant settings', 'procedures'],
+									] as [string, string, string][])
 								: []),
 						],
 					],

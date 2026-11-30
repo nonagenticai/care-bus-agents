@@ -445,6 +445,7 @@ export async function mockApi(
 					customer_id: 'C-10482',
 					customer_name: 'Anna de Vries',
 					customer_tier: 'Gold',
+					language: 'en',
 				},
 				201,
 			);

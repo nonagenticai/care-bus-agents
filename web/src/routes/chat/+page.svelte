@@ -4,23 +4,16 @@
 	import { setQuery } from '$lib/query';
 	import { api } from '$lib/app.svelte';
 	import { getToken } from '$lib/auth/keycloak';
-	import type { FeedStatus } from '$lib/api/sse';
 	import { ChatSession } from '$lib/chat/session.svelte';
-	import { chatLines, loadLook, LOOKS, type Look } from '$lib/chat/looks';
+	import { chatLines, loadLook, type Look } from '$lib/chat/looks';
+	import { t, type ChatKey } from '$lib/chat/messages';
 	import LookSwitcher from '$lib/chat/LookSwitcher.svelte';
 	import SendNotices from '$lib/chat/SendNotices.svelte';
 	import TeamsShell from '$lib/chat/shells/TeamsShell.svelte';
 	import SlackShell from '$lib/chat/shells/SlackShell.svelte';
 	import WhatsAppShell from '$lib/chat/shells/WhatsAppShell.svelte';
 
-	const AGENT = 'Care agent';
 	const SHELLS = { teams: TeamsShell, slack: SlackShell, whatsapp: WhatsAppShell };
-	const FEED: Record<FeedStatus, string> = {
-		connecting: 'connecting…',
-		open: 'connected',
-		retrying: 'reconnecting…',
-		stopped: 'not connected',
-	};
 
 	let look = $state<Look>(loadLook());
 	let text = $state('');
@@ -53,7 +46,9 @@
 	});
 	const lines = $derived(chatLines(chat.store.chat, chat.outbox.items));
 	const Shell = $derived(SHELLS[look]);
-	const lookName = $derived(LOOKS.find(([id]) => id === look)?.[1] ?? '');
+	const lang = $derived(chat.language);
+	const lookName = $derived(t(lang, ('look_' + look) as ChatKey));
+	const feedLabel = $derived(t(lang, ('feed_' + chat.feedStatus) as ChatKey));
 
 	function send() {
 		if (chat.send(text)) text = '';
@@ -66,29 +61,35 @@
 <div class="chat-page">
 	<div class="chat-bar">
 		<div class="chat-title">
-			<h1>Customer chat</h1>
+			<h1>{t(lang, 'title')}</h1>
 			<p class="muted">
-				Chat as a customer{chat.customer?.name ? ` (${chat.customer.name})` : ''} in a {lookName} look. Live feed:
-				<span class="conn" data-s={chat.feedStatus} role="status">{FEED[chat.feedStatus]}</span>
+				{t(lang, 'subtitle', {
+					name: chat.customer?.name ? t(lang, 'name_suffix', { name: chat.customer.name }) : '',
+					look: lookName,
+					status: '',
+				})}<span class="conn" data-s={chat.feedStatus} role="status">{feedLabel}</span>
 			</p>
 		</div>
 		<div class="chat-actions">
-			<LookSwitcher bind:look />
-			<button class="btn sm" type="button" onclick={() => chat.reset()}>New conversation</button>
+			<LookSwitcher bind:look {lang} />
+			<button class="btn sm" type="button" onclick={() => chat.reset()}>
+				{t(lang, 'new_conversation')}
+			</button>
 		</div>
 	</div>
 	<div class="chat-stage">
 		<Shell
 			{lines}
 			typing={chat.inFlight}
-			agentName={AGENT}
-			customerName={chat.customer?.name ?? 'You'}
+			agentName={t(lang, 'agent')}
+			{lang}
+			customerName={chat.customer?.name ?? t(lang, 'you')}
 			bind:text
 			locked={chat.unknown}
 			onsend={send}
 		>
 			{#snippet notice()}
-				<SendNotices {chat} />
+				<SendNotices {chat} {lang} />
 			{/snippet}
 		</Shell>
 	</div>
@@ -121,17 +122,17 @@
 		align-items: center;
 		gap: 8px;
 	}
-	.conn[data-s='open'] {
-		color: var(--ok);
-	}
-	.conn[data-s='retrying'] {
-		color: var(--warn);
-	}
 	.chat-stage {
 		height: max(460px, calc(100dvh - 230px));
 		border: 1px solid var(--line);
 		border-radius: 10px;
 		overflow: hidden;
 		min-width: 0;
+	}
+	.conn[data-s='open'] {
+		color: var(--ok);
+	}
+	.conn[data-s='retrying'] {
+		color: var(--warn);
 	}
 </style>

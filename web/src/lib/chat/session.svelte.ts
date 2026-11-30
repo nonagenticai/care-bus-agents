@@ -2,6 +2,7 @@ import { ApiError, type Api } from '$lib/api/client';
 import { EventFeed, type FeedStatus } from '$lib/api/sse';
 import type { BusAck, BusEvent, ChatEvent, MessageTurn } from '$lib/api/types';
 import { ConsoleStore, Epoch } from '$lib/console/console.svelte';
+import { chatLanguage, type ChatLanguage } from './messages';
 import {
 	CONVERSATION_KEY,
 	type Batch,
@@ -78,6 +79,8 @@ export class ChatSession {
 	readonly store = new ConsoleStore();
 	conversationId = $state<string | null>(null);
 	customer = $state<Customer | null>(null);
+	/** The conversation's effective job language, as the server reports it; drives the page chrome. */
+	language = $state<ChatLanguage>('en');
 	lastTurn = $state<Exclude<MessageTurn['turn'], 'queued'> | null>(null);
 	feedStatus = $state<FeedStatus>('stopped');
 	error = $state('');
@@ -258,6 +261,7 @@ export class ChatSession {
 		this.feed?.stop();
 		this.feed = null;
 		this.error = '';
+		if (fresh) this.language = 'en';
 		const api = this.o.api();
 		try {
 			let id = fresh ? null : (this.o.readUrl?.() ?? readValue(this.key));
@@ -266,7 +270,9 @@ export class ChatSession {
 			let profile: { name: string | null; tier: string | null } | null = null;
 			if (id) {
 				try {
-					customerId = (await api.conversation(id)).customer_id;
+					const conv = await api.conversation(id);
+					customerId = conv.customer_id;
+					if (!this.epoch.stale(g)) this.language = chatLanguage(conv.language);
 				} catch (e) {
 					// Only a conversation the server says does not exist is replaced. Any other failure (network,
 					// 5xx, 401) keeps the id, the URL and its stored outbox; "Reload conversation" tries again.
@@ -284,6 +290,7 @@ export class ChatSession {
 				id = r.conversation_id;
 				customerId = r.customer_id;
 				profile = { name: r.customer_name, tier: r.customer_tier };
+				this.language = chatLanguage(r.language);
 			}
 			const cid = id;
 			this.unreachable = null;
@@ -378,6 +385,7 @@ export class ChatSession {
 		this.store.reset();
 		this.conversationId = null;
 		this.customer = null;
+		this.language = 'en';
 		this.outbox = emptyOutbox();
 		this.lastTurn = null;
 		this.busyHold = false;

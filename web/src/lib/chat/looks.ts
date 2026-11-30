@@ -94,11 +94,3 @@ export function chatLines(chat: ChatEvent[], pending: Pending[]): ChatLine[] {
 		})),
 	];
 }
-
-/** Short words for an unsent message's state, shown beside it in every look. */
-export const PENDING_LABEL: Record<PendingStatus, string> = {
-	queued: 'queued',
-	sending: 'sending',
-	unknown: 'outcome unknown',
-	failed: 'not sent',
-};

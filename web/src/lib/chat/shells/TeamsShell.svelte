@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { ICON } from '../icons';
-	import { PENDING_LABEL, formatTime, initials, type LineStatus } from '../looks';
+	import { formatTime, initials, type LineStatus } from '../looks';
+	import { t, type ChatKey } from '../messages';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
 		lines,
 		typing,
 		agentName,
+		lang,
 		customerName,
 		text = $bindable(),
 		locked,
@@ -18,12 +20,14 @@
 
 <div class="tm-host" data-look="teams">
 	<div class="tm">
-		<section class="tm-conv" aria-label="Conversation with {agentName}">
+		<section class="tm-conv" aria-label={t(lang, 'shell_conversation_aria', { agent: agentName })}>
 			<header class="tm-head">
 				<div class="tm-ava bot lg">{initials(agentName)}</div>
 				<div class="tm-head-meta">
 					<span class="tm-head-name">{agentName}</span>
-					<span class="tm-head-sub">{typing ? 'Typing…' : 'Customer care · available'}</span>
+					<span class="tm-head-sub">
+						{typing ? t(lang, 'shell_typing_teams') : t(lang, 'shell_available_teams')}
+					</span>
 				</div>
 			</header>
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -37,7 +41,7 @@
 			>
 				{#each lines as m (m.key)}
 					{#if m.role === 'system'}
-						<div class="tm-sys" data-testid="chat-message" data-role="system">{m.text}</div>
+						<div class="tm-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
 						{@const you = m.role === 'customer'}
 						<div
@@ -52,12 +56,12 @@
 							<div class="tm-body">
 								<div class="tm-meta">
 									<span class="tm-name">{you ? customerName : agentName}</span>
-									{#if m.at !== null}<time class="tm-time">{formatTime(m.at)}</time>{/if}
+									{#if m.at !== null}<time class="tm-time">{formatTime(m.at, lang)}</time>{/if}
 									{#if unsent(m.status)}<span class="tm-state">
-											{PENDING_LABEL[m.status as keyof typeof PENDING_LABEL]}
+											{t(lang, ('pending_' + m.status) as ChatKey)}
 										</span>{/if}
 								</div>
-								<div class="tm-bubble"><span class="tm-txt">{m.text}</span></div>
+								<div class="tm-bubble"><span class="tm-txt" dir="auto">{m.text}</span></div>
 							</div>
 							{#if you}<div class="tm-ava you sm" aria-hidden="true">{initials(customerName)}</div>{/if}
 						</div>
@@ -72,7 +76,7 @@
 					</div>
 				{/if}
 			</div>
-			<div class="tm-sr" role="status">{typing ? `${agentName} is typing…` : ''}</div>
+			<div class="tm-sr" role="status">{typing ? t(lang, 'shell_typing', { agent: agentName }) : ''}</div>
 			{#if notice}<div class="tm-notice">{@render notice()}</div>{/if}
 			<form
 				class="tm-compose"
@@ -85,10 +89,16 @@
 					<textarea
 						bind:value={text}
 						rows="1"
-						placeholder="Type a message"
-						aria-label="Message"
+						dir="auto"
+						placeholder={t(lang, 'shell_compose')}
+						aria-label={t(lang, 'shell_message_aria')}
 						onkeydown={(e) => enterSends(e, onsend)}></textarea>
-					<button class="tm-send" type="submit" disabled={locked || !text.trim()} aria-label="Send">
+					<button
+						class="tm-send"
+						type="submit"
+						disabled={locked || !text.trim()}
+						aria-label={t(lang, 'shell_send_aria')}
+					>
 						<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.send} /></svg>
 					</button>
 				</div>
