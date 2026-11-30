@@ -105,18 +105,40 @@ impl LicencesAdmin {
         format!("{}/{path}", self.cfg.url.trim_end_matches('/'))
     }
 
+    /// Send `req`; a 401 (only) is retried exactly once with a fresh service token: the cached one was refused, so it
+    /// is dropped and the same request (same tenant header, no stale auth) goes again. The second response is returned
+    /// as it came (the callers' non-success mapping turns a second 401 into an [`UpstreamError`]). A builder that
+    /// cannot be cloned is sent once.
     async fn send(
         &self,
         req: reqwest::RequestBuilder,
         tenant: Option<Uuid>,
         what: &str,
     ) -> Result<reqwest::Response, UpstreamError> {
+        let retry = req.try_clone();
         let token = self.token.get().await?;
         let mut req = req.bearer_auth(token);
         if let Some(t) = tenant {
             req = req.header("x-tenant-id", t.to_string());
         }
-        req.send()
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| UpstreamError::transport(what, &e))?;
+        let Some(retry) = retry else {
+            return Ok(resp);
+        };
+        if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(resp);
+        }
+        self.token.forget().await;
+        let token = self.token.get().await?;
+        let mut retry = retry.bearer_auth(token);
+        if let Some(t) = tenant {
+            retry = retry.header("x-tenant-id", t.to_string());
+        }
+        retry
+            .send()
             .await
             .map_err(|e| UpstreamError::transport(what, &e))
     }
