@@ -1047,6 +1047,19 @@ fn sent(seen: &Arc<Mutex<Vec<Sent>>>) -> Vec<Sent> {
     std::mem::take(&mut *seen.lock().unwrap())
 }
 
+/// An OpenAI message's content: a plain string, or the array-of-text-parts form rig may send.
+fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(""),
+        other => panic!("message content is neither a string nor text parts: {other}"),
+    }
+}
+
 /// A model endpoint that records every request body and answers 500, so the extraction fails fast after its
 /// retries: the prompts it saw are what the test reads.
 async fn chat_body_stub() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -1158,13 +1171,24 @@ async fn a_chat_turn_sends_the_jobs_effective_preamble_to_the_platform_model() {
     assert!(!bodies.is_empty(), "the turn called the platform model");
     for body in &bodies {
         let outer: Value = serde_json::from_str(body).expect("the model request is JSON");
-        let user = outer["messages"]
-            .as_array()
-            .and_then(|m| m.iter().find(|m| m["role"] == "user"))
+        let messages = outer["messages"].as_array().expect("messages");
+        // The compiled intake rules are the system message: the job preamble augments them, it never replaces them.
+        let system = messages
+            .iter()
+            .find(|m| m["role"] == "system")
+            .expect("the compiled intake rules are sent as a system message");
+        let system_text = message_text(&system["content"]);
+        assert!(
+            system_text.contains("You are the intake step of a customer-care desk."),
+            "{system_text}"
+        );
+        assert!(system_text.contains("job_preamble"), "{system_text}");
+        let user = messages
+            .iter()
+            .find(|m| m["role"] == "user")
             .expect("a user message");
         let prompt: Value =
-            serde_json::from_str(user["content"].as_str().expect("string message content"))
-                .expect("the prompt is JSON");
+            serde_json::from_str(&message_text(&user["content"])).expect("the prompt is JSON");
         assert_eq!(prompt["job_preamble"], preamble, "{prompt}");
     }
 }

@@ -454,13 +454,13 @@ impl RigQualifier {
             .with_base_url(base_url)
             .connect(http)
             .chat(model_id.clone());
-        let extractor = ExtractorBuilder::from_agent_builder(
-            AgentBuilder::new(model)
-                .preamble(PREAMBLE)
-                .max_tokens(MAX_TOKENS),
-        )
-        .retries(LLM_RETRIES as usize)
-        .build();
+        // `from_agent_builder` REPLACES the agent's preamble with the extractor's fixed one, so the intake
+        // rules must be appended: `.preamble(PREAMBLE)` here would be silently discarded.
+        let extractor =
+            ExtractorBuilder::from_agent_builder(AgentBuilder::new(model).max_tokens(MAX_TOKENS))
+                .append_preamble(PREAMBLE)
+                .retries(LLM_RETRIES as usize)
+                .build();
         Self {
             extractor,
             model_id,
