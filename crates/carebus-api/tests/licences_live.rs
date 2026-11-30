@@ -105,8 +105,10 @@ async fn a_live_licences_401_is_retried_with_a_fresh_token() {
         std::env::var("LICENCES_LIVE_CLIENT_ID"),
         std::env::var("LICENCES_LIVE_CLIENT_SECRET"),
     ) else {
-        eprintln!("live licences env is not set; nothing to check");
-        return;
+        panic!(
+            "set LICENCES_LIVE_URL, LICENCES_LIVE_TOKEN_URL, LICENCES_LIVE_CLIENT_ID and \
+             LICENCES_LIVE_CLIENT_SECRET to run the live check"
+        );
     };
 
     let seen = Arc::new(Mutex::new(Seen::default()));
@@ -162,9 +164,10 @@ async fn a_live_licences_401_is_retried_with_a_fresh_token() {
         seen.upstream[0], 401,
         "the live service refused the corrupted bearer"
     );
-    assert_ne!(
-        seen.upstream[1], 401,
-        "the retry's fresh token was accepted"
+    assert!(
+        matches!(seen.upstream[1], 200..=299 | 404),
+        "the retry's fresh token was accepted (status {})",
+        seen.upstream[1]
     );
     // `assert!`, not `assert_ne!`: the latter Debug-prints both live bearers on failure.
     assert!(
