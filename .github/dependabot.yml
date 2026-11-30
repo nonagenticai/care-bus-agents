@@ -12,7 +12,15 @@ updates:
     groups:
       cargo:
         patterns: ["*"]
+        # rig-core, rig-agent and rig-reqwest are one version-locked family: each bump must
+        # land with the others or the workspace cannot compile (a lone rig-reqwest 0.47
+        # implements a trait from a rig-core 0.47 that the lock does not have). Dependabot
+        # split the 0.46 -> 0.47 minors out of this group because a 0.x minor is treated as
+        # a breaking update, so they get their own group below, with no update-types filter.
+        exclude-patterns: ["rig-core", "rig-agent", "rig-reqwest"]
         update-types: ["minor", "patch"]
+      rig:
+        patterns: ["rig-core", "rig-agent", "rig-reqwest"]
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly, day: monday }
