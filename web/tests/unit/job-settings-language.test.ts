@@ -61,4 +61,20 @@ describe('job settings: the answer language', () => {
 		const link = await screen.findByRole('link', { name: 'tenant default: Polish' });
 		expect(link.getAttribute('href')).toBe('/admin/tenant');
 	});
+
+	it('reads a stored override entry instead of rendering the raw object', async () => {
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
+		app.api = {
+			jobSettings: vi.fn(async () => ({
+				base: {},
+				override: { language: { value: 'pl', base_hash: null } },
+				effective: { language: 'pl' },
+			})),
+		} as unknown as Api;
+		render(SettingsTable);
+		const select = (await screen.findByLabelText('Your language')) as HTMLSelectElement;
+		// The stored override is `{value, base_hash}`; the select must read the value, not the object
+		// (which used to fall back to the first option, Arabic).
+		expect(select.value).toBe('pl');
+	});
 });
