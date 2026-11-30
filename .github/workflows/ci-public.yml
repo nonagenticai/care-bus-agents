@@ -416,7 +416,7 @@ jobs:
   # every GitHub-hosted job above; a human re-run of the PR gate still receives the secret.
   gate:
     if: ${{ github.actor != 'dependabot[bot]' }}
-    uses: nonagenticai/coding/.github/workflows/gate.yml@4fa4cc3917bcf1c33572c0e7b18678f3ba25b873
+    uses: nonagenticai/coding/.github/workflows/gate.yml@7abce96e3db82308e466e0f4d3e3804502eda8ab
     with:
       client_ref: ee24e1b774fd177c5911c33194093c488ec08836
     secrets: inherit
