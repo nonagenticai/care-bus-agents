@@ -3,6 +3,7 @@
 //! events route replays, and `/auto` releases the conversation; a visitor's message while a person holds the chat
 //! goes into the topic instead of running a turn. The Bot API is a local stub.
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -133,11 +134,54 @@ async fn events(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) -
     page["events"].as_array().cloned().unwrap_or_default()
 }
 
+async fn state(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) -> Value {
+    let uri = format!("/api/channel/webchat/{key}/conversations/{id}/state");
+    let (s, body) = crate::common::send(&e.app, request("GET", &uri, Some(secret), None)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    body
+}
+
+/// Each settle phase — waiting for the agent event, then for the lock release — is bounded at 30 s,
+/// sized for the gate's full-suite load.
+const SETTLE_POLLS: usize = 1200;
+
+/// The webchat POST answers 202 before its turn task starts. Let the first turn finish before a handover
+/// takes the chat: a turn still in flight can append its reply after the handover opens, and a drain that
+/// loses the lock re-acquires it briefly, so an assertion made right after a handover races the turn
+/// (gate run 46459885361, attempt 1 read `locked=true` after `/auto`). Two consecutive unlocked polls are
+/// belt-and-braces against that re-acquire; waiting for the agent event is the real barrier.
+async fn settle_first_turn(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) {
+    for _ in 0..SETTLE_POLLS {
+        if events(e, key, secret, id)
+            .await
+            .iter()
+            .any(|ev| ev["role"] == "agent")
+        {
+            let mut unlocked = 0;
+            for _ in 0..SETTLE_POLLS {
+                if state(e, key, secret, id).await["locked"] == json!(false) {
+                    unlocked += 1;
+                    if unlocked == 2 {
+                        return;
+                    }
+                } else {
+                    unlocked = 0;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("the first turn wrote an agent event but never released its lock");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the first turn never wrote an agent event");
+}
+
 #[tokio::test]
 async fn an_operator_message_reaches_the_visitor_and_auto_releases_the_chat() {
     let (e, _seen) = env_with_bot("handover_reply").await;
     let (key, secret) = register(&e).await;
     let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
     open_handover(&e, &id).await;
 
     // only an allowed operator gets through
@@ -161,10 +205,8 @@ async fn an_operator_message_reaches_the_visitor_and_auto_releases_the_chat() {
     let (s, body) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "/auto")).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     assert_eq!(body["released"], json!(true));
-    let uri = format!("/api/channel/webchat/{key}/conversations/{id}/state");
-    let (s, state) = crate::common::send(&e.app, request("GET", &uri, Some(&secret), None)).await;
-    assert_eq!(s, StatusCode::OK, "{state}");
-    assert_eq!(state["locked"], json!(false));
+    let st = state(&e, &key, &secret, &id).await;
+    assert_eq!(st["locked"], json!(false));
 }
 
 /// The topic mapping is global across tenants and jobs, but it carries the deployment key prefix. Two
@@ -176,9 +218,11 @@ async fn two_environments_at_the_same_topic_keep_separate_mappings() {
     let (b, _) = env_with_bot("handover_isolation_b").await;
     let (ka, sa) = register(&a).await;
     let ia = conversation(&a, &ka, &sa).await;
+    settle_first_turn(&a, &ka, &sa, &ia).await;
     open_handover(&a, &ia).await;
     let (kb, sb) = register(&b).await;
     let ib = conversation(&b, &kb, &sb).await;
+    settle_first_turn(&b, &kb, &sb, &ib).await;
     open_handover(&b, &ib).await;
 
     // B's handover opened last. A reply delivered on A's channel must still land in A's conversation.
@@ -203,6 +247,7 @@ async fn a_visitor_message_while_handed_over_goes_into_the_topic() {
     let (e, seen) = env_with_bot("handover_forward").await;
     let (key, secret) = register(&e).await;
     let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
     open_handover(&e, &id).await;
     let before = seen.lock().unwrap().len();
 
