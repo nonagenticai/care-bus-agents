@@ -1,12 +1,13 @@
 <script lang="ts">
 	import { api } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
-	import type { ContextSpace, ReleaseConflict } from '$lib/api/types';
+	import type { ContextSpace, KnowledgeStoreItem, ReleaseConflict } from '$lib/api/types';
 	import type { SideRow } from '$lib/refinements';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import Tabs from '$lib/ui/Tabs.svelte';
 	import ContextSpaceEditor from './ContextSpaceEditor.svelte';
+	import KnowledgeStoreEditor from './KnowledgeStoreEditor.svelte';
 	import OverlayTable from './OverlayTable.svelte';
 	import SettingsTable from './SettingsTable.svelte';
 
@@ -40,6 +41,22 @@
 	function spaceSaved() {
 		editorOpen = false;
 		spacesVersion++;
+		void loadConflicts();
+	}
+
+	// Knowledge-store binding: the row being edited, and a counter that remounts the table after a save.
+	let storeEditing = $state<SideRow | null>(null);
+	let storeOpen = $state(false);
+	let storeDirty = $state(false);
+	let storeVersion = $state(0);
+	function editStore(row: SideRow) {
+		storeEditing = row;
+		storeDirty = false;
+		storeOpen = true;
+	}
+	function storeSaved() {
+		storeOpen = false;
+		storeVersion++;
 		void loadConflicts();
 	}
 </script>
@@ -104,13 +121,16 @@
 			onchange={loadConflicts}
 		/>
 	{:else if tab === 'stores'}
-		<OverlayTable
-			object="knowledge_store"
-			load={page((l) => api().knowledgeStores(l))}
-			summary={(i) => i.label}
-			{conflicts}
-			onchange={loadConflicts}
-		/>
+		{#key storeVersion}
+			<OverlayTable
+				object="knowledge_store"
+				load={page((l) => api().knowledgeStores(l))}
+				summary={(i) => i.label}
+				{conflicts}
+				onchange={loadConflicts}
+				edit={editStore}
+			/>
+		{/key}
 	{:else}
 		<SettingsTable />
 	{/if}
@@ -130,6 +150,25 @@
 				bind:dirty={editorDirty}
 				onsaved={spaceSaved}
 				oncancel={() => (editorOpen = false)}
+			/>
+		{/key}
+	{/if}
+</Drawer>
+
+<Drawer
+	bind:open={storeOpen}
+	title={storeEditing ? `Knowledge store ${storeEditing.keyText}` : ''}
+	wide
+	dirty={storeDirty}
+>
+	{#if storeEditing && storeOpen}
+		{#key storeEditing.keyText}
+			<KnowledgeStoreEditor
+				base={storeEditing.base as unknown as KnowledgeStoreItem | null}
+				tenant={storeEditing.tenant as unknown as KnowledgeStoreItem | null}
+				bind:dirty={storeDirty}
+				onsaved={storeSaved}
+				oncancel={() => (storeOpen = false)}
 			/>
 		{/key}
 	{/if}

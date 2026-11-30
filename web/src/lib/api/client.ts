@@ -324,6 +324,9 @@ export function createClient(o: Opts) {
 			req<T.Paged<T.OntologyRelationItem>>('GET', J(`/ontology/relations${layerQ(layer)}`)),
 		knowledgeStores: (layer?: T.Layer) =>
 			req<T.Paged<T.KnowledgeStoreItem>>('GET', J(`/knowledge-stores${layerQ(layer)}`)),
+		// routes::knowledge_stores::put: the tenant's row, created or updated; a null strata_store_id unbinds.
+		saveKnowledgeStore: (key: string, input: T.KnowledgeStoreInput) =>
+			req<T.KnowledgeStoreItem>('PUT', J(`/knowledge-stores/${seg(key)}`), input),
 		// routes::refinements: 204; 409 refinement_target_missing (hide without a base row), 404 refinement.
 		refine: (op: T.RefinementOp, object: T.RefinableObject, key: Record<string, string>) =>
 			req<void>('POST', J(`/refinements/${op}`), { object, key }),

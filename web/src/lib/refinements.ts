@@ -1,4 +1,11 @@
-import type { ContextSpaceInput, RefinableObject, RefinementOp, ReleaseConflict } from './api/types';
+import type {
+	ContextSpaceInput,
+	KnowledgeStoreInput,
+	RefinableObject,
+	RefinementOp,
+	ReleaseConflict,
+	StoreNode,
+} from './api/types';
 
 /**
  * Base vs tenant, side by side (W3 plan 14). Each overlay object is listed twice by carebus-api: `?layer=base` (the
@@ -203,4 +210,46 @@ export function spacePatch(current: SpaceValues, d: SpaceDraft): ContextSpaceInp
 	if (JSON.stringify(req) !== JSON.stringify(current.required)) out.required = req;
 	if (JSON.stringify(d.entities) !== JSON.stringify(current.entities)) out.entities = [...d.entities];
 	return out;
+}
+
+/**
+ * Knowledge-store binding (routes::knowledge_stores::put): a tenant may rename a store and bind it to a strata
+ * store. `key`, `parent`, `kind` and `areas` come with the release only.
+ */
+export type StoreDraft = { label: string; strata_store_id: string | null };
+type StoreValues = { label: string; strata_store_id: string | null };
+export const STORE_LABEL_MAX = 120;
+
+/** The strata stores an admin may bind to: the leaves, by name. */
+export function leafStores(nodes: StoreNode[]): StoreNode[] {
+	return nodes.filter((n) => n.kind === 'leaf').sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function storeDraft(s: StoreValues): StoreDraft {
+	return { label: s.label, strata_store_id: s.strata_store_id };
+}
+
+/** Whether the draft changes the label (as trimmed) or the binding. */
+export function storeDirty(current: StoreValues, d: StoreDraft): boolean {
+	return d.label.trim() !== current.label.trim() || d.strata_store_id !== current.strata_store_id;
+}
+
+/**
+ * The PUT body. `strata_store_id` is always carried: the server defaults the field, so omitting it on a
+ * label-only edit would unbind the store. `label` is included only when the trimmed value changed.
+ */
+export function storePatch(current: StoreValues, d: StoreDraft): KnowledgeStoreInput {
+	const out: KnowledgeStoreInput = { strata_store_id: d.strata_store_id };
+	const label = d.label.trim();
+	if (label !== current.label.trim()) out.label = label;
+	return out;
+}
+
+/** Client-side checks mirroring the server's 400s (the server stays the authority). */
+export function storeFormErrors(d: StoreDraft): string[] {
+	const e: string[] = [];
+	const label = d.label.trim();
+	if (!label) e.push('Label is required.');
+	else if ([...label].length > STORE_LABEL_MAX) e.push(`Label is at most ${STORE_LABEL_MAX} characters.`);
+	return e;
 }
