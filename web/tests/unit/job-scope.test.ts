@@ -67,6 +67,14 @@ describe('plan 14 client routes', () => {
 		expect(init.method).toBe('POST');
 		expect(JSON.parse(init.body)).toEqual({ object: 'connector', key: { id: 'crm' } });
 	});
+	it('knowledge_store_bind_uses_the_job_url', async () => {
+		const { api, fetchFn } = mk();
+		await api.saveKnowledgeStore('returns', { strata_store_id: 'leaf-1' });
+		const [url, init] = fetchFn.mock.calls[0]!;
+		expect(url).toBe('https://api.test/api/jobs/customer_care_agent/knowledge-stores/returns');
+		expect(init.method).toBe('PUT');
+		expect(JSON.parse(init.body)).toEqual({ strata_store_id: 'leaf-1' });
+	});
 	it('tenant and user routes are not job-scoped', async () => {
 		const { api, fetchFn } = mk();
 		await api.tenants();

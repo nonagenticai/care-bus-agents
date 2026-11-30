@@ -10,6 +10,9 @@ import {
 	spaceDraft,
 	spaceFormErrors,
 	spacePatch,
+	storeDirty,
+	storeDraft,
+	storePatch,
 } from '../../src/lib/refinements';
 import type { ReleaseConflict } from '../../src/lib/api/types';
 
@@ -178,5 +181,25 @@ describe('context-space override editor', () => {
 	it('keeps routing fields out of the editable set', () => {
 		expect([...SPACE_EDITABLE]).toEqual(['label', 'required', 'entities']);
 		for (const f of SPACE_ROUTING) expect(SPACE_EDITABLE as readonly string[]).not.toContain(f);
+	});
+});
+
+describe('knowledge-store binding editor', () => {
+	it('store_patch_always_binds', () => {
+		const current = { label: 'Returns', strata_store_id: 'leaf-1' };
+		const same = storeDraft(current);
+		// A label-only edit still sends the current binding: an omitted strata_store_id would unbind it.
+		expect(storePatch(current, { ...same, label: 'Returns NL' })).toEqual({
+			label: 'Returns NL',
+			strata_store_id: 'leaf-1',
+		});
+		// Clearing the binding sends null.
+		expect(storePatch(current, { ...same, strata_store_id: null })).toEqual({ strata_store_id: null });
+		// Unchanged: not dirty, yet the patch still carries the binding.
+		expect(storeDirty(current, same)).toBe(false);
+		expect(storePatch(current, same)).toEqual({ strata_store_id: 'leaf-1' });
+		// Whitespace alone is not a label change.
+		expect(storeDirty(current, { ...same, label: ' Returns ' })).toBe(false);
+		expect(storePatch(current, { ...same, label: ' Returns ' })).toEqual({ strata_store_id: 'leaf-1' });
 	});
 });

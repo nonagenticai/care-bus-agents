@@ -20,6 +20,7 @@ use axum::{Json, Router};
 use carebus_api::signup::config::{
     ClientCredentials, KeycloakAdminConfig, LicencesIssueConfig, SignupConfig, SignupTelegram,
 };
+use carebus_api::signup::keycloak_admin::KeycloakAdmin;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -32,6 +33,12 @@ const PUBLIC: &str = "https://cust.test";
 #[derive(Default)]
 struct Mock {
     next_id: u32,
+    /// Every token request mints a new token `fake-admin-token-<n>`.
+    token_calls: u32,
+    /// The admin API answers 401 to the first token it issued (`fake-admin-token-1`), then accepts.
+    admin_401_once: bool,
+    /// The admin API answers 401 to every token.
+    admin_always_401: bool,
     /// id -> representation
     users: HashMap<String, Value>,
     /// subs whose credentials list is non-empty
@@ -83,15 +90,29 @@ fn lock(m: &Shared) -> std::sync::MutexGuard<'_, Mock> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-async fn token() -> Json<Value> {
-    Json(json!({"access_token": "fake-admin-token", "expires_in": 300}))
+async fn token(State(m): State<Shared>) -> Json<Value> {
+    let mut g = lock(&m);
+    g.token_calls += 1;
+    Json(json!({"access_token": format!("fake-admin-token-{}", g.token_calls), "expires_in": 300}))
+}
+
+/// Does the admin API refuse this request's token with 401? (`admin_401_once` refuses only its first token.)
+fn admin_refused(g: &Mock, headers: &HeaderMap) -> bool {
+    g.admin_always_401
+        || (g.admin_401_once
+            && headers.get("authorization").and_then(|v| v.to_str().ok())
+                == Some("Bearer fake-admin-token-1"))
 }
 
 async fn find_users(
     State(m): State<Shared>,
+    headers: HeaderMap,
     Query(q): Query<HashMap<String, String>>,
-) -> Json<Value> {
+) -> Response {
     let g = lock(&m);
+    if admin_refused(&g, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     let want = q
         .get("email")
         .or_else(|| q.get("username"))
@@ -107,7 +128,7 @@ async fn find_users(
         })
         .cloned()
         .collect();
-    Json(Value::Array(hits))
+    Json(Value::Array(hits)).into_response()
 }
 
 async fn create_user(State(m): State<Shared>, Json(mut rep): Json<Value>) -> Response {
@@ -1435,6 +1456,34 @@ async fn a_login_gets_its_member_licence_once() {
     }
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(lock(&m).member_licences.len(), 1);
+}
+
+#[tokio::test]
+async fn an_expired_admin_token_is_refreshed_once() {
+    let (base, m) = fake().await;
+    lock(&m).admin_401_once = true;
+    let admin = KeycloakAdmin::new(
+        &signup_cfg(&base, false).keycloak_admin.unwrap(),
+        reqwest::Client::new(),
+    );
+    assert_eq!(
+        admin.find_by_email("nobody@example.nl").await.unwrap(),
+        None
+    );
+    assert_eq!(lock(&m).token_calls, 2, "one refused token, one fresh one");
+}
+
+#[tokio::test]
+async fn a_second_401_is_an_upstream_error() {
+    let (base, m) = fake().await;
+    lock(&m).admin_always_401 = true;
+    let admin = KeycloakAdmin::new(
+        &signup_cfg(&base, false).keycloak_admin.unwrap(),
+        reqwest::Client::new(),
+    );
+    let e = admin.find_by_email("nobody@example.nl").await.unwrap_err();
+    assert_eq!(e.status, Some(401));
+    assert_eq!(lock(&m).token_calls, 2, "exactly one retry");
 }
 
 #[tokio::test]

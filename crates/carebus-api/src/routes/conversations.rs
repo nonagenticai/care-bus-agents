@@ -480,7 +480,7 @@ async fn drain(
             // The drained texts may belong to other senders (who got 202): tell the conversation, not only
             // the holder's POST. They are not requeued, so a model outage cannot loop.
             tracing::warn!(conversation = %id, error = ?e, "a turn failed; asking the customer to resend");
-            let language = effective_language(c).await;
+            let language = effective_settings(c).await.0;
             let failed = carebus::messages::catalog(&language).turn_failed;
             if let Err(e) =
                 chat::append_and_publish(&c.bus, &ChatEvent::new(id, "agent", failed, None)).await
@@ -510,19 +510,28 @@ async fn drain(
     }
 }
 
-/// The job's effective answer language for this turn (its own setting, else the tenant default), normalised.
-/// Any failure answers in English and logs; a turn never fails because the language cannot be read.
-async fn effective_language(cv: &Conv) -> String {
-    let result: ApiResult<String> = async {
+/// The job's effective answer language and preamble for this turn, from one settings view: the language is
+/// normalised (its own setting, else the tenant default), the preamble trimmed and `None` when empty. Any
+/// failure answers in English without a preamble and logs; a turn never fails because settings cannot be read.
+async fn effective_settings(cv: &Conv) -> (String, Option<String>) {
+    let result: ApiResult<(String, Option<String>)> = async {
         let mut tx = begin_scoped(&cv.st.db, cv.tenant, Some(cv.job_id)).await?;
-        Ok(console_settings(&mut tx, cv.job_id).await?.1)
+        let view = settings::view(&mut tx, cv.job_id).await?;
+        let language =
+            carebus::language::normalise(view["effective"]["language"].as_str()).to_owned();
+        let preamble = view["effective"]["preamble"]
+            .as_str()
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::to_owned);
+        Ok((language, preamble))
     }
     .await;
     match result {
-        Ok(language) => language,
+        Ok(settings) => settings,
         Err(e) => {
-            tracing::warn!(tenant = %cv.tenant, job = %cv.job_id, error = %e, "reading the job language failed; answering in English");
-            carebus::language::DEFAULT.to_string()
+            tracing::warn!(tenant = %cv.tenant, job = %cv.job_id, error = %e, "reading the job settings failed; answering in English without a preamble");
+            (carebus::language::DEFAULT.to_string(), None)
         }
     }
 }
@@ -568,8 +577,9 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     let spaces = scope_spaces(cv).await?;
     // The tenant's `qualify` binding, else the platform default (chat_q::qualifier_for).
     let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant).await?;
-    // The language every fixed reply of this turn composes in (tenant default, job override wins).
-    let language = effective_language(cv).await;
+    // The language every fixed reply of this turn composes in (tenant default, job override wins), and the
+    // job's own preamble for the qualifier prompt.
+    let (language, preamble) = effective_settings(cv).await;
     // The request gate (spec 2026-10-18 §3): after qualifying, before `request.qualified` is published.
     let gate = std::sync::Arc::new(crate::gates::TurnGate {
         st: cv.st.clone(),
@@ -584,6 +594,9 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
         .with_language_source(std::sync::Arc::new(
             carebus::language_source::FixedLanguage::new(language.clone()),
         ));
+    if let Some(preamble) = preamble {
+        agent = agent.with_job_preamble(preamble);
+    }
     agent.start = start;
     // Model usage of this turn into the usage ledger (always) and the billing outbox (only with METERING_EMIT_ENABLED).
     // The platform qualifier's calls carry this tenant (X-Effective-Tenant-Id) so its cost is billed to it; a
@@ -786,6 +799,19 @@ impl Qualifier for QualifierRef {
         spaces: &SpaceCatalog,
     ) -> anyhow::Result<Extraction> {
         self.0.extract(text, draft, start, spaces).await
+    }
+
+    async fn extract_with(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+        job_preamble: Option<&str>,
+    ) -> anyhow::Result<Extraction> {
+        self.0
+            .extract_with(text, draft, start, spaces, job_preamble)
+            .await
     }
 }
 

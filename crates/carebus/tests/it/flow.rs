@@ -3,6 +3,7 @@
 //! No Redis = test failure, not a skip.
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
@@ -171,6 +172,60 @@ async fn a_model_faq_without_a_question_publishes_the_message_as_the_question() 
         .expect("the interaction published a qualified faq request");
     let req: QualifiedRequest = serde_json::from_value(envelope.payload.clone()).unwrap();
     assert_eq!(req.slots.get("question"), Some(text));
+}
+
+/// Records the job preamble each qualification turn is handed and answers with the keyword rules.
+struct PreambleRecorder {
+    seen: Arc<Mutex<Vec<Option<String>>>>,
+    rules: RuleQualifier,
+}
+
+impl Qualifier for PreambleRecorder {
+    async fn extract(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+    ) -> anyhow::Result<Extraction> {
+        self.rules.extract(text, draft, start, spaces).await
+    }
+
+    async fn extract_with(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+        job_preamble: Option<&str>,
+    ) -> anyhow::Result<Extraction> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(job_preamble.map(String::from));
+        self.extract(text, draft, start, spaces).await
+    }
+}
+
+#[tokio::test]
+async fn a_job_preamble_reaches_the_qualifier() {
+    let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
+    let agent = Interaction::new(
+        crate::common::bus("job-preamble").await,
+        PreambleRecorder {
+            seen: seen.clone(),
+            rules: RuleQualifier,
+        },
+    )
+    .with_job_preamble("You are the website host.");
+    let mut draft = None;
+    // "hello" names no request type: nothing is published and the turn is unclear.
+    let turn = agent.handle(&mut draft, "hello").await.unwrap();
+    assert!(matches!(turn, Turn::Unclear(_)), "{turn:?}");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![Some("You are the website host.".to_string())]
+    );
 }
 
 #[tokio::test]

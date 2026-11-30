@@ -886,6 +886,12 @@ export interface KnowledgeStoreItem extends Overlay {
 	description: string | null;
 	strata_store_id: string | null;
 }
+/** PUT /api/jobs/{job}/knowledge-stores/{key} body: a tenant's label and its strata binding. */
+export interface KnowledgeStoreInput {
+	/** null = not bound. Always sent: an omitted field means the backend default, so a label-only edit must carry it. */
+	strata_store_id: string | null;
+	label?: string;
+}
 /** routes::tenant_settings (GET/PUT /api/tenant/settings): the tenant-wide language default; null = English. */
 export interface TenantSettings {
 	language: string | null;

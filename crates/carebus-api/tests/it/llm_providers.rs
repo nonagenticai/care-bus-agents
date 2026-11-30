@@ -1047,6 +1047,39 @@ fn sent(seen: &Arc<Mutex<Vec<Sent>>>) -> Vec<Sent> {
     std::mem::take(&mut *seen.lock().unwrap())
 }
 
+/// An OpenAI message's content: a plain string, or the array-of-text-parts form rig may send.
+fn message_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(""),
+        other => panic!("message content is neither a string nor text parts: {other}"),
+    }
+}
+
+/// A model endpoint that records every request body and answers 500, so the extraction fails fast after its
+/// retries: the prompts it saw are what the test reads.
+async fn chat_body_stub() -> (String, Arc<Mutex<Vec<String>>>) {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let s = seen.clone();
+    let app = Router::new().fallback(move |body: axum::body::Bytes| {
+        let s = s.clone();
+        async move {
+            s.lock()
+                .unwrap()
+                .push(String::from_utf8_lossy(&body).into_owned());
+            (StatusCode::INTERNAL_SERVER_ERROR, "stub")
+        }
+    });
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+    (url, seen)
+}
+
 /// One chat turn in a new conversation of the bootstrap tenant, through a router over `state`.
 async fn chat_turn(state: carebus_api::state::AppState) -> StatusCode {
     let app = carebus_api::router(state);
@@ -1104,6 +1137,59 @@ async fn a_chat_turn_sends_the_conversations_tenant_to_the_platform_model() {
     for (eff, auth) in &got {
         assert_eq!(eff.as_deref(), Some(tenant.to_string().as_str()), "{got:?}");
         assert_eq!(auth.as_deref(), Some("Bearer lic"), "{got:?}");
+    }
+}
+
+/// On the wire, through `POST /conversations/{id}/messages` with the platform `RigQualifier`: the model prompt
+/// carries the job's effective preamble as `job_preamble`. Guards the `AnyQualifier::Rig` forwarding — a mutant
+/// that calls `extract` there drops the persona while every other preamble test stays green.
+#[tokio::test]
+async fn a_chat_turn_sends_the_jobs_effective_preamble_to_the_platform_model() {
+    let e = crate::common::env_with("llm-chat-preamble-wire", |c| {
+        c.source_fetch_allow_loopback = true
+    })
+    .await;
+    let preamble = "You are the website host.";
+    sqlx::query(
+        "UPDATE jobs SET settings = settings || jsonb_build_object('preamble', $1::text) \
+         WHERE key = 'customer_care_agent'",
+    )
+    .bind(preamble)
+    .execute(&e.owner)
+    .await
+    .expect("set the job preamble");
+    let (url, seen) = chat_body_stub().await;
+    let mut state = e.state.clone();
+    state.platform =
+        carebus_api::chat_q::PlatformQualifier::test_fixed(AnyQualifier::Rig(Box::new(
+            carebus::interaction::RigQualifier::new("lic".into(), url, "local-llm".into()).unwrap(),
+        )));
+    // the stub answers 500: the turn fails (503); what reached the model is in the stub's record
+    let s = chat_turn(state).await;
+    assert_ne!(s, StatusCode::OK);
+    let bodies = std::mem::take(&mut *seen.lock().unwrap());
+    assert!(!bodies.is_empty(), "the turn called the platform model");
+    for body in &bodies {
+        let outer: Value = serde_json::from_str(body).expect("the model request is JSON");
+        let messages = outer["messages"].as_array().expect("messages");
+        // The compiled intake rules are the system message: the job preamble augments them, it never replaces them.
+        let system = messages
+            .iter()
+            .find(|m| m["role"] == "system")
+            .expect("the compiled intake rules are sent as a system message");
+        let system_text = message_text(&system["content"]);
+        assert!(
+            system_text.contains("You are the intake step of a customer-care desk."),
+            "{system_text}"
+        );
+        assert!(system_text.contains("job_preamble"), "{system_text}");
+        let user = messages
+            .iter()
+            .find(|m| m["role"] == "user")
+            .expect("a user message");
+        let prompt: Value =
+            serde_json::from_str(&message_text(&user["content"])).expect("the prompt is JSON");
+        assert_eq!(prompt["job_preamble"], preamble, "{prompt}");
     }
 }
 
