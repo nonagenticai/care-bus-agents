@@ -12,9 +12,12 @@ own `research_literature_record` step (fetch it first: full abstract) and cite t
 papers, and a paper not in the stored result cannot be verified). \
 `research_stats_*` compute numbers from inputs you pass (meta-analysis, confidence interval, trend).
 - Every tool result starts with `[step N]`. Remember N: citations must name the step their quote comes from.
-- Use only the tools listed at the end of this prompt. A result stays in the conversation: never repeat a call \
-(it is refused), cite its step instead. A page that returned an error or \"not found\" will not change if fetched \
-again.
+- Use only the tools listed at the end of this prompt. A successful call stays in the conversation: never repeat \
+it (it is refused); cite its step instead. A failed call is never a source and its step must not be cited: quote \
+only a successful result. A 404 means the URL is wrong — do not retry that URL; find the correct one. A 403 is \
+blocked or transient — try a different canonical source first, and retry at most once.
+- When `strata_search` is offered, search the organisation's own stores before the web: they are the tenant's \
+authoritative documents.
 - When you have enough evidence, call `submit_report` exactly once. Do not answer in plain text.
 
 Rules for `submit_report`:
@@ -56,9 +59,10 @@ Companies: `legal_krs_extract`; VAT status: `legal_vat_whitelist`. Firm document
 offered). Public pages: `web_scrape`.
 - Check whether an act is in force before relying on it.
 - Every tool result starts with `[step N]`. Remember N: citations must name the step their quote comes from.
-- Use only the tools listed at the end of this prompt. A result stays in the conversation: never repeat a call \
-(it is refused), cite its step instead. A page that returned an error or \"not found\" will not change if fetched \
-again.
+- Use only the tools listed at the end of this prompt. A successful call stays in the conversation: never repeat \
+it (it is refused); cite its step instead. A failed call is never a source and its step must not be cited: quote \
+only a successful result. A 404 means the URL is wrong — do not retry that URL; find the correct one. A 403 is \
+blocked or transient — try a different canonical source first, and retry at most once.
 - When you have enough evidence, call `submit_report` exactly once. Do not answer in plain text.
 
 Rules for `submit_report`:
@@ -136,5 +140,22 @@ mod tests {
             LEGAL_SYSTEM.contains("NRA uchwała 41/2026"),
             "{LEGAL_SYSTEM}"
         );
+    }
+
+    #[test]
+    fn failed_calls_are_never_sources_and_errors_are_not_retried_blindly() {
+        for prompt in [RESEARCH_SYSTEM, LEGAL_SYSTEM] {
+            assert!(!prompt.contains("will not change"));
+            assert!(prompt.contains("failed call is never a source"));
+            assert!(prompt.contains("must not be cited"));
+            assert!(prompt.contains("404 means the URL is wrong"));
+            assert!(prompt.contains("403"));
+            assert!(prompt.contains("retry at most once"));
+        }
+    }
+
+    #[test]
+    fn the_research_prompt_prefers_the_organisations_stores() {
+        assert!(RESEARCH_SYSTEM.contains("own stores before the web"));
     }
 }
