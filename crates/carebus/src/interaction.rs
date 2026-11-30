@@ -818,9 +818,6 @@ impl<Q: Qualifier> Interaction<Q> {
     }
 }
 
-/// What the customer reads when the faq tool produced no grounded answer.
-pub const FAQ_FALLBACK: &str = "I couldn't find an answer. A colleague will reply by email.";
-
 /// A model answer's own newline escapes, as real newlines.
 ///
 /// The reply channel is plain text: the web widget writes it with `textContent` and escapes real line endings for
@@ -1322,7 +1319,7 @@ mod tests {
                 ),
                 "fallback" => assert_eq!(
                     compose_reply(&r),
-                    FAQ_FALLBACK,
+                    crate::messages::EN.faq_fallback,
                     "faq vector {:?} must fall back",
                     v["answer"]
                 ),
@@ -1340,17 +1337,17 @@ mod tests {
         });
         assert_eq!(
             compose_reply(&r),
-            FAQ_FALLBACK,
+            crate::messages::EN.faq_fallback,
             "an uncited answer is not grounded"
         );
         r.facts["faq"] = serde_json::json!({"answer": "   ", "citations": ["x"]});
         assert_eq!(
             compose_reply(&r),
-            FAQ_FALLBACK,
+            crate::messages::EN.faq_fallback,
             "a blank answer is no answer"
         );
         r.facts.remove("faq");
-        assert_eq!(compose_reply(&r), FAQ_FALLBACK);
+        assert_eq!(compose_reply(&r), crate::messages::EN.faq_fallback);
     }
 
     #[tokio::test]

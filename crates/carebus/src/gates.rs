@@ -24,10 +24,6 @@ pub const LAYA_TIMEOUT_MS: u64 = 1500;
 pub const GATE_BUDGET_SECS: u64 = 3;
 /// The error of a tool step a gate stopped (non-retryable, so the case resolves to a human handoff).
 pub const GATE_BLOCKED: &str = "gate_blocked";
-/// What the customer reads when a stopping question has no message of its own.
-pub const DEFAULT_HANDOFF: &str =
-    "I'm handing this over to a colleague, who will get back to you shortly.";
-
 /// carebus-api's answer for one gate point (`POST /api/internal/gates/evaluate`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Verdict {
@@ -72,15 +68,10 @@ impl Verdict {
         }
     }
 
-    /// The text the customer reads instead: the question's message, else [`DEFAULT_HANDOFF`]. English;
-    /// [`Self::text_in`] reads in the job's language.
+    /// The text the customer reads instead: the question's message, else the English handoff/block from
+    /// [`crate::messages`]; [`Self::text_in`] reads in the job's language.
     pub fn text(&self) -> String {
-        self.message
-            .as_deref()
-            .map(str::trim)
-            .filter(|m| !m.is_empty())
-            .unwrap_or(DEFAULT_HANDOFF)
-            .to_string()
+        self.text_in(crate::language::DEFAULT)
     }
 
     /// [`Self::text`] in `language`: the question's own message, else the gate's block or handoff
@@ -314,7 +305,10 @@ mod tests {
             assert!(!v(o, None).stops(), "{o}");
         }
         assert!(Verdict::failed_closed("x").stops());
-        assert_eq!(v("fired", Some("handoff")).text(), DEFAULT_HANDOFF);
+        assert_eq!(
+            v("fired", Some("handoff")).text(),
+            crate::messages::EN.gate_handoff
+        );
         let mut m = v("fired", Some("handoff"));
         m.message = Some(" Call us. ".into());
         assert_eq!(m.text(), "Call us.");
@@ -328,7 +322,7 @@ mod tests {
             ..Verdict::default()
         };
         let pl = crate::messages::catalog("pl");
-        assert_eq!(v("handoff").text_in("en"), DEFAULT_HANDOFF);
+        assert_eq!(v("handoff").text_in("en"), crate::messages::EN.gate_handoff);
         assert_eq!(v("handoff").text_in("pl"), pl.gate_handoff);
         assert_eq!(v("block").text_in("pl"), pl.gate_block);
         assert_ne!(v("block").text_in("pl"), v("block").text_in("en"));
@@ -342,7 +336,7 @@ mod tests {
         m.message = Some(" Zadzwoń do nas. ".into());
         assert_eq!(m.text_in("pl"), "Zadzwoń do nas.");
         // English `text()` is unchanged.
-        assert_eq!(v("handoff").text(), DEFAULT_HANDOFF);
+        assert_eq!(v("handoff").text(), crate::messages::EN.gate_handoff);
         assert_eq!(m.text(), "Zadzwoń do nas.");
     }
 

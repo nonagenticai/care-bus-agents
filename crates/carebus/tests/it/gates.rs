@@ -10,7 +10,7 @@ use carebus::bus::Envelope;
 use carebus::domain::{
     Outcome, REQUEST_RESOLVED, RequestType, Resolution, WORK_FAILED, WORK_REQUESTED, WorkRequest,
 };
-use carebus::gates::{DEFAULT_HANDOFF, GateClient};
+use carebus::gates::GateClient;
 use carebus::spaces::{ContextSpace, SpaceCatalog};
 use carebus::worker::Worker;
 use serde_json::{Value, json};
@@ -271,7 +271,7 @@ async fn a_passing_response_gate_keeps_the_reply_and_an_unreachable_api_hands_of
         format!("http://127.0.0.1:{port}")
     };
     let (bus, text) = reply_with("gate-reply-down", GateClient::new(dead, None), "CASE-r3").await;
-    assert_eq!(text, DEFAULT_HANDOFF);
+    assert_eq!(text, carebus::messages::EN.gate_handoff);
     // a transport error is not carebus-api's verdict: nothing is stored, a redelivery asks again
     let stored: Option<String> = redis::cmd("GET")
         .arg(bus.streams.key("gate:CASE-r3"))
