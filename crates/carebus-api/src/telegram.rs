@@ -397,21 +397,43 @@ pub async fn handle_update(st: AppState, update: Update) {
         chat_id: chat.id,
         thread,
     };
+    // The fixed replies this update may send compose in the job's effective language (the turn's own reply reads
+    // it again, in the turn).
+    let language = conversations::scope_language(&st, &cfg.scope).await;
     let tg = Telegram::new(&st.http, cfg);
     let Some(text) = m
         .text
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
     else {
-        reply(&tg, place, TEXT_ONLY).await;
+        reply(
+            &tg,
+            place,
+            carebus::messages::catalog(&language).telegram_text_only,
+        )
+        .await;
         return;
     };
     let bus = st.bus.scoped(&cfg.scope);
     let customer = customer_for(&st, cfg).await;
     match command(&text) {
-        Some("/start") => reply(&tg, place, GREETING).await,
+        Some("/start") => {
+            reply(
+                &tg,
+                place,
+                carebus::messages::catalog(&language).telegram_greeting,
+            )
+            .await
+        }
         Some("/new") => match map_new_conversation(&bus, place, &customer).await {
-            Ok(_) => reply(&tg, place, NEW_CONVERSATION).await,
+            Ok(_) => {
+                reply(
+                    &tg,
+                    place,
+                    carebus::messages::catalog(&language).telegram_new,
+                )
+                .await
+            }
             Err(e) => {
                 tracing::warn!(place = %place, error = %format!("{e:#}"), "telegram /new failed")
             }

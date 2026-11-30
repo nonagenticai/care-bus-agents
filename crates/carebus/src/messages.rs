@@ -54,6 +54,13 @@ pub struct Catalog {
     pub handover: &'static str,
     /// `{request}`
     pub generic_done: &'static str,
+    pub checking: &'static str,
+    pub turn_failed: &'static str,
+    pub telegram_greeting: &'static str,
+    pub telegram_new: &'static str,
+    pub telegram_text_only: &'static str,
+    pub handover_auto: &'static str,
+    pub handover_close: &'static str,
     pub gate_handoff: &'static str,
     pub gate_block: &'static str,
 }
@@ -87,6 +94,13 @@ pub const EN: Catalog = Catalog {
     early_failed: "I couldn't file the early-access request. Please try again in a moment.",
     handover: "I've brought George into this conversation — he may join shortly.",
     generic_done: "Your {request} request is done. A confirmation is on its way by email.",
+    checking: "Thanks, I have everything I need. Checking this for you now.",
+    turn_failed: "Sorry, I could not process your last message: the assistant is unavailable right now. Please send it again.",
+    telegram_greeting: "Hello! I am the care-bus assistant. Send me a message and I will help. Send /new to start a fresh conversation.",
+    telegram_new: "Started a new conversation. What can I help you with?",
+    telegram_text_only: "Sorry, I can only read text messages.",
+    handover_auto: "I'm handing this back to the assistant — you can keep talking here.",
+    handover_close: "George has closed this conversation. Thank you for your message.",
     gate_handoff: "I'm handing this over to a colleague, who will get back to you shortly.",
     gate_block: "I can't continue with this request here. A colleague will follow up with you by email.",
 };
@@ -119,6 +133,13 @@ pub const AR: Catalog = Catalog {
     early_failed: "لم أتمكن من تسجيل طلب الوصول المبكر. يرجى المحاولة مرة أخرى بعد قليل.",
     handover: "أضفت George إلى هذه المحادثة — وقد ينضم قريبًا.",
     generic_done: "تم إنجاز طلبكم {request}. التأكيد في طريقه إليكم عبر البريد الإلكتروني.",
+    checking: "شكرًا، لدي كل ما أحتاجه. أتحقق من ذلك الآن من أجلكم.",
+    turn_failed: "عذرًا، لم أتمكن من معالجة رسالتك الأخيرة: المساعد غير متاح الآن. يرجى إرسالها مرة أخرى.",
+    telegram_greeting: "مرحبًا! أنا مساعد care-bus. أرسلوا لي رسالة وسأساعدكم. أرسلوا /new لبدء محادثة جديدة.",
+    telegram_new: "بدأت محادثة جديدة. كيف يمكنني مساعدتكم؟",
+    telegram_text_only: "عذرًا، أستطيع قراءة الرسائل النصية فقط.",
+    handover_auto: "أعيد هذه المحادثة إلى المساعد — يمكنكم متابعة الحديث هنا.",
+    handover_close: "أغلق George هذه المحادثة. شكرًا على رسالتكم.",
     gate_handoff: "أحوّل هذه المحادثة إلى أحد الزملاء، وسيتواصل معكم قريبًا.",
     gate_block: "لا يمكنني متابعة هذا الطلب هنا. سيتابع أحد الزملاء معكم عبر البريد الإلكتروني.",
 };
@@ -151,6 +172,13 @@ pub const DE: Catalog = Catalog {
     early_failed: "Ich konnte die Anfrage für frühen Zugang nicht einreichen. Bitte versuchen Sie es gleich noch einmal.",
     handover: "Ich habe George in dieses Gespräch geholt — er könnte sich gleich dazuschalten.",
     generic_done: "Ihre Anfrage {request} ist abgeschlossen. Eine Bestätigung ist per E-Mail unterwegs.",
+    checking: "Danke, ich habe alles, was ich brauche. Ich prüfe das jetzt für Sie.",
+    turn_failed: "Entschuldigung, ich konnte Ihre letzte Nachricht nicht verarbeiten: Der Assistent ist derzeit nicht verfügbar. Bitte senden Sie sie erneut.",
+    telegram_greeting: "Hallo! Ich bin der care-bus-Assistent. Senden Sie mir eine Nachricht, und ich helfe Ihnen. Senden Sie /new, um ein neues Gespräch zu beginnen.",
+    telegram_new: "Neues Gespräch gestartet. Womit kann ich helfen?",
+    telegram_text_only: "Entschuldigung, ich kann nur Textnachrichten lesen.",
+    handover_auto: "Ich gebe das wieder an den Assistenten zurück — Sie können hier weiterreden.",
+    handover_close: "George hat dieses Gespräch beendet. Vielen Dank für Ihre Nachricht.",
     gate_handoff: "Ich gebe das an einen Kollegen weiter, der sich in Kürze bei Ihnen meldet.",
     gate_block: "Ich kann diese Anfrage hier nicht fortführen. Ein Kollege wird sich per E-Mail bei Ihnen melden.",
 };
@@ -183,6 +211,13 @@ pub const ES: Catalog = Catalog {
     early_failed: "No he podido registrar la solicitud de acceso anticipado. Vuelva a intentarlo en un momento.",
     handover: "He incorporado a George a esta conversación; puede que se una en breve.",
     generic_done: "Su solicitud {request} está terminada. La confirmación está de camino por correo electrónico.",
+    checking: "Gracias, ya tengo todo lo que necesito. Lo estoy comprobando ahora.",
+    turn_failed: "Lo siento, no pude procesar tu último mensaje: el asistente no está disponible ahora. Vuelve a enviarlo.",
+    telegram_greeting: "¡Hola! Soy el asistente de care-bus. Envíame un mensaje y te ayudaré. Envía /new para empezar una conversación nueva.",
+    telegram_new: "Conversación nueva iniciada. ¿En qué puedo ayudarte?",
+    telegram_text_only: "Lo siento, solo puedo leer mensajes de texto.",
+    handover_auto: "Le devuelvo la conversación al asistente; puedes seguir hablando aquí.",
+    handover_close: "George ha cerrado esta conversación. Gracias por tu mensaje.",
     gate_handoff: "Voy a pasar esto a un compañero, que se pondrá en contacto con usted en breve.",
     gate_block: "No puedo continuar con esta solicitud aquí. Un compañero se pondrá en contacto con usted por correo electrónico.",
 };
@@ -215,6 +250,13 @@ pub const FR: Catalog = Catalog {
     early_failed: "Je n'ai pas pu enregistrer la demande d'accès anticipé. Veuillez réessayer dans un instant.",
     handover: "J'ai fait entrer George dans cette conversation — il pourrait vous rejoindre sous peu.",
     generic_done: "Votre demande {request} est terminée. Une confirmation vous arrive par e-mail.",
+    checking: "Merci, j'ai tout ce qu'il me faut. Je vérifie cela pour vous dès maintenant.",
+    turn_failed: "Désolé, je n'ai pas pu traiter votre dernier message : l'assistant est indisponible pour le moment. Veuillez le renvoyer.",
+    telegram_greeting: "Bonjour ! Je suis l'assistant care-bus. Envoyez-moi un message et je vous aiderai. Envoyez /new pour démarrer une nouvelle conversation.",
+    telegram_new: "Nouvelle conversation démarrée. Comment puis-je vous aider ?",
+    telegram_text_only: "Désolé, je ne peux lire que les messages texte.",
+    handover_auto: "Je repasse la conversation à l'assistant — vous pouvez continuer à écrire ici.",
+    handover_close: "George a clôturé cette conversation. Merci pour votre message.",
     gate_handoff: "Je transmets cette conversation à un collègue, qui vous répondra sous peu.",
     gate_block: "Je ne peux pas poursuivre cette demande ici. Un collègue vous répondra par e-mail.",
 };
@@ -247,6 +289,13 @@ pub const HE: Catalog = Catalog {
     early_failed: "לא הצלחתי לרשום את בקשת הגישה המוקדמת. אנא נסו שוב בעוד רגע.",
     handover: "הוספתי את George לשיחה הזו — ייתכן שיצטרף בקרוב.",
     generic_done: "בקשת {request} שלכם הושלמה. אישור בדרך אליכם בדואר אלקטרוני.",
+    checking: "תודה, יש לי כל מה שאני צריך. אני בודק זאת כעת עבורך.",
+    turn_failed: "מצטער, לא הצלחתי לעבד את הודעתך האחרונה: העוזר אינו זמין כעת. אנא שלח/י אותה שוב.",
+    telegram_greeting: "שלום! אני העוזר של care-bus. שלח/י לי הודעה ואעזור. שלח/י /new כדי להתחיל שיחה חדשה.",
+    telegram_new: "התחלתי שיחה חדשה. במה אני יכול לעזור?",
+    telegram_text_only: "מצטער, אני יכול לקרוא רק הודעות טקסט.",
+    handover_auto: "אני מחזיר את השיחה לעוזר — אפשר להמשיך לדבר כאן.",
+    handover_close: "George סגר את השיחה הזו. תודה על הודעתך.",
     gate_handoff: "אני מעביר את זה לעמית מהצוות, שיחזור אליכם בקרוב.",
     gate_block: "איני יכול להמשיך עם הבקשה הזו כאן. עמית מהצוות יחזור אליכם בדואר אלקטרוני.",
 };
@@ -279,6 +328,13 @@ pub const NL: Catalog = Catalog {
     early_failed: "Ik kon de aanvraag voor vroegtijdige toegang niet indienen. Probeer het zo meteen opnieuw.",
     handover: "Ik heb George aan dit gesprek toegevoegd — hij sluit mogelijk zo aan.",
     generic_done: "Uw verzoek {request} is afgerond. Een bevestiging is per e-mail onderweg.",
+    checking: "Bedankt, ik heb alles wat ik nodig heb. Ik controleer dit nu voor u.",
+    turn_failed: "Sorry, ik kon je laatste bericht niet verwerken: de assistent is nu niet beschikbaar. Stuur het opnieuw.",
+    telegram_greeting: "Hallo! Ik ben de care-bus-assistent. Stuur me een bericht en ik help je. Stuur /new om een nieuw gesprek te beginnen.",
+    telegram_new: "Nieuw gesprek gestart. Waarmee kan ik helpen?",
+    telegram_text_only: "Sorry, ik kan alleen tekstberichten lezen.",
+    handover_auto: "Ik geef dit terug aan de assistent — je kunt hier verder praten.",
+    handover_close: "George heeft dit gesprek gesloten. Bedankt voor je bericht.",
     gate_handoff: "Ik draag dit over aan een collega, die binnenkort contact met u opneemt.",
     gate_block: "Ik kan dit verzoek hier niet voortzetten. Een collega neemt per e-mail contact met u op.",
 };
@@ -311,6 +367,13 @@ pub const PL: Catalog = Catalog {
     early_failed: "Nie udało mi się zgłosić prośby o wcześniejszy dostęp. Spróbuj ponownie za chwilę.",
     handover: "Włączyłem George'a do tej rozmowy — może dołączyć wkrótce.",
     generic_done: "Twoje zgłoszenie {request} zostało zrealizowane. Potwierdzenie jest w drodze e-mailem.",
+    checking: "Dziękuję, mam wszystko, czego potrzebuję. Sprawdzam to teraz dla Ciebie.",
+    turn_failed: "Przepraszam, nie mogłem przetworzyć Twojej ostatniej wiadomości: asystent jest teraz niedostępny. Wyślij ją ponownie.",
+    telegram_greeting: "Cześć! Jestem asystentem care-bus. Wyślij mi wiadomość, a pomogę. Wyślij /new, aby rozpocząć nową rozmowę.",
+    telegram_new: "Rozpoczęto nową rozmowę. W czym mogę pomóc?",
+    telegram_text_only: "Przepraszam, odczytuję tylko wiadomości tekstowe.",
+    handover_auto: "Przekazuję to z powrotem asystentowi — możesz tu dalej rozmawiać.",
+    handover_close: "George zakończył tę rozmowę. Dziękujemy za wiadomość.",
     gate_handoff: "Przekazuję tę sprawę współpracownikowi, który wkrótce się z Tobą skontaktuje.",
     gate_block: "Nie mogę tutaj kontynuować tego zgłoszenia. Współpracownik skontaktuje się z Tobą e-mailem.",
 };
@@ -362,9 +425,9 @@ pub fn fill(template: &str, vars: &[(&str, &str)]) -> String {
 mod tests {
     use super::*;
 
-    /// Every field of a catalog, by name, in declaration order. The destructuring is exhaustive on
-    /// purpose: adding a field to [`Catalog`] stops this file compiling until the test knows it.
-    fn templates(c: &Catalog) -> [(&'static str, &'static str); 28] {
+    /// Every field of a catalog, by name. The destructuring is exhaustive on purpose: adding a
+    /// field to [`Catalog`] stops this file compiling until the test knows it.
+    fn templates(c: &Catalog) -> [(&'static str, &'static str); 35] {
         let Catalog {
             faq_fallback,
             unclear_empty,
@@ -392,6 +455,13 @@ mod tests {
             early_failed,
             handover,
             generic_done,
+            checking,
+            turn_failed,
+            telegram_greeting,
+            telegram_new,
+            telegram_text_only,
+            handover_auto,
+            handover_close,
             gate_handoff,
             gate_block,
         } = *c;
@@ -424,6 +494,13 @@ mod tests {
             ("generic_done", generic_done),
             ("gate_handoff", gate_handoff),
             ("gate_block", gate_block),
+            ("checking", checking),
+            ("turn_failed", turn_failed),
+            ("telegram_greeting", telegram_greeting),
+            ("telegram_new", telegram_new),
+            ("telegram_text_only", telegram_text_only),
+            ("handover_auto", handover_auto),
+            ("handover_close", handover_close),
         ]
     }
 

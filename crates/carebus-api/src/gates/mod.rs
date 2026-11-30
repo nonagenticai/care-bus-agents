@@ -911,4 +911,26 @@ mod tests {
     fn handoff_outranks_block_outranks_annotate() {
         assert!(rank("handoff") > rank("block") && rank("block") > rank("annotate"));
     }
+
+    /// The fixed gate texts follow the turn's language; English stays byte-identical to the constants, and a
+    /// question's own message wins in every language.
+    #[test]
+    fn gate_defaults_follow_the_language() {
+        use carebus::gates::DEFAULT_HANDOFF;
+        let mut ev = Evaluation::plain("fired", true);
+        ev.action = Some("block".into());
+        assert_eq!(
+            ev.customer_text_in("pl"),
+            carebus::messages::catalog("pl").gate_block
+        );
+        assert_eq!(ev.customer_text_in("en"), DEFAULT_BLOCK);
+        ev.action = Some("handoff".into());
+        assert_eq!(
+            ev.customer_text_in("pl"),
+            carebus::messages::catalog("pl").gate_handoff
+        );
+        assert_eq!(ev.customer_text_in("en"), DEFAULT_HANDOFF);
+        ev.message = Some("A colleague will call you.".into());
+        assert_eq!(ev.customer_text_in("pl"), "A colleague will call you.");
+    }
 }

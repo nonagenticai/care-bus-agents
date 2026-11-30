@@ -243,16 +243,13 @@ pub async fn apply_reply(
     let scope =
         Scope::parse(&format!("{}/{}", tenant.hyphenated(), job)).map_err(ApiError::Internal)?;
     let bus = s.bus.scoped(&scope);
+    // The command replies compose in the job's effective language; a plain operator message is copied verbatim.
+    let language = crate::routes::conversations::scope_language(s, &scope).await;
+    let catalog = carebus::messages::catalog(&language);
     let command = text.split_whitespace().next().unwrap_or_default();
     let (say, release) = match command {
-        "/auto" => (
-            "I'm handing this back to the assistant — you can keep talking here.".to_string(),
-            true,
-        ),
-        "/close" => (
-            "George has closed this conversation. Thank you for your message.".to_string(),
-            true,
-        ),
+        "/auto" => (catalog.handover_auto.to_string(), true),
+        "/close" => (catalog.handover_close.to_string(), true),
         _ => (text.to_string(), false),
     };
     chat::append_and_publish(&bus, &ChatEvent::new(conv, "human", &say, None))

@@ -483,9 +483,10 @@ async fn drain(
             // The drained texts may belong to other senders (who got 202): tell the conversation, not only
             // the holder's POST. They are not requeued, so a model outage cannot loop.
             tracing::warn!(conversation = %id, error = ?e, "a turn failed; asking the customer to resend");
+            let language = effective_language(c).await;
+            let failed = carebus::messages::catalog(&language).turn_failed;
             if let Err(e) =
-                chat::append_and_publish(&c.bus, &ChatEvent::new(id, "agent", TURN_FAILED, None))
-                    .await
+                chat::append_and_publish(&c.bus, &ChatEvent::new(id, "agent", failed, None)).await
             {
                 tracing::warn!(conversation = %id, error = %format!("{e:#}"), "logging the failed-turn notice failed");
             }
@@ -524,6 +525,26 @@ async fn effective_language(cv: &Conv) -> String {
         Ok(language) => language,
         Err(e) => {
             tracing::warn!(tenant = %cv.tenant, job = %cv.job_id, error = %e, "reading the job language failed; answering in English");
+            carebus::language::DEFAULT.to_string()
+        }
+    }
+}
+
+/// The job's effective answer language for a scope outside a request (the Telegram channel, the handover
+/// reply): its own setting, else the tenant default, normalised. Any failure answers in English and logs;
+/// those replies never fail because the language cannot be read.
+pub(crate) async fn scope_language(st: &AppState, scope: &Scope) -> String {
+    let result: ApiResult<String> = async {
+        let job_id = job_id(st, scope).await.map_err(ApiError::Internal)?;
+        let mut tx = begin_scoped(&st.db, scope.tenant, Some(job_id)).await?;
+        let view = settings::view(&mut tx, job_id).await?;
+        Ok(carebus::language::normalise(view["effective"]["language"].as_str()).to_owned())
+    }
+    .await;
+    match result {
+        Ok(language) => language,
+        Err(e) => {
+            tracing::warn!(tenant = %scope.tenant, job = %scope.job, error = %e, "reading the job language failed; answering in English");
             carebus::language::DEFAULT.to_string()
         }
     }
@@ -633,7 +654,7 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
             tokio::spawn(async move { stamp_conversation(&c, &conv_id, &case_id).await });
             (
                 "published",
-                "Thanks, I have everything I need. Checking this for you now.".to_string(),
+                carebus::messages::catalog(&language).checking.to_string(),
                 Some(case),
             )
         }

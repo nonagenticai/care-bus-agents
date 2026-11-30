@@ -95,7 +95,7 @@ describe('ChatSession', () => {
 		expect(sessionStorage.getItem(KEY)).toBe('conv-1');
 	});
 
-	it('the session keeps the conversation language', async () => {
+	it('the_session_keeps_the_conversation_language', async () => {
 		// A new conversation: the POST reply carries the job's effective language.
 		const s = fakeServer();
 		s.language = 'pl';
