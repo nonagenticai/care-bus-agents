@@ -585,7 +585,7 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
         .with_spaces(spaces)
         .with_request_gate(gate)
         .with_language_source(std::sync::Arc::new(
-            carebus::language_source::FixedLanguage::new(language),
+            carebus::language_source::FixedLanguage::new(language.clone()),
         ));
     agent.start = start;
     // Model usage of this turn into the usage ledger (always) and the billing outbox (only with METERING_EMIT_ENABLED).

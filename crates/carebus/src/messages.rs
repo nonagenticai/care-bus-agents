@@ -608,5 +608,33 @@ mod tests {
             EN.gate_block,
             "I can't continue with this request here. A colleague will follow up with you by email."
         );
+        assert_eq!(
+            EN.checking,
+            "Thanks, I have everything I need. Checking this for you now."
+        );
+        assert_eq!(
+            EN.turn_failed,
+            "Sorry, I could not process your last message: the assistant is unavailable right now. Please send it again."
+        );
+        assert_eq!(
+            EN.telegram_greeting,
+            "Hello! I am the care-bus assistant. Send me a message and I will help. Send /new to start a fresh conversation."
+        );
+        assert_eq!(
+            EN.telegram_new,
+            "Started a new conversation. What can I help you with?"
+        );
+        assert_eq!(
+            EN.telegram_text_only,
+            "Sorry, I can only read text messages."
+        );
+        assert_eq!(
+            EN.handover_auto,
+            "I'm handing this back to the assistant — you can keep talking here."
+        );
+        assert_eq!(
+            EN.handover_close,
+            "George has closed this conversation. Thank you for your message."
+        );
     }
 }
