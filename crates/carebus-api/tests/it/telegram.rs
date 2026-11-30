@@ -311,7 +311,12 @@ async fn strangers_and_bots_get_no_turn_and_non_text_gets_a_text_only_reply() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         wait_sends(&calls, 1).await,
-        vec![(CHAT, telegram::TEXT_ONLY.to_string())]
+        vec![(
+            CHAT,
+            carebus::messages::catalog("en")
+                .telegram_text_only
+                .to_string()
+        )]
     );
     assert!(mapped_conversation(&e).await.is_none());
 }
@@ -366,7 +371,12 @@ async fn start_greets_and_new_starts_a_fresh_conversation() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         wait_sends(&calls, 1).await,
-        vec![(CHAT, telegram::GREETING.to_string())]
+        vec![(
+            CHAT,
+            carebus::messages::catalog("en")
+                .telegram_greeting
+                .to_string()
+        )]
     );
     crate::common::send(
         &e.app,
@@ -385,7 +395,13 @@ async fn start_greets_and_new_starts_a_fresh_conversation() {
     )
     .await;
     let sent = wait_sends(&calls, 3).await;
-    assert_eq!(sent[2], (CHAT, telegram::NEW_CONVERSATION.to_string()));
+    assert_eq!(
+        sent[2],
+        (
+            CHAT,
+            carebus::messages::catalog("en").telegram_new.to_string()
+        )
+    );
     let second = mapped_conversation(&e).await.unwrap();
     assert_ne!(first, second, "a new conversation");
     let bus = e.state.bus.scoped(&boot_scope());
@@ -550,7 +566,16 @@ async fn a_message_outside_a_topic_is_answered_without_a_thread() {
     )
     .await;
     let sent = wait_topic_sends(&calls, 2).await;
-    assert_eq!(sent[1], (FORUM, None, telegram::GREETING.to_string()));
+    assert_eq!(
+        sent[1],
+        (
+            FORUM,
+            None,
+            carebus::messages::catalog("en")
+                .telegram_greeting
+                .to_string()
+        )
+    );
     assert_eq!(mapped_at(&e, general).await, Some(id));
 }
 
@@ -582,7 +607,11 @@ async fn new_in_one_topic_leaves_the_other_topic_alone() {
     let sent = wait_topic_sends(&calls, 3).await;
     assert_eq!(
         sent[2],
-        (FORUM, Some(7), telegram::NEW_CONVERSATION.to_string())
+        (
+            FORUM,
+            Some(7),
+            carebus::messages::catalog("en").telegram_new.to_string()
+        )
     );
     let fresh = mapped_at(&e, topic(7)).await.unwrap();
     assert_ne!(fresh, a, "topic 7 has a new conversation");

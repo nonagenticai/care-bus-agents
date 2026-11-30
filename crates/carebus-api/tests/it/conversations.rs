@@ -983,7 +983,7 @@ async fn a_queued_turn_that_fails_tells_the_conversation_and_releases_the_lock()
         log.last().unwrap(),
         &(
             "agent".to_string(),
-            carebus_api::routes::conversations::TURN_FAILED.to_string()
+            carebus::messages::catalog("en").turn_failed.to_string()
         ),
         "the failed queued turn is visible in the conversation"
     );

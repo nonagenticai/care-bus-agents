@@ -1584,14 +1584,9 @@ mod tests {
             facts: serde_json::Map::new(),
         };
         for r in [&ebook, &handover, &not_eligible] {
-            // A job with no language produces today's English text unchanged.
-            assert_eq!(
-                compose_reply_in(r, "en"),
-                compose_reply(r),
-                "English must stay byte-identical"
-            );
-            // A job whose language is "pl" reads Polish.
-            assert_ne!(compose_reply_in(r, "pl"), compose_reply(r));
+            // The English templates are pinned one by one in messages::tests; here the point is that the same
+            // facts read differently when the job language is Polish.
+            assert_ne!(compose_reply_in(r, "pl"), compose_reply_in(r, "en"));
         }
         assert_eq!(
             compose_reply_in(&not_eligible, "pl"),

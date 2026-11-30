@@ -533,18 +533,22 @@ mod tests {
             ("pl", &PL),
         ];
         for (code, catalog_for_code) in catalogs {
-            assert!(
-                std::ptr::eq(catalog(code), catalog_for_code),
+            // Values, not addresses: a `const` is inlined per use, so pointer identity proves codegen, not
+            // behaviour. `Catalog` is `PartialEq`, so the whole value is compared.
+            assert_eq!(
+                catalog(code),
+                catalog_for_code,
                 "catalog({code}) must return the {code} catalog"
             );
-            assert!(
-                std::ptr::eq(catalog(&code.to_uppercase()), catalog_for_code),
+            assert_eq!(
+                catalog(&code.to_uppercase()),
+                catalog_for_code,
                 "catalog({code}) must accept the code in any case"
             );
         }
-        assert!(std::ptr::eq(catalog("de-DE"), &DE));
-        assert!(std::ptr::eq(catalog("pt_BR"), &EN));
-        assert!(std::ptr::eq(catalog(""), &EN));
+        assert_eq!(catalog("de-DE"), &DE);
+        assert_eq!(catalog("pt_BR"), &EN);
+        assert_eq!(catalog(""), &EN);
 
         let english = templates(&EN);
         for (code, catalog_for_code) in catalogs {
@@ -635,6 +639,74 @@ mod tests {
         assert_eq!(
             EN.handover_close,
             "George has closed this conversation. Thank you for your message."
+        );
+        // The rest of the 35 fields are pinned too, so no template can drift from the text it replaced.
+        assert_eq!(
+            EN.unclear_empty,
+            "I can't take requests here yet. A colleague will reply by email."
+        );
+        assert_eq!(
+            EN.unclear_bootstrap,
+            "I can help with returns, warranty claims, deliveries, payments and general questions. What do you need?"
+        );
+        assert_eq!(
+            EN.unclear_named,
+            "I can help with: {names}. What do you need?"
+        );
+        assert_eq!(EN.ask_reason, "What's the reason you'd like to return it?");
+        assert_eq!(EN.ask_defect, "What exactly is wrong with it?");
+        assert_eq!(
+            EN.ask_error_type,
+            "Were you charged twice, or was a payment declined?"
+        );
+        assert_eq!(EN.ask_question, "What's your question?");
+        assert_eq!(EN.ask_other, "Could you tell me the {field}?");
+        assert_eq!(
+            EN.failed,
+            "I couldn't finish this automatically ({reason}). A colleague will follow up by email today."
+        );
+        assert_eq!(EN.not_eligible, "This request isn't eligible.");
+        assert_eq!(EN.delivered, "Your {item} was delivered on {date}.");
+        assert_eq!(
+            EN.in_transit,
+            "Your {item} is with {carrier}. Last update: {event}. Expected: {eta}."
+        );
+        assert_eq!(
+            EN.return_approved,
+            "Return approved: {rma} for your {item}. A prepaid {carrier} label is on its way by email."
+        );
+        assert_eq!(
+            EN.warranty_claim,
+            "Warranty claim {claim} registered for your {item}. {next_step}"
+        );
+        assert_eq!(
+            EN.ebook_sent,
+            "Done — the {edition} ebook is on its way to {email}."
+        );
+        assert_eq!(
+            EN.ebook_failed,
+            "I couldn't file the ebook request. Please try again, or use https://nonagentic.ai/book/request."
+        );
+        assert_eq!(
+            EN.early_proposed,
+            "I can ask for early access to {product} for {email}. Reply yes to confirm."
+        );
+        assert_eq!(EN.early_summary_confirm, "{summary} Reply yes to confirm.");
+        assert_eq!(
+            EN.early_filed,
+            "Filed — early access to {product} is registered for {email}. A confirmation is on its way."
+        );
+        assert_eq!(
+            EN.early_failed,
+            "I couldn't file the early-access request. Please try again in a moment."
+        );
+        assert_eq!(
+            EN.generic_done,
+            "Your {request} request is done. A confirmation is on its way by email."
+        );
+        assert_eq!(
+            EN.gate_handoff,
+            "I'm handing this over to a colleague, who will get back to you shortly."
         );
     }
 }

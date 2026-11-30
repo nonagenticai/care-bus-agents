@@ -45,10 +45,6 @@ const SENT_CLAIM_SECS: u64 = 24 * 3600;
 /// Delay before the forwarder resubscribes after its subscription failed or closed.
 const RESUBSCRIBE: Duration = Duration::from_secs(5);
 
-pub const GREETING: &str = "Hello! I am the care-bus assistant. Send me a message and I will help. Send /new to start a fresh conversation.";
-pub const NEW_CONVERSATION: &str = "Started a new conversation. What can I help you with?";
-pub const TEXT_ONLY: &str = "Sorry, I can only read text messages.";
-
 /// `TELEGRAM_*`. Present in [`crate::config::Config`] only when `TELEGRAM_ENABLED=true`.
 #[derive(Clone)]
 pub struct TelegramConfig {
@@ -397,15 +393,14 @@ pub async fn handle_update(st: AppState, update: Update) {
         chat_id: chat.id,
         thread,
     };
-    // The fixed replies this update may send compose in the job's effective language (the turn's own reply reads
-    // it again, in the turn).
-    let language = conversations::scope_language(&st, &cfg.scope).await;
     let tg = Telegram::new(&st.http, cfg);
     let Some(text) = m
         .text
         .map(|t| t.trim().to_string())
         .filter(|t| !t.is_empty())
     else {
+        // Only the fixed replies need the job's language; a normal turn reads it again inside the turn.
+        let language = conversations::scope_language(&st, &cfg.scope).await;
         reply(
             &tg,
             place,
@@ -418,6 +413,7 @@ pub async fn handle_update(st: AppState, update: Update) {
     let customer = customer_for(&st, cfg).await;
     match command(&text) {
         Some("/start") => {
+            let language = conversations::scope_language(&st, &cfg.scope).await;
             reply(
                 &tg,
                 place,
@@ -427,6 +423,7 @@ pub async fn handle_update(st: AppState, update: Update) {
         }
         Some("/new") => match map_new_conversation(&bus, place, &customer).await {
             Ok(_) => {
+                let language = conversations::scope_language(&st, &cfg.scope).await;
                 reply(
                     &tg,
                     place,

@@ -376,9 +376,6 @@ async fn accept(c: &Conv, id: &str, text: &str) -> ApiResult<Option<String>> {
 
 type Reply = ApiResult<(StatusCode, Json<Value>)>;
 
-/// Logged to the conversation when a turn fails (mirrors the POST's 503 "llm is unavailable").
-pub const TURN_FAILED: &str = "Sorry, I could not process your last message: the assistant is unavailable right now. Please send it again.";
-
 /// How often [`spawn_inbox_sweeper`] looks for stranded inboxes, and how many it drains per tick (per scope).
 pub const SWEEP_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 pub const SWEEP_LIMIT: usize = 50;
