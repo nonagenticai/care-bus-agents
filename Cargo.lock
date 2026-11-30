@@ -415,7 +415,7 @@ dependencies = [
  "reqwest",
  "rig-agent",
  "rig-core",
- "rig-reqwest",
+ "rig-reqwest 0.47.1",
  "rmcp",
  "schemars 1.2.3",
  "serde",
@@ -2901,8 +2901,8 @@ dependencies = [
  "mime_guess",
  "ordered-float",
  "rig-derive",
- "rig-http",
- "rig-reqwest",
+ "rig-http 0.46.0",
+ "rig-reqwest 0.46.0",
  "rig-tungstenite",
  "schemars 1.2.3",
  "serde",
@@ -2946,6 +2946,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rig-http"
+version = "0.47.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "06e3c63862bb7f08460f95815ee82dc883a59409883c4e60aa19ade0556864a8"
+dependencies = [
+ "bytes",
+ "futures",
+ "futures-timer",
+ "http",
+ "mime",
+ "thiserror",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "rig-memory"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2970,7 +2986,24 @@ dependencies = [
  "futures",
  "http",
  "reqwest",
- "rig-http",
+ "rig-http 0.46.0",
+ "thiserror",
+ "tracing",
+ "url",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "rig-reqwest"
+version = "0.47.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aac938aaebb4c0ab051444da7846c128fec2648c82826dd938ee2af02fbc1963"
+dependencies = [
+ "bytes",
+ "futures",
+ "http",
+ "reqwest",
+ "rig-http 0.47.1",
  "thiserror",
  "tracing",
  "url",
@@ -2984,7 +3017,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4f64568ff4658f631da1f818e03bbe6a91087ac805314e2b4b5f546e589e7b05"
 dependencies = [
  "futures",
- "rig-http",
+ "rig-http 0.46.0",
  "thiserror",
  "tokio",
  "tokio-tungstenite",
