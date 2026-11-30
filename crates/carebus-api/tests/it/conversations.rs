@@ -264,6 +264,97 @@ async fn messages_sent_during_a_slow_turn_are_coalesced_into_one_qualifier_call(
 }
 
 #[tokio::test]
+async fn the_turn_uses_the_jobs_effective_preamble() {
+    let e = crate::common::env("conv-preamble").await;
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut state = e.state.clone();
+    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+        carebus_api::chat_q::AnyQualifier::RecordPreamble(seen.clone()),
+    );
+    let app = carebus_api::router(state);
+    set_job_setting(
+        &e,
+        "customer_care_agent",
+        "preamble",
+        "You are the website host.",
+    )
+    .await;
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let id = c["conversation_id"].as_str().unwrap().to_string();
+    let (s, b) = crate::common::send(
+        &app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!("/conversations/{id}/messages")),
+            Some(&t),
+            json!({"text": "hello"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.iter().any(|(text, preamble)| text == "hello"
+            && preamble.as_deref() == Some("You are the website host.")),
+        "the qualifier prompt must carry the job's effective preamble: {seen:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_turn_without_a_job_preamble_qualifies_with_none() {
+    let e = crate::common::env("conv-preamble-none").await;
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut state = e.state.clone();
+    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+        carebus_api::chat_q::AnyQualifier::RecordPreamble(seen.clone()),
+    );
+    let app = carebus_api::router(state);
+    let t = crate::common::user();
+    let (s, c) = crate::common::send(
+        &app,
+        crate::common::json(
+            "POST",
+            &crate::common::j("/conversations"),
+            Some(&t),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{c}");
+    let id = c["conversation_id"].as_str().unwrap().to_string();
+    let (s, b) = crate::common::send(
+        &app,
+        crate::common::json(
+            "POST",
+            &crate::common::j(&format!("/conversations/{id}/messages")),
+            Some(&t),
+            json!({"text": "hello"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let seen = seen.lock().unwrap();
+    assert!(
+        seen.iter()
+            .any(|(text, preamble)| text == "hello" && preamble.is_none()),
+        "a job without a preamble must qualify with none: {seen:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_text_queued_while_the_last_batch_is_qualified_is_still_answered() {
     let e = crate::common::env("conv-late").await;
     let t = crate::common::user();

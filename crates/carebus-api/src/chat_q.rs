@@ -232,6 +232,8 @@ pub enum AnyQualifier {
         std::time::Duration,
         std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     ),
+    /// Test hook: records every (text, job preamble) it is asked to qualify, then rules at once.
+    RecordPreamble(std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>),
     /// Test hook: rules, recording this model usage as the rig extractor would (plan 15 metering).
     Metered(carebus::interaction::LlmUsage),
     /// Test hook: rules after a delay for the first `n` calls, then every extraction fails.
@@ -250,20 +252,43 @@ impl Qualifier for AnyQualifier {
         start: &StartData,
         spaces: &SpaceCatalog,
     ) -> Result<Extraction> {
+        self.extract_with(text, draft, start, spaces, None).await
+    }
+
+    async fn extract_with(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+        job_preamble: Option<&str>,
+    ) -> Result<Extraction> {
         match self {
-            AnyQualifier::Rules(q) => q.extract(text, draft, start, spaces).await,
-            AnyQualifier::Rig(q) => q.extract(text, draft, start, spaces).await,
+            AnyQualifier::Rules(q) => {
+                q.extract_with(text, draft, start, spaces, job_preamble)
+                    .await
+            }
+            AnyQualifier::Rig(q) => {
+                q.extract_with(text, draft, start, spaces, job_preamble)
+                    .await
+            }
             AnyQualifier::Slow(d) => {
                 tokio::time::sleep(*d).await;
-                RuleQualifier.extract(text, draft, start, spaces).await
+                RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await
             }
             AnyQualifier::Failing => anyhow::bail!("the model endpoint did not answer"),
             AnyQualifier::Metered(u) => {
                 carebus::interaction::record_llm_usage(u.clone());
-                RuleQualifier.extract(text, draft, start, spaces).await
+                RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await
             }
             AnyQualifier::Then(hook) => {
-                let ex = RuleQualifier.extract(text, draft, start, spaces).await;
+                let ex = RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await;
                 hook().await;
                 ex
             }
@@ -272,12 +297,24 @@ impl Qualifier for AnyQualifier {
                 if calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= *n {
                     anyhow::bail!("the model endpoint did not answer");
                 }
-                RuleQualifier.extract(text, draft, start, spaces).await
+                RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await
             }
             AnyQualifier::Record(d, seen) => {
                 seen.lock().expect("record lock").push(text.to_string());
                 tokio::time::sleep(*d).await;
-                RuleQualifier.extract(text, draft, start, spaces).await
+                RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await
+            }
+            AnyQualifier::RecordPreamble(seen) => {
+                seen.lock()
+                    .expect("record preamble lock")
+                    .push((text.to_string(), job_preamble.map(String::from)));
+                RuleQualifier
+                    .extract_with(text, draft, start, spaces, job_preamble)
+                    .await
             }
         }
     }
