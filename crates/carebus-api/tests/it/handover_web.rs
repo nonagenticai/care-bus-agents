@@ -3,6 +3,7 @@
 //! events route replays, and `/auto` releases the conversation; a visitor's message while a person holds the chat
 //! goes into the topic instead of running a turn. The Bot API is a local stub.
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::Body;
@@ -133,11 +134,50 @@ async fn events(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) -
     page["events"].as_array().cloned().unwrap_or_default()
 }
 
+async fn state(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) -> Value {
+    let uri = format!("/api/channel/webchat/{key}/conversations/{id}/state");
+    let (s, body) = crate::common::send(&e.app, request("GET", &uri, Some(secret), None)).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    body
+}
+
+/// The webchat POST answers 202 before its turn task starts. Let the first turn finish before a handover
+/// takes the chat: a turn still in flight when `/auto` removes the human lock sees `Finish::Lost`, takes
+/// the now-free lock to drain its empty inbox, and the release assertion can read `locked=true` (gate run
+/// 46459885361, attempt 1). Two consecutive unlocked polls also cover the sub-millisecond window where
+/// `finish_turn` has returned Lost and the drain is about to re-acquire.
+async fn settle_first_turn(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) {
+    for _ in 0..400 {
+        if events(e, key, secret, id)
+            .await
+            .iter()
+            .any(|ev| ev["role"] == "agent")
+        {
+            let mut unlocked = 0;
+            for _ in 0..400 {
+                if state(e, key, secret, id).await["locked"] == json!(false) {
+                    unlocked += 1;
+                    if unlocked == 2 {
+                        return;
+                    }
+                } else {
+                    unlocked = 0;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            panic!("the first turn wrote an agent event but never released its lock");
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("the first turn never wrote an agent event");
+}
+
 #[tokio::test]
 async fn an_operator_message_reaches_the_visitor_and_auto_releases_the_chat() {
     let (e, _seen) = env_with_bot("handover_reply").await;
     let (key, secret) = register(&e).await;
     let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
     open_handover(&e, &id).await;
 
     // only an allowed operator gets through
@@ -161,10 +201,8 @@ async fn an_operator_message_reaches_the_visitor_and_auto_releases_the_chat() {
     let (s, body) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "/auto")).await;
     assert_eq!(s, StatusCode::OK, "{body}");
     assert_eq!(body["released"], json!(true));
-    let uri = format!("/api/channel/webchat/{key}/conversations/{id}/state");
-    let (s, state) = crate::common::send(&e.app, request("GET", &uri, Some(&secret), None)).await;
-    assert_eq!(s, StatusCode::OK, "{state}");
-    assert_eq!(state["locked"], json!(false));
+    let st = state(&e, &key, &secret, &id).await;
+    assert_eq!(st["locked"], json!(false));
 }
 
 /// The topic mapping is global across tenants and jobs, but it carries the deployment key prefix. Two

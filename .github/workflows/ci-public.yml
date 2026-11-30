@@ -6,7 +6,8 @@
 #   2. A public repo CANNOT use the ARC self-hosted pools: a fork PR can edit `runs-on`, so a
 #      self-hosted runner open to a public repo is untrusted code inside the estate network, and
 #      a job that asks for one sits QUEUED forever. GitHub-hosted runners are free and unlimited
-#      on public repos.
+#      on public repos. Owner decision 2026-11-30: the proposal to move these jobs to the estate
+#      ARC pools is rejected for exactly that exposure, not deferred.
 #   3. Required status checks are repo-wide. A path-filtered job that does not run on a PR never
 #      reports, and a required context that never reports blocks every merge — hence one file,
 #      every job on every PR, no `paths:`.
@@ -410,12 +411,17 @@ jobs:
   # The coding gate: the app runs this repository's HEAD through its own plan (fmt, clippy,
   # test) in a kata Pod, from one reusable workflow pinned to one coding commit. The licence
   # token is an Actions secret; a fork PR never receives it, so the called job skips there.
-  # Dependabot PRs cannot receive Actions secrets either (they see Dependabot secrets only), so
-  # without this skip the required `CODING_GATE_TOKEN` makes the reusable job fail UNSTARTED
-  # (steps [], no runner) on every Dependabot PR. Their dependency changes are still covered by
-  # every GitHub-hosted job above; a human re-run of the PR gate still receives the secret.
+  # Dependabot PRs cannot receive Actions secrets either (they see Dependabot secrets only), but
+  # the called workflow at this pin treats `CODING_GATE_TOKEN` as OPTIONAL: with the token empty
+  # its steps skip and it records a notice, so the check reports instead of vanishing (and no
+  # longer fails UNSTARTED as the old required secret did). There is deliberately no caller-side
+  # actor skip: a required check that silently stops reporting is worse than one that reports why
+  # it did nothing. The GitHub-hosted jobs above still cover a Dependabot PR's dependency changes;
+  # a human re-run of the PR gate still receives the secret.
   gate:
-    if: ${{ github.actor != 'dependabot[bot]' }}
+    # The guard every job in this file carries: a private repo cannot start a hosted job in this
+    # org's billing state, so it skips rather than failing unstarted.
+    if: ${{ !github.event.repository.private }}
     uses: nonagenticai/coding/.github/workflows/gate.yml@7abce96e3db82308e466e0f4d3e3804502eda8ab
     with:
       client_ref: ee24e1b774fd177c5911c33194093c488ec08836
