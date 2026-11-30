@@ -166,8 +166,9 @@ async fn a_live_licences_401_is_retried_with_a_fresh_token() {
         seen.upstream[1], 401,
         "the retry's fresh token was accepted"
     );
-    assert_ne!(
-        seen.bearers[0], seen.bearers[1],
+    // `assert!`, not `assert_ne!`: the latter Debug-prints both live bearers on failure.
+    assert!(
+        seen.bearers[0] != seen.bearers[1],
         "the retry carries a fresh bearer"
     );
     match got {
