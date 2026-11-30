@@ -266,7 +266,7 @@ async fn messages_sent_during_a_slow_turn_are_coalesced_into_one_qualifier_call(
 #[tokio::test]
 async fn the_turn_uses_the_jobs_effective_preamble() {
     let e = crate::common::env("conv-preamble").await;
-    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
+    let seen: carebus_api::chat_q::PreambleLog =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut state = e.state.clone();
     state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
@@ -315,7 +315,7 @@ async fn the_turn_uses_the_jobs_effective_preamble() {
 #[tokio::test]
 async fn the_turn_without_a_job_preamble_qualifies_with_none() {
     let e = crate::common::env("conv-preamble-none").await;
-    let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, Option<String>)>>> =
+    let seen: carebus_api::chat_q::PreambleLog =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut state = e.state.clone();
     state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
