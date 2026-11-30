@@ -21,6 +21,7 @@ use carebus_api::signup::config::{
     ClientCredentials, KeycloakAdminConfig, LicencesIssueConfig, SignupConfig, SignupTelegram,
 };
 use carebus_api::signup::keycloak_admin::KeycloakAdmin;
+use carebus_api::signup::licences::{LicencesAdmin, TenantOwner};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -39,6 +40,12 @@ struct Mock {
     admin_401_once: bool,
     /// The admin API answers 401 to every token.
     admin_always_401: bool,
+    /// The licences API answers 401 to the first token it issued (`fake-admin-token-1`), then accepts.
+    licence_401_once: bool,
+    /// The licences API answers 401 to every token.
+    licence_always_401: bool,
+    /// A licences answer forced to this status instead (e.g. 503), to pin which statuses are retried.
+    licence_status: Option<u16>,
     /// id -> representation
     users: HashMap<String, Value>,
     /// subs whose credentials list is non-empty
@@ -100,6 +107,14 @@ async fn token(State(m): State<Shared>) -> Json<Value> {
 fn admin_refused(g: &Mock, headers: &HeaderMap) -> bool {
     g.admin_always_401
         || (g.admin_401_once
+            && headers.get("authorization").and_then(|v| v.to_str().ok())
+                == Some("Bearer fake-admin-token-1"))
+}
+
+/// Does the licences API refuse this request's token with 401? (`licence_401_once` refuses only its first token.)
+fn licence_refused(g: &Mock, headers: &HeaderMap) -> bool {
+    g.licence_always_401
+        || (g.licence_401_once
             && headers.get("authorization").and_then(|v| v.to_str().ok())
                 == Some("Bearer fake-admin-token-1"))
 }
@@ -213,9 +228,16 @@ async fn plans() -> Json<Value> {
 async fn register(
     State(m): State<Shared>,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(b): Json<Value>,
 ) -> Response {
     let mut g = lock(&m);
+    if licence_refused(&g, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if let Some(s) = g.licence_status {
+        return StatusCode::from_u16(s).unwrap().into_response();
+    }
     g.registered.push((id.clone(), b));
     if g.foreign.contains(&id) {
         return (
@@ -260,6 +282,9 @@ async fn member_licence(
     Json(b): Json<Value>,
 ) -> Response {
     let mut g = lock(&m);
+    if licence_refused(&g, &headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     if g.fail_member_licence {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
@@ -1484,6 +1509,77 @@ async fn a_second_401_is_an_upstream_error() {
     let e = admin.find_by_email("nobody@example.nl").await.unwrap_err();
     assert_eq!(e.status, Some(401));
     assert_eq!(lock(&m).token_calls, 2, "exactly one retry");
+}
+
+#[tokio::test]
+async fn an_expired_licences_token_is_refreshed_once() {
+    let (base, m) = fake().await;
+    lock(&m).licence_401_once = true;
+    let admin = LicencesAdmin::new(
+        &signup_cfg(&base, false).licences.unwrap(),
+        reqwest::Client::new(),
+    );
+    let tenant = Uuid::new_v4();
+    assert_eq!(
+        admin.register_tenant(tenant, "Acme").await.unwrap(),
+        TenantOwner::Caller
+    );
+    assert_eq!(lock(&m).token_calls, 2, "one refused token, one fresh one");
+}
+
+#[tokio::test]
+async fn a_second_401_from_licences_is_an_upstream_error() {
+    let (base, m) = fake().await;
+    lock(&m).licence_always_401 = true;
+    let admin = LicencesAdmin::new(
+        &signup_cfg(&base, false).licences.unwrap(),
+        reqwest::Client::new(),
+    );
+    let e = admin
+        .register_tenant(Uuid::new_v4(), "Acme")
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Some(401));
+    assert_eq!(lock(&m).token_calls, 2, "exactly one retry");
+}
+
+#[tokio::test]
+async fn a_non_401_licences_answer_is_not_retried() {
+    let (base, m) = fake().await;
+    lock(&m).licence_status = Some(503);
+    let admin = LicencesAdmin::new(
+        &signup_cfg(&base, false).licences.unwrap(),
+        reqwest::Client::new(),
+    );
+    let e = admin
+        .register_tenant(Uuid::new_v4(), "Acme")
+        .await
+        .unwrap_err();
+    assert_eq!(e.status, Some(503));
+    assert_eq!(lock(&m).token_calls, 1, "only a 401 is retried");
+}
+
+#[tokio::test]
+async fn a_retried_licences_call_keeps_its_tenant_header() {
+    let (base, m) = fake().await;
+    lock(&m).licence_401_once = true;
+    let admin = LicencesAdmin::new(
+        &signup_cfg(&base, false).licences.unwrap(),
+        reqwest::Client::new(),
+    );
+    let tenant = Uuid::new_v4();
+    assert_eq!(
+        admin.member_licence(tenant, "u-retry").await.unwrap(),
+        "lic-u-retry"
+    );
+    let g = lock(&m);
+    assert_eq!(g.token_calls, 2, "one refused token, one fresh one");
+    assert_eq!(g.member_licences.len(), 1, "only the retried POST ran");
+    assert_eq!(
+        g.member_licences[0].0,
+        tenant.to_string(),
+        "x-tenant-id re-applied on the retry"
+    );
 }
 
 #[tokio::test]

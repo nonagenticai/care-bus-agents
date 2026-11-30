@@ -58,4 +58,55 @@ describe('job settings: every accepted key', () => {
 		await flush();
 		expect(saveJobSettings).toHaveBeenLastCalledWith({ demo_customer: 'C-10482' });
 	});
+
+	it('the_preamble_is_a_textarea_and_a_save_keeps_its_line_breaks', async () => {
+		const stored = '  You are the website host.\n\nRefund policy: 5 business days.\n';
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
+		const saveJobSettings = vi.fn(async () => view());
+		app.api = {
+			jobSettings: vi.fn(async () => ({
+				base: {},
+				override: { preamble: { value: stored } },
+				effective: { preamble: stored },
+			})),
+			saveJobSettings,
+			revertJobSetting: vi.fn(async () => {}),
+		} as unknown as Api;
+		render(SettingsTable);
+
+		const field = (await screen.findByLabelText('Your preamble')) as HTMLTextAreaElement;
+		expect(field.tagName).toBe('TEXTAREA');
+		expect(field.value).toBe(stored);
+
+		const edited = stored + 'One more line.';
+		field.value = edited;
+		await fireEvent.input(field);
+		await fireEvent.click(within(rowOf('preamble')).getByRole('button', { name: 'Save' }));
+		await flush();
+		expect(saveJobSettings).toHaveBeenLastCalledWith({ preamble: edited });
+	});
+
+	it('only_long_text_settings_use_a_textarea', async () => {
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
+		app.api = {
+			jobSettings: vi.fn(async () => view()),
+			saveJobSettings: vi.fn(async () => view()),
+			revertJobSetting: vi.fn(async () => {}),
+		} as unknown as Api;
+		render(SettingsTable);
+		await screen.findByLabelText('Your preamble');
+
+		for (const k of ['preamble', 'starters']) {
+			expect(screen.getByLabelText(`Your ${k}`).tagName).toBe('TEXTAREA');
+		}
+		for (const k of ['actor', 'stance', 'demo_customer']) {
+			const el = screen.getByLabelText(`Your ${k}`) as HTMLInputElement;
+			expect(el.tagName).toBe('INPUT');
+			expect(el.type).toBe('text');
+		}
+		const tokens = screen.getByLabelText('Your max_tokens') as HTMLInputElement;
+		expect(tokens.tagName).toBe('INPUT');
+		expect(tokens.type).toBe('number');
+		expect(screen.getByLabelText('Your language').tagName).toBe('SELECT');
+	});
 });

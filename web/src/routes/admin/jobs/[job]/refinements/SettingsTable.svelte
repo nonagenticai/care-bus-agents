@@ -84,10 +84,10 @@
 							</td>
 							<td data-label="Base (release)">{fmtValue(v.base[k])}</td>
 							<td data-label="Yours">
-								{#if k === 'starters'}
+								{#if k === 'starters' || k === 'preamble'}
 									<textarea
 										class="input"
-										rows="3"
+										rows={k === 'starters' ? 3 : 6}
 										aria-label={`Your ${k}`}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
@@ -156,7 +156,14 @@
 									type="button"
 									disabled={!canWrite || busy || !(drafts[k] ?? '').trim()}
 									title={canWrite ? '' : 'Needs the tenant_admin role'}
-									onclick={() => run(() => api().saveJobSettings({ [k]: drafts[k]!.trim() }), `Saved ${k}.`)}
+									onclick={() =>
+										run(
+											() =>
+												api().saveJobSettings({
+													[k]: k === 'preamble' ? drafts[k]! : drafts[k]!.trim(),
+												}),
+											`Saved ${k}.`,
+										)}
 								>
 									Save
 								</button>
