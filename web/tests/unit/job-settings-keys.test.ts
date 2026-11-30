@@ -86,6 +86,31 @@ describe('job settings: every accepted key', () => {
 		expect(saveJobSettings).toHaveBeenLastCalledWith({ preamble: edited });
 	});
 
+	it('a_preamble_ending_in_whitespace_is_saved_byte_exactly', async () => {
+		const stored = 'Host instructions.\n';
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
+		const saveJobSettings = vi.fn(async () => view());
+		app.api = {
+			jobSettings: vi.fn(async () => ({
+				base: {},
+				override: { preamble: { value: stored } },
+				effective: { preamble: stored },
+			})),
+			saveJobSettings,
+			revertJobSetting: vi.fn(async () => {}),
+		} as unknown as Api;
+		render(SettingsTable);
+
+		const field = (await screen.findByLabelText('Your preamble')) as HTMLTextAreaElement;
+		expect(field.value).toBe(stored);
+		const edited = `${stored}\n  keep this whitespace.\n`;
+		field.value = edited;
+		await fireEvent.input(field);
+		await fireEvent.click(within(rowOf('preamble')).getByRole('button', { name: 'Save' }));
+		await flush();
+		expect(saveJobSettings).toHaveBeenLastCalledWith({ preamble: edited });
+	});
+
 	it('only_long_text_settings_use_a_textarea', async () => {
 		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_admin'));
 		app.api = {
