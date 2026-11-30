@@ -909,8 +909,8 @@ mod tests {
         assert!(rank("handoff") > rank("block") && rank("block") > rank("annotate"));
     }
 
-    /// The fixed gate texts follow the turn's language; English stays byte-identical to the constants, and a
-    /// question's own message wins in every language.
+    /// The fixed gate texts follow the turn's language; English reads the EN catalog (byte-identical to the
+    /// strings shipped before the catalog), and a question's own message wins in every language.
     #[test]
     fn gate_defaults_follow_the_language() {
         let mut ev = Evaluation::plain("fired", true);
