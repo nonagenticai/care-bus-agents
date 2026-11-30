@@ -9,8 +9,9 @@
 //! its signing keys.
 //!
 //! ```sh
-//! ssh -i ~/.ssh/strato-vps -L 8544:127.0.0.1:8544 admin@100.81.177.99 \
-//!   "sudo KUBECONFIG=/etc/rancher/k3s/k3s.yaml kubectl -n licenses port-forward svc/licenses 8544:8544"
+//! # From a host that can reach the cluster: a local port-forward to the licences Service.
+//! ssh -L 8544:127.0.0.1:8544 <user>@<host> \
+//!   "sudo KUBECONFIG=<kubeconfig> kubectl -n licenses port-forward svc/licenses 8544:8544"
 //!
 //! LICENCES_LIVE_URL=http://127.0.0.1:8544 \
 //! LICENCES_LIVE_TOKEN_URL=https://auth.nonagentic.ai/realms/secure-apps/protocol/openid-connect/token \
