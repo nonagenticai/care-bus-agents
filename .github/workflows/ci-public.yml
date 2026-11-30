@@ -416,8 +416,7 @@ jobs:
   # its steps skip and it records a notice, so the check reports instead of vanishing (and no
   # longer fails UNSTARTED as the old required secret did). There is deliberately no caller-side
   # actor skip: a required check that silently stops reporting is worse than one that reports why
-  # it did nothing. The GitHub-hosted jobs above still cover a Dependabot PR's dependency changes;
-  # a human re-run of the PR gate still receives the secret.
+  # it did nothing. The GitHub-hosted jobs above still cover a Dependabot PR's dependency changes.
   gate:
     # The guard every job in this file carries: a private repo cannot start a hosted job in this
     # org's billing state, so it skips rather than failing unstarted.

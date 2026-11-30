@@ -141,7 +141,8 @@ async fn state(e: &crate::common::TestEnv, key: &str, secret: &str, id: &str) ->
     body
 }
 
-/// How long a settling first turn is given under the gate's full-suite load: 30 s.
+/// Each settle phase — waiting for the agent event, then for the lock release — is bounded at 30 s,
+/// sized for the gate's full-suite load.
 const SETTLE_POLLS: usize = 1200;
 
 /// The webchat POST answers 202 before its turn task starts. Let the first turn finish before a handover
