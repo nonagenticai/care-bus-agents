@@ -41,6 +41,11 @@
 		}
 	}
 	const has = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+	/** The API stores an override as `{value, base_hash}`; the table edits `value` (null = hidden). */
+	const overrideValue = (
+		override: Record<string, { value: string | null }>,
+		k: string,
+	): string | null | undefined => (has(override, k) ? (override[k]?.value ?? null) : undefined);
 </script>
 
 <Freshness resource={settings} />
@@ -86,11 +91,11 @@
 										aria-label={`Your ${k}`}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
-											? v.override[k] === null
+											? overrideValue(v.override, k) === null
 												? 'Hidden'
 												: ''
 											: 'Uses the base'}
-										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}></textarea>
 								{:else if k === 'max_tokens'}
 									<input
@@ -101,11 +106,11 @@
 										aria-label={`Your ${k}`}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
-											? v.override[k] === null
+											? overrideValue(v.override, k) === null
 												? 'Hidden'
 												: ''
 											: 'Uses the base'}
-										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}
 									/>
 								{:else if k === 'language'}
@@ -115,7 +120,7 @@
 										disabled={!canWrite || busy}
 										value={drafts[k] ??
 											(has(v.override, k)
-												? (v.override[k] ?? DEFAULT_LANGUAGE)
+												? (overrideValue(v.override, k) ?? DEFAULT_LANGUAGE)
 												: (v.effective[k] ?? DEFAULT_LANGUAGE))}
 										onchange={(e) => (drafts[k] = e.currentTarget.value)}
 									>
@@ -129,11 +134,11 @@
 										aria-label={`Your ${k}`}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
-											? v.override[k] === null
+											? overrideValue(v.override, k) === null
 												? 'Hidden'
 												: ''
 											: 'Uses the base'}
-										value={drafts[k] ?? (has(v.override, k) ? (v.override[k] ?? '') : '')}
+										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}
 									/>
 								{/if}
@@ -161,7 +166,7 @@
 									disabled={!canWrite ||
 										busy ||
 										v.base[k] == null ||
-										(has(v.override, k) && v.override[k] === null)}
+										(has(v.override, k) && overrideValue(v.override, k) === null)}
 									title={canWrite ? 'Hide the base value' : 'Needs the tenant_admin role'}
 									onclick={() => run(() => api().saveJobSettings({ [k]: null }), `Hid ${k}.`)}
 								>

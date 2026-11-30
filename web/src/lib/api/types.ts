@@ -890,10 +890,15 @@ export interface KnowledgeStoreItem extends Overlay {
 export interface TenantSettings {
 	language: string | null;
 }
-/** routes::settings (GET /api/jobs/{job}/settings): `override` maps a key to a string, or null = base value hidden. */
+/** One stored job-setting override: `value: null` hides the base; `base_hash` is the refinement's conflict token. */
+export interface JobSettingOverride {
+	value: string | null;
+	base_hash?: string | null;
+}
+/** routes::settings (GET /api/jobs/{job}/settings): `override` maps a key to the stored entry. */
 export interface JobSettingsView {
 	base: Record<string, string | null>;
-	override: Record<string, string | null>;
+	override: Record<string, JobSettingOverride>;
 	effective: Record<string, string | null>;
 	/** The tenant's default language (routes::tenant_settings); absent on a server that predates it, null when unset. */
 	tenant?: { language: string | null };
