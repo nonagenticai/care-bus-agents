@@ -335,8 +335,10 @@ mod tests {
         let mut m = v("handoff");
         m.message = Some(" Zadzwoń do nas. ".into());
         assert_eq!(m.text_in("pl"), "Zadzwoń do nas.");
-        // English `text()` is unchanged.
+        // English `text()` reads the same catalog as `text_in("en")`, for both stopping actions.
         assert_eq!(v("handoff").text(), crate::messages::EN.gate_handoff);
+        assert_eq!(v("block").text(), crate::messages::EN.gate_block);
+        assert_eq!(v("block").text(), v("block").text_in("en"));
         assert_eq!(m.text(), "Zadzwoń do nas.");
     }
 

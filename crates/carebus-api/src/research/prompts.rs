@@ -149,7 +149,7 @@ mod tests {
             assert!(prompt.contains("failed call is never a source"));
             assert!(prompt.contains("must not be cited"));
             assert!(prompt.contains("404 means the URL is wrong"));
-            assert!(prompt.contains("403"));
+            assert!(prompt.contains("A 403 is blocked or transient"));
             assert!(prompt.contains("retry at most once"));
         }
     }
