@@ -83,6 +83,25 @@ fn request_types_prompt(spaces: &SpaceCatalog) -> Value {
         .collect()
 }
 
+/// The JSON one qualification turn sends: the message, the draft so far, the conversation's records,
+/// the job's request types and the job's own preamble (`null` when the job has none).
+fn extraction_prompt(
+    text: &str,
+    draft: Option<&Draft>,
+    start: &StartData,
+    spaces: &SpaceCatalog,
+    job_preamble: Option<&str>,
+) -> String {
+    serde_json::json!({
+        "message": text,
+        "draft": draft,
+        "recent_records": start,
+        "request_types": request_types_prompt(spaces),
+        "job_preamble": job_preamble,
+    })
+    .to_string()
+}
+
 /// conversation-start-data: the records the qualifier sees for this conversation. The caller loads
 /// them from the tenant's own backend (carebus-api reads demo-backends' database); a job without a
 /// backend, or a visitor, gets the empty default. Nothing is compiled in.
@@ -113,6 +132,19 @@ pub trait Qualifier: Send + Sync + 'static {
         start: &StartData,
         spaces: &SpaceCatalog,
     ) -> impl std::future::Future<Output = Result<Extraction>> + Send;
+
+    /// [`Qualifier::extract`] with the job's own preamble, when the job has one. The default ignores
+    /// it; a model-backed qualifier sends it along with the prompt.
+    fn extract_with(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+        _job_preamble: Option<&str>,
+    ) -> impl std::future::Future<Output = Result<Extraction>> + Send {
+        self.extract(text, draft, start, spaces)
+    }
 }
 
 /// Keyword rules. Deterministic, for tests and running without a model. The bootstrap request types have their
@@ -248,7 +280,8 @@ const PREAMBLE: &str = "You are the intake step of a customer-care desk. From th
 message, the draft request so far and the customer's recent records, extract the request type (one of \
 `request_types`) and any of its `fields` the message provides, each under its field name. Use order ids \
 from the recent records when the customer names the item. Never invent a value: leave a field out when \
-the message and records do not give it.";
+the message and records do not give it. When `job_preamble` is present, follow it as this job's own \
+instructions.";
 
 /// Default OpenAI-compatible endpoint: the vLLM gateway serving `local-llm`.
 pub const DEFAULT_LLM_BASE_URL: &str = "https://api.nonagentic.ai/vllm/v1";
@@ -443,13 +476,18 @@ impl Qualifier for RigQualifier {
         start: &StartData,
         spaces: &SpaceCatalog,
     ) -> Result<Extraction> {
-        let prompt = serde_json::json!({
-            "message": text,
-            "draft": draft,
-            "recent_records": start,
-            "request_types": request_types_prompt(spaces),
-        })
-        .to_string();
+        self.extract_with(text, draft, start, spaces, None).await
+    }
+
+    async fn extract_with(
+        &self,
+        text: &str,
+        draft: Option<&Draft>,
+        start: &StartData,
+        spaces: &SpaceCatalog,
+        job_preamble: Option<&str>,
+    ) -> Result<Extraction> {
+        let prompt = extraction_prompt(text, draft, start, spaces, job_preamble);
         let started = std::time::Instant::now();
         let run = self
             .extractor
@@ -495,6 +533,8 @@ pub struct Interaction<Q: Qualifier> {
     gates: Option<GateClient>,
     /// Where this agent reads the language of its fixed replies (job, then tenant); English when unset.
     language: Arc<dyn LanguageSource>,
+    /// The job's own preamble (its configured instructions), sent with every qualifier prompt.
+    job_preamble: Option<String>,
 }
 
 impl<Q: Qualifier> Interaction<Q> {
@@ -507,6 +547,7 @@ impl<Q: Qualifier> Interaction<Q> {
             request_gate: None,
             gates: None,
             language: Arc::new(FixedLanguage::new(language::DEFAULT)),
+            job_preamble: None,
         }
     }
 
@@ -540,6 +581,12 @@ impl<Q: Qualifier> Interaction<Q> {
         self
     }
 
+    /// Send this job's own preamble with every qualifier prompt.
+    pub fn with_job_preamble(mut self, preamble: impl Into<String>) -> Self {
+        self.job_preamble = Some(preamble.into());
+        self
+    }
+
     pub fn spaces(&self) -> &SpaceCatalog {
         &self.spaces
     }
@@ -553,7 +600,13 @@ impl<Q: Qualifier> Interaction<Q> {
         let language = self.language.language(self.bus.scope().cloned()).await;
         let ex = self
             .qualifier
-            .extract(text, draft.as_ref(), &self.start, &self.spaces)
+            .extract_with(
+                text,
+                draft.as_ref(),
+                &self.start,
+                &self.spaces,
+                self.job_preamble.as_deref(),
+            )
             .await?;
         // Only a request type of this job's context spaces counts; anything else is no request type.
         let named: Option<RequestType> = ex
@@ -1487,6 +1540,29 @@ mod tests {
             "request_type": "return",
             "fields": {"order_id": "Order number like ORD-58213.", "reason": "Why the customer returns the item."}
         })));
+    }
+
+    #[test]
+    fn the_qualifier_prompt_carries_the_job_preamble() {
+        let prompt = extraction_prompt(
+            "m",
+            None,
+            &StartData::default(),
+            &SpaceCatalog::bootstrap(),
+            Some("The website host."),
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(v["job_preamble"], "The website host.");
+        let prompt = extraction_prompt(
+            "m",
+            None,
+            &StartData::default(),
+            &SpaceCatalog::bootstrap(),
+            None,
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        assert!(v["job_preamble"].is_null(), "{v}");
+        assert!(PREAMBLE.contains("job_preamble"));
     }
 
     #[test]
