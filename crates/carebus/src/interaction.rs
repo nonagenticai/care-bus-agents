@@ -58,9 +58,11 @@ pub fn field_hint(field: &str) -> &str {
         "question" => "The customer's general question.",
         // The website action spaces (care-bus #53). Without a hint the model echoes the visitor's
         // own words, which is how a live ebook request went out as language "English" and
-        // book-fulfillment refused it (invalid_language; it takes edition codes).
-        "email" => "The customer's own email address, exactly as given.",
-        "language" => "The edition's language code: en, nl, de, fr or es.",
+        // book-fulfillment refused it (invalid_language; it takes edition codes). The email is the
+        // address the customer gives (which need not be the record's), and every edition the worker
+        // accepts is listed: a missing pl made a live Polish request default to en (2026-11-30).
+        "email" => "The email address the customer gives, exactly as given.",
+        "language" => "The edition's language code: en, nl, de, fr, es, pl, he or ar.",
         other => other,
     }
 }
@@ -818,9 +820,6 @@ impl<Q: Qualifier> Interaction<Q> {
     }
 }
 
-/// What the customer reads when the faq tool produced no grounded answer.
-pub const FAQ_FALLBACK: &str = "I couldn't find an answer. A colleague will reply by email.";
-
 /// A model answer's own newline escapes, as real newlines.
 ///
 /// The reply channel is plain text: the web widget writes it with `textContent` and escapes real line endings for
@@ -1069,6 +1068,18 @@ pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn field_hints_name_every_edition_language_and_the_given_email() {
+        assert_eq!(
+            field_hint("email"),
+            "The email address the customer gives, exactly as given."
+        );
+        let hint = field_hint("language");
+        for code in crate::language::codes() {
+            assert!(hint.contains(code), "{code} missing from {hint}");
+        }
+    }
 
     /// The test double's records in the shape a tenant backend serves. Test-only: the production
     /// qualifier gets whatever the tenant's database returns.
@@ -1322,7 +1333,7 @@ mod tests {
                 ),
                 "fallback" => assert_eq!(
                     compose_reply(&r),
-                    FAQ_FALLBACK,
+                    crate::messages::EN.faq_fallback,
                     "faq vector {:?} must fall back",
                     v["answer"]
                 ),
@@ -1340,17 +1351,17 @@ mod tests {
         });
         assert_eq!(
             compose_reply(&r),
-            FAQ_FALLBACK,
+            crate::messages::EN.faq_fallback,
             "an uncited answer is not grounded"
         );
         r.facts["faq"] = serde_json::json!({"answer": "   ", "citations": ["x"]});
         assert_eq!(
             compose_reply(&r),
-            FAQ_FALLBACK,
+            crate::messages::EN.faq_fallback,
             "a blank answer is no answer"
         );
         r.facts.remove("faq");
-        assert_eq!(compose_reply(&r), FAQ_FALLBACK);
+        assert_eq!(compose_reply(&r), crate::messages::EN.faq_fallback);
     }
 
     #[tokio::test]

@@ -41,9 +41,6 @@ pub const GATE_BUDGET: Duration = Duration::from_secs(GATE_BUDGET_SECS);
 const DECIDE_BUDGET: Duration = Duration::from_millis(GATE_BUDGET_SECS * 1000 - 500);
 /// The model asked when the `gates` binding names none.
 pub const DEFAULT_LAYA_MODEL: &str = "jev-latest";
-/// What the customer reads when a blocking question has no message of its own.
-pub const DEFAULT_BLOCK: &str =
-    "I can't continue with this request here. A colleague will follow up with you by email.";
 /// At most this many characters of state go to laya.
 pub const MAX_STATE_CHARS: usize = 20_000;
 
@@ -912,24 +909,26 @@ mod tests {
         assert!(rank("handoff") > rank("block") && rank("block") > rank("annotate"));
     }
 
-    /// The fixed gate texts follow the turn's language; English stays byte-identical to the constants, and a
-    /// question's own message wins in every language.
+    /// The fixed gate texts follow the turn's language; English reads the EN catalog (byte-identical to the
+    /// strings shipped before the catalog), and a question's own message wins in every language.
     #[test]
     fn gate_defaults_follow_the_language() {
-        use carebus::gates::DEFAULT_HANDOFF;
         let mut ev = Evaluation::plain("fired", true);
         ev.action = Some("block".into());
         assert_eq!(
             ev.customer_text_in("pl"),
             carebus::messages::catalog("pl").gate_block
         );
-        assert_eq!(ev.customer_text_in("en"), DEFAULT_BLOCK);
+        assert_eq!(ev.customer_text_in("en"), carebus::messages::EN.gate_block);
         ev.action = Some("handoff".into());
         assert_eq!(
             ev.customer_text_in("pl"),
             carebus::messages::catalog("pl").gate_handoff
         );
-        assert_eq!(ev.customer_text_in("en"), DEFAULT_HANDOFF);
+        assert_eq!(
+            ev.customer_text_in("en"),
+            carebus::messages::EN.gate_handoff
+        );
         ev.message = Some("A colleague will call you.".into());
         assert_eq!(ev.customer_text_in("pl"), "A colleague will call you.");
     }
