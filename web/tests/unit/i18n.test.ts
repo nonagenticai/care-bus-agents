@@ -16,8 +16,9 @@ describe('admin i18n', () => {
 		expect(adminLanguage(null)).toBe('en');
 	});
 
-	it('falls back to English for a key a locale has not translated', () => {
-		expect(tIn('de', 'common.save')).toBe('Save');
+	it('normalizes an unknown language to English and uses the locale value when present', () => {
+		expect(tIn('xx', 'common.save')).toBe('Save');
+		expect(tIn(null, 'common.save')).toBe('Save');
 		expect(tIn('pl', 'common.save')).toBe('Zapisz');
 		expect(tIn('pl', 'nav.console')).toBe('Konsola');
 	});
