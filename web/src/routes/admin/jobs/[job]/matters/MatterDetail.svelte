@@ -6,6 +6,7 @@
 	import { api } from '$lib/app.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import type { KnowledgeStoreItem, TenantUser } from '$lib/api/types';
 	import {
@@ -72,11 +73,11 @@
 	});
 	// the pickers: tenant users (members) and the job's indexed knowledge stores
 	$effect(() => {
-		const t = tenantId;
+		const tid = tenantId;
 		untrack(() => {
-			if (t)
+			if (tid)
 				api()
-					.tenantUsers(t)
+					.tenantUsers(tid)
 					.then((p) => (users = p.items))
 					.catch(() => (users = []));
 			api()
@@ -87,7 +88,11 @@
 	});
 
 	function why(err: unknown): string {
-		if (err instanceof ApiError) return `${matterProblem(err.code) ?? err.message} (${err.code})`;
+		if (err instanceof ApiError)
+			return t('jobs_content.matters.detail.failed', {
+				message: matterProblem(err.code) ?? err.message,
+				code: err.code,
+			});
 		return err instanceof Error ? err.message : String(err);
 	}
 
@@ -123,11 +128,16 @@
 		e.preventDefault();
 		void act(
 			() => api().updateLegalMatter(id, { name: editName.trim(), reference: editReference.trim() }),
-			'Matter saved.',
+			t('jobs_content.matters.detail.saved'),
 		);
 	}
 	function setClosed(closed: boolean) {
-		void act(() => api().updateLegalMatter(id, { closed }), closed ? 'Matter closed.' : 'Matter reopened.');
+		void act(
+			() => api().updateLegalMatter(id, { closed }),
+			closed
+				? t('jobs_content.matters.detail.closed_toast')
+				: t('jobs_content.matters.detail.reopened_toast'),
+		);
 	}
 	async function remove() {
 		if (busy) return;
@@ -135,7 +145,7 @@
 		problem = '';
 		try {
 			await api().deleteLegalMatter(id);
-			toast('Matter deleted.');
+			toast(t('jobs_content.matters.detail.deleted_toast'));
 			onchange?.(id, null);
 		} catch (err) {
 			problem = why(err);
@@ -160,7 +170,7 @@
 		void act(async () => {
 			await api().setMatterMember(id, sub, newRole);
 			newSub = '';
-		}, 'Member added.');
+		}, t('jobs_content.matters.detail.member_added'));
 	}
 
 	// ---- stores ----
@@ -179,68 +189,109 @@
 		void act(async () => {
 			await api().attachMatterStore(id, sid);
 			newStore = '';
-		}, 'Store attached.');
+		}, t('jobs_content.matters.detail.store_attached'));
 	}
 </script>
 
 {#if loadError && !detail}
 	<Unavailable reason={loadError} retry={read} />
 {:else if !detail}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else}
 	{@const m = detail.matter}
-	<section class="lm-detail" aria-label="Matter {matterLabel(m)}">
-		<h2>{matterLabel(m)}</h2>
+	<section
+		class="lm-detail"
+		aria-label={t('jobs_content.matters.detail.section_aria', { matter: matterLabel(m) })}
+	>
+		<h2 dir="auto">{matterLabel(m)}</h2>
 		<KeyValues
 			pairs={[
-				['Your role', m.my_role ? MATTER_ROLE_LABEL[m.my_role] : 'Not a member (no access to its research)'],
-				['State', m.closed_at ? `Closed ${when(m.closed_at)}` : 'Open'],
-				['Created', `${when(m.created_at)} by ${m.created_by}`],
+				[
+					t('jobs_content.matters.detail.your_role'),
+					m.my_role ? MATTER_ROLE_LABEL[m.my_role] : t('jobs_content.matters.detail.not_member'),
+				],
+				[
+					t('jobs_content.matters.detail.state'),
+					m.closed_at
+						? t('jobs_content.matters.detail.closed_when', { when: when(m.closed_at) })
+						: t('jobs_content.matters.state.open'),
+				],
+				[
+					t('jobs_content.matters.detail.created'),
+					t('jobs_content.matters.detail.created_by', {
+						when: when(m.created_at),
+						who: m.created_by,
+					}),
+				],
 			]}
 		/>
-		{#if problem}<Callout kind="err" title="Not done">{problem}</Callout>{/if}
+		{#if problem}<Callout kind="err" title={t('jobs_content.matters.detail.not_done')}>
+				<span dir="auto">{problem}</span>
+			</Callout>{/if}
 
 		{#if manage}
-			<form class="lm-row" onsubmit={save} aria-label="Matter settings">
+			<form class="lm-row" onsubmit={save} aria-label={t('jobs_content.matters.detail.settings_aria')}>
 				<label class="field">
-					<span class="label">Name</span><input class="input" bind:value={editName} autocomplete="off" />
+					<span class="label">{t('common.name')}</span><input
+						class="input"
+						bind:value={editName}
+						autocomplete="off"
+						dir="auto"
+					/>
 				</label>
 				<label class="field">
-					<span class="label">Reference</span><input
+					<span class="label">{t('jobs_content.matters.detail.reference')}</span><input
 						class="input"
 						bind:value={editReference}
 						autocomplete="off"
+						dir="auto"
 					/>
 				</label>
 				<div class="actions">
-					<button class="btn" type="submit" disabled={busy || !editName.trim()}>Save</button>
-					<button class="btn" type="button" disabled={busy} onclick={() => setClosed(!m.closed_at)}>
-						{m.closed_at ? 'Reopen matter' : 'Close matter'}
+					<button class="btn" type="submit" disabled={busy || !editName.trim()}>
+						{t('common.save')}
 					</button>
-					<button class="btn danger" type="button" disabled={busy} onclick={remove}>Delete matter</button>
+					<button class="btn" type="button" disabled={busy} onclick={() => setClosed(!m.closed_at)}>
+						{m.closed_at ? t('jobs_content.matters.detail.reopen') : t('jobs_content.matters.detail.close')}
+					</button>
+					<button class="btn danger" type="button" disabled={busy} onclick={remove}>
+						{t('jobs_content.matters.detail.delete')}
+					</button>
 				</div>
 			</form>
 		{/if}
 
-		<h3>Members</h3>
-		<table class="tbl" aria-label="Members">
-			<thead><tr><th>Person</th><th>Role</th><th>Added</th><th></th></tr></thead>
+		<h3>{t('jobs_content.matters.detail.members')}</h3>
+		<table class="tbl" aria-label={t('jobs_content.matters.detail.members_aria')}>
+			<thead>
+				<tr>
+					<th>{t('jobs_content.matters.detail.col.person')}</th><th>
+						{t('jobs_content.matters.detail.col.role')}
+					</th><th>{t('jobs_content.matters.detail.col.added')}</th><th></th>
+				</tr>
+			</thead>
 			<tbody>
 				{#each detail.members as x (x.user_sub)}
 					{@const last = isLastLead(detail.members, x.user_sub)}
 					<tr>
-						<td>{x.display_name ?? x.user_sub} <span class="muted mono">{x.user_sub}</span></td>
+						<td>
+							<span dir="auto">{x.display_name ?? x.user_sub}</span>
+							<span class="muted mono" dir="auto">{x.user_sub}</span>
+						</td>
 						<td>
 							{#if manage && canGrant(m, me, x.user_sub)}
 								<select
 									class="input"
-									aria-label="Role of {x.user_sub}"
+									aria-label={t('jobs_content.matters.detail.role_of', { user: x.user_sub })}
 									value={x.role}
 									disabled={busy || last}
-									title={last ? 'The only lead cannot be demoted' : ''}
+									title={last ? t('jobs_content.matters.detail.last_lead_demote') : ''}
 									onchange={(e) => {
 										const role = e.currentTarget.value as MatterRole;
-										void act(() => api().setMatterMember(id, x.user_sub, role), 'Role changed.');
+										void act(
+											() => api().setMatterMember(id, x.user_sub, role),
+											t('jobs_content.matters.detail.role_changed'),
+										);
 									}}
 								>
 									{#each MATTER_ROLES as r (r)}<option value={r}>{MATTER_ROLE_LABEL[r]}</option>{/each}
@@ -256,11 +307,15 @@
 									class="btn"
 									type="button"
 									disabled={busy || last}
-									title={last ? 'The only lead cannot be removed' : ''}
-									aria-label="Remove {x.user_sub}"
-									onclick={() => act(() => api().removeMatterMember(id, x.user_sub), 'Member removed.')}
+									title={last ? t('jobs_content.matters.detail.last_lead_remove') : ''}
+									aria-label={t('jobs_content.matters.detail.remove_aria', { user: x.user_sub })}
+									onclick={() =>
+										act(
+											() => api().removeMatterMember(id, x.user_sub),
+											t('jobs_content.matters.detail.member_removed'),
+										)}
 								>
-									Remove
+									{t('common.remove')}
 								</button>
 							{/if}
 						</td>
@@ -269,52 +324,63 @@
 			</tbody>
 		</table>
 		{#if manage}
-			<form class="lm-row" onsubmit={addMember} aria-label="Add member">
+			<form class="lm-row" onsubmit={addMember} aria-label={t('jobs_content.matters.detail.add_member_aria')}>
 				<label class="field">
-					<span class="label">Person</span>
+					<span class="label">{t('jobs_content.matters.detail.person')}</span>
 					{#if candidates.length}
-						<select class="input" bind:value={newSub}>
-							<option value="">Choose…</option>
+						<select class="input" bind:value={newSub} dir="auto">
+							<option value="">{t('jobs_content.matters.detail.choose')}</option>
 							{#each candidates as u (u.sub)}<option value={u.sub}>{u.display_name ?? u.sub}</option>{/each}
 						</select>
 					{:else}
-						<input class="input" bind:value={newSub} placeholder="user id (sub)" autocomplete="off" />
+						<input
+							class="input"
+							bind:value={newSub}
+							placeholder={t('jobs_content.matters.detail.user_id_placeholder')}
+							autocomplete="off"
+						/>
 					{/if}
 				</label>
 				<label class="field">
-					<span class="label">Role</span>
+					<span class="label">{t('common.role')}</span>
 					<select class="input" bind:value={newRole}>
 						{#each MATTER_ROLES as r (r)}<option value={r}>{MATTER_ROLE_LABEL[r]}</option>{/each}
 					</select>
 				</label>
 				<div class="actions">
-					<button class="btn primary" type="submit" disabled={busy || !newSub.trim()}>Add member</button>
+					<button class="btn primary" type="submit" disabled={busy || !newSub.trim()}>
+						{t('jobs_content.matters.detail.add_member')}
+					</button>
 				</div>
 			</form>
 			{#if isAdmin && m.my_role !== 'lead'}
-				<p class="muted">
-					As an admin you can manage this matter's members, but not add yourself: a lead must.
-				</p>
+				<p class="muted">{t('jobs_content.matters.detail.admin_note')}</p>
 			{/if}
 		{/if}
 
-		<h3>Knowledge stores</h3>
+		<h3>{t('jobs_content.matters.detail.stores')}</h3>
 		{#if detail.stores.length === 0}
-			<p class="muted">No store attached: the matter's runs search public legal sources only.</p>
+			<p class="muted">{t('jobs_content.matters.detail.no_stores')}</p>
 		{:else}
-			<ul class="lm-stores" aria-label="Matter stores">
+			<ul class="lm-stores" aria-label={t('jobs_content.matters.detail.stores_aria')}>
 				{#each detail.stores as st (st.store_id)}
 					<li>
-						{storeLabel(st.store_id)}
+						<span dir="auto">{storeLabel(st.store_id)}</span>
 						{#if m.my_role === 'lead'}
 							<button
 								class="btn"
 								type="button"
 								disabled={busy}
-								aria-label="Detach {storeLabel(st.store_id)}"
-								onclick={() => act(() => api().detachMatterStore(id, st.store_id), 'Store detached.')}
+								aria-label={t('jobs_content.matters.detail.detach_aria', {
+									store: storeLabel(st.store_id),
+								})}
+								onclick={() =>
+									act(
+										() => api().detachMatterStore(id, st.store_id),
+										t('jobs_content.matters.detail.store_detached'),
+									)}
 							>
-								Detach
+								{t('jobs_content.matters.detail.detach')}
 							</button>
 						{/if}
 					</li>
@@ -322,25 +388,25 @@
 			</ul>
 		{/if}
 		{#if editStores}
-			<form class="lm-row" onsubmit={attach} aria-label="Attach store">
+			<form class="lm-row" onsubmit={attach} aria-label={t('jobs_content.matters.detail.attach_aria')}>
 				<label class="field">
-					<span class="label">Store</span>
+					<span class="label">{t('common.store')}</span>
 					<select class="input" bind:value={newStore}>
-						<option value="">Choose…</option>
+						<option value="">{t('jobs_content.matters.detail.choose')}</option>
 						{#each attachable as s (s.key)}<option value={s.strata_store_id}>
 								{s.label} ({s.key})
 							</option>{/each}
 					</select>
 				</label>
 				<div class="actions">
-					<button class="btn primary" type="submit" disabled={busy || !newStore}>Attach store</button>
+					<button class="btn primary" type="submit" disabled={busy || !newStore}>
+						{t('jobs_content.matters.detail.attach')}
+					</button>
 				</div>
 			</form>
-			<p class="muted">
-				An attached store is walled: only runs filed under one of its matters may search it.
-			</p>
+			<p class="muted">{t('jobs_content.matters.detail.walled_note')}</p>
 		{:else if m.my_role !== 'lead'}
-			<p class="muted">Only the matter's lead attaches stores.</p>
+			<p class="muted">{t('jobs_content.matters.detail.lead_only')}</p>
 		{/if}
 	</section>
 {/if}

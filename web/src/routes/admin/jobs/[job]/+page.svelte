@@ -5,6 +5,8 @@
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
 	import { kpiDelta, overviewKpis, type KpiView } from './analytics/series';
+	import { t } from '$lib/i18n/locale.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
 	import type { Overview } from '$lib/api/types';
 	import Kpi from '$lib/ui/Kpi.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -24,23 +26,34 @@
 				: k.unit === 'ms'
 					? fmt.ms(k.value)
 					: fmt.n(k.value);
-	const HEALTH_LABEL = { ok: 'Healthy', down: 'Down', unconfigured: 'Not configured' } as const;
-	const SEVERITY_LABEL = { err: 'Critical', warn: 'Warning' } as const;
+	const HEALTH_LABEL: Record<'ok' | 'down' | 'unconfigured', AdminKey> = {
+		ok: 'jobs_content.dashboard.health.ok',
+		down: 'jobs_content.dashboard.health.down',
+		unconfigured: 'jobs_content.dashboard.health.unconfigured',
+	};
+	const SEVERITY_LABEL: Record<'err' | 'warn', AdminKey> = {
+		err: 'jobs_content.dashboard.severity.err',
+		warn: 'jobs_content.dashboard.severity.warn',
+	};
 </script>
 
 <header class="page-head">
 	<div>
-		<h1>Dashboard</h1>
-		<p>{app.jobs.find((j) => j.key === app.job)?.label ?? app.job} · today.</p>
+		<h1>{t('jobs_content.dashboard.title')}</h1>
+		<p>
+			{t('jobs_content.dashboard.sub', {
+				job: app.jobs.find((j) => j.key === app.job)?.label ?? app.job,
+			})}
+		</p>
 	</div>
 	<div class="actions">
-		<a class="btn" href="/console">Open live console</a>
+		<a class="btn" href="/console">{t('jobs_content.dashboard.open_console')}</a>
 		<Freshness resource={overview} />
 	</div>
 </header>
 
 {#if overview.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if overview.value.state === 'unavailable'}
 	<Unavailable reason={overview.value.reason} retry={() => overview.refresh()} />
 {:else if overview.value.state === 'ok'}
@@ -57,13 +70,18 @@
 		{/each}
 	</div>
 	<div class="grid g-main">
-		<Card title="Needs attention" sub="Sorted by impact on customers">
-			{#if o.attention.length === 0}<div class="empty">Nothing needs attention right now.</div>{/if}
+		<Card title={t('jobs_content.dashboard.attention')} sub={t('jobs_content.dashboard.attention_sub')}>
+			{#if o.attention.length === 0}<div class="empty">
+					{t('jobs_content.dashboard.attention_empty')}
+				</div>{/if}
 			<ul class="list-plain">
 				{#each o.attention as a}
 					<li>
 						<a class="attn-link" href={jobPath(app.job, `/${a.page}`)}>
-							<Status word={a.severity} label={SEVERITY_LABEL[a.severity]} /><span class="cell-title">
+							<Status word={a.severity} label={t(SEVERITY_LABEL[a.severity])} /><span
+								class="cell-title"
+								dir="auto"
+							>
 								{a.title}
 							</span>
 						</a>
@@ -71,16 +89,19 @@
 				{/each}
 			</ul>
 		</Card>
-		<Card title="System health">
+		<Card title={t('jobs_content.dashboard.health_card')}>
 			<ul class="list-plain">
 				{#each o.health as h}
 					<li>
 						<span>
-							<span class="cell-title">{h.name}</span>{#if h.detail}<span class="cell-sub mono">
+							<span class="cell-title" dir="auto">{h.name}</span>{#if h.detail}<span
+									class="cell-sub mono"
+									dir="auto"
+								>
 									{h.detail}
 								</span>{/if}
 						</span>
-						<Status word={h.status} label={HEALTH_LABEL[h.status]} />
+						<Status word={h.status} label={t(HEALTH_LABEL[h.status])} />
 					</li>
 				{/each}
 			</ul>

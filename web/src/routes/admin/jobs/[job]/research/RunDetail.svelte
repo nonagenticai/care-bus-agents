@@ -6,19 +6,21 @@
 	import { ApiError } from '$lib/api/client';
 	import { afterPollError } from '$lib/poll';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { languageName } from '$lib/languages';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
-		LEGAL_BANNER,
-		PROFILE_LABEL,
 		RESEARCH_POLL_MS,
-		STATUS_LABEL,
-		VERIFY_LABEL,
+		budgetLabel,
 		citationHref,
 		claimsWithCitations,
 		isTerminal,
+		legalBanner,
+		profileLabel,
+		statusLabel,
 		statusWord,
 		verifyDetailText,
+		verifyLabel,
 		verifyVariant,
 		when,
 		type ResearchRun,
@@ -74,10 +76,13 @@
 			}
 			pollErr =
 				step.kind === 'gone'
-					? 'This run no longer exists.'
+					? t('jobs_content.research.detail.not_found')
 					: step.kind === 'auth'
 						? step.message
-						: `Stopped following this run after ${failures} failed reads: ${step.message}`;
+						: t('jobs_content.research.detail.poll_stopped', {
+								count: failures,
+								message: step.message,
+							});
 			return;
 		}
 		if (g !== gen) return;
@@ -125,12 +130,14 @@
 			detail = { ...detail, run };
 			onchange?.(run);
 			toast(
-				run.status === 'cancelled' ? 'Run cancelled.' : 'Cancel requested; the run stops after its step.',
+				run.status === 'cancelled'
+					? t('jobs_content.research.detail.cancelled')
+					: t('jobs_content.research.detail.cancel_requested_toast'),
 			);
 		} catch (e) {
 			cancelError =
 				e instanceof ApiError && e.code === 'run_finished'
-					? 'This run has already finished.'
+					? t('jobs_content.research.detail.already_finished')
 					: e instanceof Error
 						? e.message
 						: String(e);
@@ -144,9 +151,9 @@
 	const budgetText = (b: Record<string, unknown>) =>
 		Object.keys(b).length
 			? Object.entries(b)
-					.map(([k, v]) => `${k.replace('max_', '')} ${v}`)
+					.map(([k, v]) => `${budgetLabel(k)} ${v}`)
 					.join(' · ')
-			: 'runner defaults';
+			: t('jobs_content.research.budget.defaults');
 	// Typed here, not in the template: prettier-plugin-svelte drops generic arguments
 	// written inside a markup expression.
 	const budgetOf = (b: unknown) => budgetText(b as Record<string, unknown>);
@@ -155,81 +162,100 @@
 {#if loadError}
 	<Unavailable reason={loadError} retry={start} />
 {:else if !detail}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else}
 	{@const r = detail.run}
 	{#if r.profile === 'legal'}
-		<div class="callout gap rs-legal" role="note" aria-label="Legal draft notice">
-			<strong>{LEGAL_BANNER}</strong>
+		<div class="callout gap rs-legal" role="note" aria-label={t('jobs_content.research.detail.legal_aria')}>
+			<strong>{legalBanner()}</strong>
 		</div>
 	{/if}
 	<div class="rs-head">
-		<Status word={statusWord(r.status)} label={STATUS_LABEL[r.status]} />
-		{#if r.cancel_requested && !isTerminal(r.status)}<Chip text="cancel requested" variant="warn" />{/if}
+		<Status word={statusWord(r.status)} label={statusLabel(r.status)} />
+		{#if r.cancel_requested && !isTerminal(r.status)}<Chip
+				text={t('jobs_content.research.detail.cancel_requested_chip')}
+				variant="warn"
+			/>{/if}
 		{#if !isTerminal(r.status)}
-			<span class="muted" data-testid="following">Updating every {RESEARCH_POLL_MS / 1000} s</span>
+			<span class="muted" data-testid="following">
+				{t('jobs_content.research.detail.updating_every', { seconds: RESEARCH_POLL_MS / 1000 })}
+			</span>
 			<button
 				class="btn sm danger"
 				type="button"
 				disabled={!canWrite || cancelling || r.cancel_requested}
-				title={canWrite ? '' : 'Needs a role in this tenant'}
+				title={canWrite ? '' : t('jobs_content.research.needs_role')}
 				onclick={cancel}
 			>
-				{cancelling ? 'Cancelling…' : 'Cancel run'}
+				{cancelling ? t('jobs_content.research.detail.cancelling') : t('jobs_content.research.detail.cancel')}
 			</button>
 		{/if}
 	</div>
 	{#if pollErr}
 		<div class="callout err" role="alert" data-testid="poll-error">
-			<span>{pollErr}</span>
-			<button class="btn sm" type="button" onclick={retryFollow}>Follow again</button>
+			<span dir="auto">{pollErr}</span>
+			<button class="btn sm" type="button" onclick={retryFollow}>
+				{t('jobs_content.research.detail.follow_again')}
+			</button>
 		</div>
 	{/if}
-	{#if cancelError}<Callout kind="err" title="Not cancelled">{cancelError}</Callout>{/if}
-	{#if r.error}<Callout kind="err" title="Run failed">{r.error}</Callout>{/if}
+	{#if cancelError}<Callout kind="err" title={t('jobs_content.research.detail.not_cancelled')}>
+			<span dir="auto">{cancelError}</span>
+		</Callout>{/if}
+	{#if r.error}<Callout kind="err" title={t('jobs_content.research.detail.run_failed')}>
+			<span dir="auto">{r.error}</span>
+		</Callout>{/if}
 	<KeyValues
 		pairs={[
-			['Profile', PROFILE_LABEL[r.profile] ?? r.profile],
-			['Language', r.language ? languageName(r.language) : 'not recorded'],
-			['Steps', fmt.n(r.steps_used)],
-			['Tokens', fmt.n(r.tokens_used)],
-			['Attempts', fmt.n(r.attempts)],
-			['Limits', budgetOf(r.budget)],
-			['Stores', r.store_ids.length ? String(r.store_ids.length) : 'none'],
-			['Created', `${when(r.created_at)} · ${r.created_by}`],
-			['Started', when(r.started_at)],
-			['Finished', when(r.finished_at)],
+			[t('jobs_content.research.detail.profile'), profileLabel(r.profile)],
+			[
+				t('jobs_content.research.detail.language'),
+				r.language ? languageName(r.language) : t('jobs_content.research.detail.not_recorded'),
+			],
+			[t('jobs_content.research.detail.steps'), fmt.n(r.steps_used)],
+			[t('jobs_content.research.detail.tokens'), fmt.n(r.tokens_used)],
+			[t('jobs_content.research.detail.attempts'), fmt.n(r.attempts)],
+			[t('jobs_content.research.detail.limits'), budgetOf(r.budget)],
+			[
+				t('jobs_content.research.detail.stores'),
+				r.store_ids.length ? String(r.store_ids.length) : t('jobs_content.research.detail.none'),
+			],
+			[t('jobs_content.research.detail.created'), `${when(r.created_at)} · ${r.created_by}`],
+			[t('jobs_content.research.detail.started'), when(r.started_at)],
+			[t('jobs_content.research.detail.finished'), when(r.finished_at)],
 		]}
 	/>
-	<h3>Question</h3>
-	<p class="rs-pre">{r.question}</p>
+	<h3>{t('jobs_content.research.detail.question')}</h3>
+	<p class="rs-pre" dir="auto">{r.question}</p>
 
-	<h3>Report</h3>
+	<h3>{t('jobs_content.research.detail.report')}</h3>
 	{#if r.report}
 		<!-- No markdown renderer in this app: the memo is shown as its markdown text. -->
-		<pre class="rs-report" data-testid="report">{r.report}</pre>
+		<pre class="rs-report" data-testid="report" dir="auto">{r.report}</pre>
 	{:else}
 		<p class="muted">
-			{isTerminal(r.status) ? 'No report.' : 'The report is written when the run finishes.'}
+			{isTerminal(r.status)
+				? t('jobs_content.research.detail.no_report')
+				: t('jobs_content.research.detail.report_pending')}
 		</p>
 	{/if}
 
-	<h3>Claims</h3>
+	<h3>{t('jobs_content.research.detail.claims')}</h3>
 	{#if claims.length === 0}
-		<p class="muted">No claims yet.</p>
+		<p class="muted">{t('jobs_content.research.detail.no_claims')}</p>
 	{:else}
-		<ol class="rs-claims" aria-label="Claims">
+		<ol class="rs-claims" aria-label={t('jobs_content.research.detail.claims')}>
 			{#each claims as { claim, citations } (claim.id)}
 				<li>
 					<div class="rs-claim-head">
-						<span>{claim.text}</span>
+						<span dir="auto">{claim.text}</span>
 						<Status
 							word={claim.status === 'supported' ? 'ok' : claim.status === 'unsupported' ? 'err' : 'queued'}
 							label={claim.status}
 						/>
 					</div>
 					{#if citations.length === 0}
-						<p class="muted">No citations.</p>
+						<p class="muted">{t('jobs_content.research.detail.no_citations')}</p>
 					{:else}
 						<ul class="rs-cites">
 							{#each citations as c (c.id)}
@@ -238,17 +264,17 @@
 								<li class="rs-cite">
 									<div class="rs-cite-head">
 										<Chip text={c.source_kind} variant="accent" />
-										{#if href}<a class="mono" {href} target="_blank" rel="noopener noreferrer">
+										{#if href}<a class="mono" {href} target="_blank" rel="noopener noreferrer" dir="auto">
 												{c.locator}
-											</a>{:else}<span class="mono">{c.locator}</span>{/if}
-										{#if c.title}<span class="muted">{c.title}</span>{/if}
+											</a>{:else}<span class="mono" dir="auto">{c.locator}</span>{/if}
+										{#if c.title}<span class="muted" dir="auto">{c.title}</span>{/if}
 										<Chip
-											text={VERIFY_LABEL[c.verify_status] ?? c.verify_status}
+											text={verifyLabel(c.verify_status)}
 											variant={verifyVariant(c.verify_status)}
 											title={detailText || undefined}
 										/>
 									</div>
-									<blockquote>{c.quote}</blockquote>
+									<blockquote dir="auto">{c.quote}</blockquote>
 								</li>
 							{/each}
 						</ul>
@@ -259,17 +285,19 @@
 	{/if}
 
 	<details class="rs-steps">
-		<summary>Steps ({detail.steps.length})</summary>
+		<summary>{t('jobs_content.research.detail.steps_count', { count: detail.steps.length })}</summary>
 		{#if detail.steps.length === 0}
-			<p class="muted">No steps yet.</p>
+			<p class="muted">{t('jobs_content.research.detail.no_steps')}</p>
 		{:else}
 			<div class="tbl-wrap">
-				<table class="tbl" aria-label="Steps">
+				<table class="tbl" aria-label={t('jobs_content.research.detail.steps')}>
 					<thead>
 						<tr>
-							<th class="r">#</th><th>Kind</th><th>Tool</th><th>Status</th><th class="r">Duration</th><th
-								aria-label="Detail"
-							></th>
+							<th class="r">#</th><th>{t('jobs_content.research.detail.col.kind')}</th><th>
+								{t('jobs_content.research.detail.col.tool')}
+							</th><th>{t('common.status')}</th><th class="r">
+								{t('jobs_content.research.detail.col.duration')}
+							</th><th aria-label={t('jobs_content.research.detail.col.detail')}></th>
 						</tr>
 					</thead>
 					<tbody>
@@ -278,7 +306,7 @@
 							<tr>
 								<td class="r">{s.ordinal}</td>
 								<td>{s.kind}</td>
-								<td class="mono">{s.tool ?? '—'}</td>
+								<td class="mono" dir="auto">{s.tool ?? '—'}</td>
 								<td>
 									<Status
 										word={s.status === 'denied' ? 'warn' : s.status === 'error' ? 'err' : 'ok'}
@@ -294,7 +322,9 @@
 											aria-expanded={openStep === s.ordinal}
 											onclick={() => (openStep = openStep === s.ordinal ? null : s.ordinal)}
 										>
-											{openStep === s.ordinal ? 'Hide' : 'Detail'}
+											{openStep === s.ordinal
+												? t('jobs_content.research.detail.hide')
+												: t('jobs_content.research.detail.show')}
 										</button>
 									{/if}
 								</td>
@@ -302,7 +332,7 @@
 							{#if openStep === s.ordinal}
 								<tr>
 									<td colspan="6">
-										<pre class="code">{JSON.stringify(
+										<pre class="code" dir="auto">{JSON.stringify(
 												{ request: s.request ?? null, response: s.response ?? null },
 												null,
 												2,

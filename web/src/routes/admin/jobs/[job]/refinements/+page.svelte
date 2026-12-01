@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { ContextSpace, KnowledgeStoreItem, ReleaseConflict } from '$lib/api/types';
 	import type { SideRow } from '$lib/refinements';
 	import Callout from '$lib/ui/Callout.svelte';
@@ -63,27 +64,23 @@
 
 <header class="page-head">
 	<div>
-		<h1>Base & refinements</h1>
-		<p>
-			The job's configuration from its current release beside this tenant's refinements. Revert drops a
-			refinement, Hide removes a release object for this tenant only, Keep mine accepts a changed release
-			under your refinement.
-		</p>
+		<h1>{t('jobs_content.refinements.title')}</h1>
+		<p>{t('jobs_content.refinements.intro')}</p>
 	</div>
 </header>
 {#if !canWrite}
-	<Callout kind="info" title="Read only">
-		You can view the refinements. Changing them needs the tenant_admin role.
+	<Callout kind="info" title={t('jobs_content.refinements.read_only')}>
+		{t('jobs_content.refinements.read_only_body')}
 	</Callout>
 {/if}
 <Tabs
 	items={[
-		['connectors', 'Connectors'],
-		['spaces', 'Context spaces'],
-		['entities', 'Entities'],
-		['relations', 'Relations'],
-		['stores', 'Knowledge stores'],
-		['settings', 'Job settings'],
+		['connectors', t('jobs_content.refinements.tab.connectors')],
+		['spaces', t('jobs_content.refinements.tab.spaces')],
+		['entities', t('jobs_content.refinements.tab.entities')],
+		['relations', t('jobs_content.refinements.tab.relations')],
+		['stores', t('jobs_content.refinements.tab.stores')],
+		['settings', t('jobs_content.refinements.tab.settings')],
 	]}
 	bind:active={tab}
 >
@@ -138,7 +135,7 @@
 
 <Drawer
 	bind:open={editorOpen}
-	title={editing ? `Context space ${editing.keyText}` : ''}
+	title={editing ? t('jobs_content.refinements.space_drawer', { key: editing.keyText }) : ''}
 	wide
 	dirty={editorDirty}
 >
@@ -157,7 +154,7 @@
 
 <Drawer
 	bind:open={storeOpen}
-	title={storeEditing ? `Knowledge store ${storeEditing.keyText}` : ''}
+	title={storeEditing ? t('jobs_content.refinements.store_drawer', { key: storeEditing.keyText }) : ''}
 	wide
 	dirty={storeDirty}
 >
