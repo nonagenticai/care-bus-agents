@@ -76,9 +76,19 @@ test('the demo tenant admin UI follows pl and ar and returns to English', async 
 		await expect(page.locator('nav')).toContainText('وحدة التحكم', { timeout: 60_000 });
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.goto(`/admin/jobs/${JOB}`);
-		const overflow = await page.evaluate(
-			() => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-		);
+		// A keycloak-js token refresh can do a full IdP round-trip and land back on this URL while the
+		// measurement runs, destroying the execution context mid-evaluate. Retry once the page settles;
+		// a genuine overflow still fails after the attempts (the loop cannot hide it).
+		const measure = () =>
+			page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+		let overflow = Number.POSITIVE_INFINITY;
+		for (let attempt = 0; attempt < 6 && overflow > 1; attempt++) {
+			try {
+				overflow = await measure();
+			} catch {
+				await page.waitForLoadState('load').catch(() => {});
+			}
+		}
 		expect(overflow, 'horizontal overflow at 390px in RTL').toBeLessThanOrEqual(1);
 	} finally {
 		// The tenant's default language is cleared (No default = English), whatever happened above.
