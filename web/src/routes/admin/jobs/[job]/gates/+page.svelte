@@ -7,15 +7,15 @@
 	import { jobPath } from '$lib/scope';
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
 	import { ApiError } from '$lib/api/client';
 	import {
 		ACTIONS,
 		INPUT_LABEL,
 		MAX_PRECHECK,
-		OUTCOME_LABEL,
 		OUTCOME_WORD,
 		POINTS,
-		POINT_LABEL,
 		TYPES,
 		byPoint,
 		choiceOptions,
@@ -34,6 +34,7 @@
 		type FireWhen,
 		type GateInput,
 		type GateEvaluation,
+		type GateOutcome,
 		type GatePoint,
 		type GateQuestion,
 		type GateType,
@@ -79,26 +80,58 @@
 	const questions = $derived(view?.questions ?? []);
 	const grouped = $derived(byPoint(questions));
 	const canWrite = $derived(session.can('tenant_admin'));
-	const denied = 'Needs the tenant_admin role';
+	const denied = $derived(t('gates.needs_admin'));
 
-	const FLOW: { before: string; point: GatePoint; after: string; hint: string }[] = [
+	const POINT_KEYS: Record<GatePoint, AdminKey> = {
+		request: 'gates.point.request',
+		tool: 'gates.point.tool',
+		response: 'gates.point.response',
+	};
+	const ADD_KEYS: Record<GatePoint, AdminKey> = {
+		request: 'gates.question.add.request',
+		tool: 'gates.question.add.tool',
+		response: 'gates.question.add.response',
+	};
+	const TYPE_KEYS: Record<GateType, AdminKey> = {
+		noul: 'gates.type.noul',
+		choice: 'gates.type.choice',
+		score: 'gates.type.score',
+	};
+	const INPUT_KEYS: Record<GateInput, AdminKey> = {
+		message: 'gates.input.message',
+		request: 'gates.input.request',
+	};
+	const OUTCOME_KEYS: Record<GateOutcome, AdminKey> = {
+		pass: 'gates.outcome.pass',
+		fired: 'gates.outcome.fired',
+		failed_open: 'gates.outcome.failed_open',
+		failed_closed: 'gates.outcome.failed_closed',
+		skipped: 'gates.outcome.skipped',
+	};
+	/** A verdict outcome's label; an outcome this build does not name falls back to its raw API value. */
+	const outcomeLabel = (o: string) => {
+		const key = OUTCOME_KEYS[o as GateOutcome];
+		return key ? t(key) : o;
+	};
+
+	const FLOW: { before: AdminKey; point: GatePoint; after: AdminKey; hint: AdminKey }[] = [
 		{
-			before: 'Customer message',
+			before: 'gates.flow.customer_message',
 			point: 'request',
-			after: 'bus → workers',
-			hint: 'Before the qualified request is published. Handoff/block replies with the message and stops.',
+			after: 'gates.flow.bus_workers',
+			hint: 'gates.flow.request_hint',
 		},
 		{
-			before: 'worker step',
+			before: 'gates.flow.worker_step',
 			point: 'tool',
-			after: 'tools',
-			hint: 'Before a listed tool is called. Fired: no call; the case goes to a human.',
+			after: 'gates.flow.tools',
+			hint: 'gates.flow.tool_hint',
 		},
 		{
-			before: 'reply',
+			before: 'gates.flow.reply',
 			point: 'response',
-			after: 'customer',
-			hint: 'After the reply is composed, before it is sent. Fired: the reply is replaced by the message.',
+			after: 'gates.flow.customer',
+			hint: 'gates.flow.response_hint',
 		},
 	];
 
@@ -196,7 +229,7 @@
 		const key = draft.key;
 		const r = await guardOutcome(
 			() => gatesApi.save(key, toInput($state.snapshot(draft) as GateQuestion)),
-			creating ? `Added the ${key} gate.` : `Saved the ${key} gate.`,
+			creating ? t('gates.toast.added', { key }) : t('gates.toast.saved', { key }),
 		);
 		saving = false;
 		if (r.kind === 'ok') {
@@ -214,7 +247,11 @@
 		if (!draft || saving || !canWrite) return;
 		saving = true;
 		const key = draft.key;
-		const ok = await guard(() => gatesApi.remove(key), `Deleted the ${key} gate.`, 'Not deleted');
+		const ok = await guard(
+			() => gatesApi.remove(key),
+			t('gates.toast.deleted', { key }),
+			t('gates.not_deleted'),
+		);
 		saving = false;
 		if (ok) {
 			open = false;
@@ -226,7 +263,7 @@
 		const next = { ...$state.snapshot(q), enabled: !q.enabled } as GateQuestion;
 		await guard(
 			() => gatesApi.save(q.key, toInput(next)),
-			next.enabled ? `Enabled ${q.key}.` : `Disabled ${q.key}.`,
+			next.enabled ? t('gates.toast.enabled', { key: q.key }) : t('gates.toast.disabled', { key: q.key }),
 		);
 		await gates.refresh();
 	}
@@ -280,45 +317,42 @@
 
 <header class="page-head">
 	<div>
-		<h1>Laya gates</h1>
-		<p>
-			System-1 questions laya answers at three points of a turn. A question that fires hands the customer to a
-			human, blocks the step, or annotates the request.
-		</p>
+		<h1>{t('gates.title')}</h1>
+		<p>{t('gates.intro')}</p>
 	</div>
 	<div class="actions"><Freshness resource={gates} /></div>
 </header>
 
 {#if gates.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if gates.value.state === 'unavailable'}
 	<Unavailable reason={gates.value.reason} retry={gates.retry} />
 {:else if view}
 	{#if view.provider.bound}
 		<p class="provider" data-testid="gates-provider">
-			<Status word="ok" label="laya bound" />
-			<span class="muted">model</span>
-			<span class="mono">{view.provider.model ?? 'default'}</span>
-			<a href="/admin/providers">Providers</a>
+			<Status word="ok" label={t('gates.provider.bound')} />
+			<span class="muted">{t('gates.provider.model')}</span>
+			<span class="mono">{view.provider.model ?? t('gates.provider.default')}</span>
+			<a href="/admin/providers">{t('gates.providers')}</a>
 		</p>
 	{:else}
-		<Callout kind="gap" title="Gates are off">
-			No laya provider is bound to <span class="mono">gates</span>, so every gate point is skipped. Bind one
-			on
-			<a href="/admin/providers">Providers</a>.
+		<Callout kind="gap" title={t('gates.off_title')}>
+			{t('gates.off_before')}<span class="mono">gates</span>{t('gates.off_middle')}<a href="/admin/providers">
+				{t('gates.providers')}
+			</a>{t('gates.off_after')}
 		</Callout>
 	{/if}
 
-	<section class="flow" aria-label="Gate points">
+	<section class="flow" aria-label={t('gates.flow.points_aria')}>
 		{#each FLOW as step (step.point)}
-			<div class="node">{step.before}</div>
+			<div class="node">{t(step.before)}</div>
 			<div class="arrow" aria-hidden="true">↓</div>
 			<Card cls="flush">
 				<section class="point" aria-labelledby="pt-{step.point}" data-testid="point-{step.point}">
 					<div class="point-head">
 						<div>
-							<h2 id="pt-{step.point}">{POINT_LABEL[step.point]} gates</h2>
-							<p class="muted hint">{step.hint}</p>
+							<h2 id="pt-{step.point}">{t('gates.point.title', { point: t(POINT_KEYS[step.point]) })}</h2>
+							<p class="muted hint">{t(step.hint)}</p>
 						</div>
 						<button
 							class="btn sm"
@@ -327,40 +361,47 @@
 							title={canWrite ? '' : denied}
 							onclick={() => add(step.point)}
 						>
-							Add {step.point} question
+							{t(ADD_KEYS[step.point])}
 						</button>
 					</div>
 					{#if grouped[step.point].length === 0}
-						<p class="empty-row muted">No questions at this point.</p>
+						<p class="empty-row muted">{t('gates.point.empty')}</p>
 					{:else}
 						<div class="tbl-wrap">
 							<table class="tbl stack-phone">
 								<thead>
-									<tr><th>Key</th><th>Type</th><th>Instructions</th><th>Rule</th><th>Enabled</th></tr>
+									<tr>
+										<th>{t('common.key')}</th><th>{t('common.type')}</th><th>
+											{t('gates.col.instructions')}
+										</th><th>{t('gates.col.rule')}</th><th>{t('common.enabled')}</th>
+									</tr>
 								</thead>
 								<tbody>
 									{#each grouped[step.point] as q (q.key)}
 										<tr class:off={!q.enabled}>
-											<td class="mono" data-label="Key">
+											<td class="mono" data-label={t('common.key')}>
 												<button type="button" class="table-action" onclick={() => edit(q)}>{q.key}</button>
 											</td>
-											<td data-label="Type"><Chip text={q.type} variant="accent" /></td>
-											<td class="instr" data-label="Instructions">{q.instructions}</td>
-											<td class="rule" data-label="Rule">
+											<td data-label={t('common.type')}><Chip text={q.type} variant="accent" /></td>
+											<td class="instr" data-label={t('gates.col.instructions')} dir="auto">
+												{q.instructions}
+											</td>
+											<td class="rule" data-label={t('gates.col.rule')}>
 												{ruleSummary(q)}{#if q.point === 'tool' && q.tools?.length}<div class="muted mono">
-														tools: {q.tools.join(', ')}
+														{t('gates.rule.tools')}
+														{q.tools.join(', ')}
 													</div>{/if}
 											</td>
-											<td data-label="Enabled">
+											<td data-label={t('common.enabled')}>
 												<label class="toggle">
 													<input
 														type="checkbox"
 														checked={q.enabled}
 														disabled={!canWrite}
 														title={canWrite ? '' : denied}
-														aria-label="Enabled {q.key}"
+														aria-label={t('gates.question.enabled_aria', { key: q.key })}
 														onchange={() => toggle(q)}
-													/>{q.enabled ? 'On' : 'Off'}
+													/>{q.enabled ? t('gates.on') : t('gates.off')}
 												</label>
 											</td>
 										</tr>
@@ -372,40 +413,44 @@
 				</section>
 			</Card>
 			<div class="arrow" aria-hidden="true">↓</div>
-			<div class="node">{step.after}</div>
+			<div class="node">{t(step.after)}</div>
 			{#if step.point !== 'response'}<div class="arrow" aria-hidden="true">⋮</div>{/if}
 		{/each}
 	</section>
 {/if}
 
-<Card title="Playground" sub="Asks laya the questions of one point. Each run is logged as a verdict.">
+<Card title={t('gates.playground.title')} sub={t('gates.playground.sub')}>
 	{#if !canWrite}
-		<Callout kind="info" title="Admins only">
-			Running the playground calls laya on the tenant's token, so it needs the tenant_admin role.
+		<Callout kind="info" title={t('gates.admins_only')}>
+			{t('gates.playground.admins_only_body')}
 		</Callout>
 	{/if}
 	<div class="pg">
 		<Seg
-			items={POINTS.map((p) => [p, POINT_LABEL[p]] as [string, string])}
+			items={POINTS.map((p) => [p, t(POINT_KEYS[p])] as [string, string])}
 			bind:active={pgPoint}
-			label="Point"
+			label={t('gates.field.point')}
 		/>
 		<label class="field">
 			<span class="label">
-				{pgPoint === 'response' ? 'Reply text' : pgPoint === 'tool' ? 'Customer request' : 'Customer message'}
+				{pgPoint === 'response'
+					? t('gates.pg.reply_text')
+					: pgPoint === 'tool'
+						? t('gates.pg.customer_request')
+						: t('gates.pg.customer_message')}
 			</span><textarea class="input" rows="3" bind:value={pgText}></textarea>
 		</label>
 		{#if pgPoint === 'request'}
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Request type (optional)</span><input
+					<span class="label">{t('gates.pg.request_type')}</span><input
 						class="input mono"
 						bind:value={pgType}
 						placeholder="delivery"
-					/><span class="muted hint">Set it to see the request text of a turn with a draft.</span>
+					/><span class="muted hint">{t('gates.pg.request_type_hint')}</span>
 				</label>
 				<label class="field">
-					<span class="label">Details (JSON, optional)</span><input
+					<span class="label">{t('gates.pg.details')}</span><input
 						class="input mono"
 						bind:value={pgDetails}
 						disabled={!pgType.trim()}
@@ -417,7 +462,7 @@
 		{#if pgPoint === 'tool'}
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Tool</span><input
+					<span class="label">{t('gates.field.tool')}</span><input
 						class="input mono"
 						bind:value={pgTool}
 						list="gate-tools"
@@ -434,22 +479,24 @@
 				title={canWrite ? '' : denied}
 				onclick={evaluate}
 			>
-				{pgBusy ? 'Evaluating…' : 'Evaluate'}
+				{pgBusy ? t('gates.evaluating') : t('gates.evaluate')}
 			</button>
 		</div>
-		{#if pgError}<Callout kind="err" title="Not evaluated">{pgError}</Callout>{/if}
+		{#if pgError}<Callout kind="err" title={t('gates.not_evaluated')}>
+				<span dir="auto">{pgError}</span>
+			</Callout>{/if}
 		{#if pgResult}
 			{@const r = pgResult.r}
 			<div class="result" data-testid="pg-result">
 				<p class="summary">
-					<Status word={OUTCOME_WORD[r.outcome] ?? 'idle'} label={OUTCOME_LABEL[r.outcome] ?? r.outcome} />
+					<Status word={OUTCOME_WORD[r.outcome] ?? 'idle'} label={outcomeLabel(r.outcome)} />
 					{#if r.action}<Chip text={r.action} variant="err" />{/if}
-					<span class="muted">latency {fmt.ms(r.latency_ms)}</span>
+					<span class="muted">{t('gates.latency', { ms: fmt.ms(r.latency_ms) })}</span>
 				</p>
-				{#if r.message}<p>Message: <q>{r.message}</q></p>{/if}
-				{#if r.error}<p class="err">{r.error}</p>{/if}
+				{#if r.message}<p>{t('gates.result.message')} <q dir="auto">{r.message}</q></p>{/if}
+				{#if r.error}<p class="err" dir="auto">{r.error}</p>{/if}
 				{#if r.outcome === 'skipped'}
-					<p class="muted">Gates are off: bind a laya provider on Providers.</p>
+					<p class="muted">{t('gates.playground.gates_off')}</p>
 				{/if}
 				{#each pgQuestions as q (q.key)}
 					<AnswerView
@@ -464,46 +511,45 @@
 	</div>
 </Card>
 
-<Card cls="flush" title="Verdict log" sub="The latest 50 verdicts, newest first.">
+<Card cls="flush" title={t('gates.verdicts.title')} sub={t('gates.verdicts.sub')}>
 	{#snippet actions()}<Freshness resource={verdicts} />{/snippet}
 	{#if verdicts.value.state === 'loading'}
-		<p class="muted pad">Loading…</p>
+		<p class="muted pad">{t('common.loading')}</p>
 	{:else if verdicts.value.state === 'unavailable'}
 		<Unavailable reason={verdicts.value.reason} retry={verdicts.retry} />
 	{:else if verdicts.value.state === 'empty'}
-		<div class="empty">No verdicts yet.</div>
+		<div class="empty">{t('gates.verdicts.none')}</div>
 	{:else}
 		<div class="tbl-wrap">
 			<table class="tbl dense stack-phone" data-testid="verdicts">
 				<thead>
 					<tr>
-						<th>Time</th><th>Point</th><th>Outcome</th><th>Fired</th><th>Action</th><th class="r">
-							Latency
-						</th><th>Conversation / case</th><th>Error</th>
+						<th>{t('gates.col.time')}</th><th>{t('gates.field.point')}</th><th>
+							{t('gates.col.outcome')}
+						</th><th>{t('gates.col.fired')}</th><th>{t('gates.col.action')}</th>
+						<th class="r">{t('gates.col.latency')}</th><th>{t('gates.col.conversation_case')}</th>
+						<th>{t('common.error')}</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each verdicts.value.data as v (v.id)}
 						<tr>
-							<td class="nowrap" data-label="Time">{time(v.created_at)}</td>
-							<td data-label="Point">{v.point}</td>
-							<td data-label="Outcome">
-								<Status
-									word={OUTCOME_WORD[v.outcome] ?? 'idle'}
-									label={OUTCOME_LABEL[v.outcome] ?? v.outcome}
-								/>
+							<td class="nowrap" data-label={t('gates.col.time')}>{time(v.created_at)}</td>
+							<td data-label={t('gates.field.point')}>{v.point}</td>
+							<td data-label={t('gates.col.outcome')}>
+								<Status word={OUTCOME_WORD[v.outcome] ?? 'idle'} label={outcomeLabel(v.outcome)} />
 							</td>
-							<td class="mono" data-label="Fired">
+							<td class="mono" data-label={t('gates.col.fired')}>
 								{v.fired_keys?.length ? v.fired_keys.join(', ') : '—'}{#if skippedKeys(v.answers).length}<div
 										class="muted"
 										data-testid="verdict-skipped"
 									>
-										skipped (precheck): {skippedKeys(v.answers).join(', ')}
+										{t('gates.verdicts.skipped', { keys: skippedKeys(v.answers).join(', ') })}
 									</div>{/if}
 							</td>
-							<td data-label="Action">{v.action ?? '—'}</td>
-							<td class="r" data-label="Latency">{fmt.ms(v.latency_ms)}</td>
-							<td class="mono" data-label="Conversation / case">
+							<td data-label={t('gates.col.action')}>{v.action ?? '—'}</td>
+							<td class="r" data-label={t('gates.col.latency')}>{fmt.ms(v.latency_ms)}</td>
+							<td class="mono" data-label={t('gates.col.conversation_case')}>
 								{#if v.conversation_id || v.case_id}
 									{#if v.conversation_id}<a
 											href={`/console?conversation=${encodeURIComponent(v.conversation_id)}`}
@@ -513,9 +559,9 @@
 										/ <a href={jobPath(app.job, `/cases/${encodeURIComponent(v.case_id)}`)}>
 											{v.case_id}
 										</a>{/if}
-								{:else}<span class="muted">playground</span>{/if}
+								{:else}<span class="muted">{t('gates.verdicts.playground')}</span>{/if}
 							</td>
-							<td class="err-cell" data-label="Error">{v.error ?? ''}</td>
+							<td class="err-cell" data-label={t('common.error')} dir="auto">{v.error ?? ''}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -525,20 +571,20 @@
 </Card>
 
 <datalist id="gate-tools">
-	{#each knownTools as t}<option value={t}></option>{/each}
+	{#each knownTools as tool}<option value={tool}></option>{/each}
 </datalist>
 
-<Drawer bind:open title={draft ? (creating ? 'New gate question' : draft.key) : ''} wide {dirty}>
+<Drawer bind:open title={draft ? (creating ? t('gates.question.new') : draft.key) : ''} wide {dirty}>
 	{#if draft}
 		{#if !canWrite}
-			<Callout kind="info" title="Read only">
-				You can view this question. Editing needs the tenant_admin role.
+			<Callout kind="info" title={t('gates.read_only')}>
+				{t('gates.read_only_body')}
 			</Callout>
 		{/if}
 		<fieldset class="gate-fields" disabled={!canWrite || saving}>
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Key</span><input
+					<span class="label">{t('common.key')}</span><input
 						class="input mono"
 						bind:value={draft.key}
 						readonly={!creating}
@@ -547,33 +593,35 @@
 					/>{#if tried && errors.key}<span class="field-err">{errors.key}</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Point</span>
+					<span class="label">{t('gates.field.point')}</span>
 					<select
 						class="input"
 						value={draft.point}
 						onchange={(e) => setPoint((e.currentTarget as HTMLSelectElement).value as GatePoint)}
 					>
-						{#each POINTS as p}<option value={p}>{POINT_LABEL[p]}</option>{/each}
+						{#each POINTS as p}<option value={p}>{t(POINT_KEYS[p])}</option>{/each}
 					</select>
 				</label>
 				<label class="field">
-					<span class="label">Type</span>
+					<span class="label">{t('common.type')}</span>
 					<select
 						class="input"
 						value={draft.type}
 						onchange={(e) => setType((e.currentTarget as HTMLSelectElement).value as GateType)}
 					>
-						{#each TYPES as t}<option value={t}>
-								{t === 'noul' ? 'noul (yes/no)' : t === 'choice' ? 'choice (options)' : 'score (levels)'}
-							</option>{/each}
+						{#each TYPES as ty}<option value={ty}>{t(TYPE_KEYS[ty])}</option>{/each}
 					</select>
 				</label>
 				<label class="field">
-					<span class="label">Order</span><input class="input" type="number" bind:value={draft.ordinal} />
+					<span class="label">{t('gates.field.order')}</span><input
+						class="input"
+						type="number"
+						bind:value={draft.ordinal}
+					/>
 				</label>
 			</div>
 			<label class="field">
-				<span class="label">Instructions</span><textarea
+				<span class="label">{t('gates.field.instructions')}</span><textarea
 					class="input"
 					rows="3"
 					bind:value={draft.instructions}
@@ -593,48 +641,58 @@
 			{/key}
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Fires when</span>
+					<span class="label">{t('gates.field.fires_when')}</span>
 					<select
 						class="input"
-						aria-label="Fires when"
+						aria-label={t('gates.field.fires_when')}
 						value={draft.fire_when}
 						onchange={(e) => setFireWhen((e.currentTarget as HTMLSelectElement).value as FireWhen)}
 					>
-						<option value="gte">{draft.type === 'choice' ? 'confidence' : draft.type} ≥ threshold</option>
-						<option value="lt">{draft.type === 'choice' ? 'confidence' : draft.type} &lt; threshold</option>
-						{#if draft.type === 'choice'}<option value="in">choice is one of…</option>{/if}
+						<option value="gte">
+							{t('gates.fire.gte', {
+								subject: draft.type === 'choice' ? t('gates.fire.confidence') : draft.type,
+							})}
+						</option>
+						<option value="lt">
+							{t('gates.fire.lt', {
+								subject: draft.type === 'choice' ? t('gates.fire.confidence') : draft.type,
+							})}
+						</option>
+						{#if draft.type === 'choice'}<option value="in">{t('gates.fire.in')}</option>{/if}
 					</select>
 				</label>
 				{#if draft.fire_when === 'in'}
 					<label class="field">
-						<span class="label">Minimum confidence</span>
+						<span class="label">{t('gates.field.min_confidence')}</span>
 						<input
 							class="input"
-							aria-label="Minimum confidence"
+							aria-label={t('gates.field.min_confidence')}
 							type="number"
 							min="0"
 							max="1"
 							step="0.05"
-							placeholder="any"
+							placeholder={t('gates.field.any')}
 							bind:value={draft.threshold}
 						/>
 						{#if tried && errors.threshold}<span class="field-err">{errors.threshold}</span>{:else}<span
 								class="muted hint"
 							>
-								Blank: fires on the option alone.
+								{t('gates.min_confidence.hint')}
 							</span>{/if}
 					</label>
 				{:else}
 					<label class="field">
-						<span class="label">Threshold</span>
+						<span class="label">{t('gates.field.threshold')}</span>
 						{#if draft.type === 'score'}
-							<select class="input" aria-label="Threshold" bind:value={draft.threshold}>
-								{#each levels as l, i}<option value={i}>{i} · {l || '(unnamed)'}</option>{/each}
+							<select class="input" aria-label={t('gates.field.threshold')} bind:value={draft.threshold}>
+								{#each levels as l, i}<option value={i}>
+										{i} · {l || t('gates.threshold.unnamed')}
+									</option>{/each}
 							</select>
 						{:else}
 							<input
 								class="input"
-								aria-label="Threshold"
+								aria-label={t('gates.field.threshold')}
 								type="number"
 								min="0"
 								max="1"
@@ -646,23 +704,23 @@
 					</label>
 				{/if}
 				<label class="field">
-					<span class="label">Action</span>
+					<span class="label">{t('gates.field.action')}</span>
 					<select class="input" bind:value={draft.action}>
 						{#each ACTIONS as a}<option value={a}>{a}</option>{/each}
 					</select>
 				</label>
 				<label class="field">
-					<span class="label">When laya fails</span>
+					<span class="label">{t('gates.field.fail')}</span>
 					<select class="input" bind:value={draft.fail}>
-						<option value="closed">fail closed (handoff)</option><option value="open">
-							fail open (pass)
+						<option value="closed">{t('gates.fail.closed')}</option><option value="open">
+							{t('gates.fail.open')}
 						</option>
 					</select>
 				</label>
 			</div>
 			{#if draft.fire_when === 'in'}
 				<fieldset class="opts">
-					<legend class="label">Fires on</legend>
+					<legend class="label">{t('gates.field.fires_on')}</legend>
 					{#each options as o}
 						<label class="toggle">
 							<input
@@ -677,26 +735,28 @@
 			{/if}
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Asks laya about</span>
+					<span class="label">{t('gates.field.input')}</span>
 					<select
 						class="input"
-						aria-label="Asks laya about"
+						aria-label={t('gates.field.input')}
 						value={draft.input ?? 'request'}
 						disabled={draft.point !== 'request'}
 						onchange={(e) => (draft!.input = (e.currentTarget as HTMLSelectElement).value as GateInput)}
 					>
-						{#each Object.entries(INPUT_LABEL) as [v, l]}<option value={v}>{l}</option>{/each}
+						{#each Object.entries(INPUT_LABEL) as [v, l]}<option value={v}>
+								{INPUT_KEYS[v as GateInput] ? t(INPUT_KEYS[v as GateInput]) : l}
+							</option>{/each}
 					</select>
 					{#if tried && errors.input}<span class="field-err">
 							{errors.input}
 						</span>{:else if draft.point !== 'request'}<span class="muted hint">
-							Tool and response questions read the full state.
+							{t('gates.input.hint')}
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Precheck (optional)</span><input
+					<span class="label">{t('gates.field.precheck')}</span><input
 						class="input mono"
-						aria-label="Precheck"
+						aria-label={t('gates.field.precheck')}
 						maxlength={MAX_PRECHECK}
 						placeholder={'(?i)\\d{4,}|\\bpassword'}
 						value={draft.precheck ?? ''}
@@ -705,23 +765,21 @@
 					/>{#if tried && errors.precheck}<span class="field-err">{errors.precheck}</span>{:else}<span
 							class="muted hint"
 						>
-							A regular expression (Rust syntax; <span class="mono">(?i)</span> = ignore case). Laya is asked only
-							when it matches the text above; otherwise the question is skipped and does not fire. Blank: always
-							asked.
+							{t('gates.precheck.hint_before')}<span class="mono">(?i)</span>{t('gates.precheck.hint_after')}
 						</span>{/if}
 				</label>
 			</div>
 			<label class="field">
-				<span class="label">Message</span><textarea
+				<span class="label">{t('gates.field.message')}</span><textarea
 					class="input"
 					rows="2"
-					placeholder="What the customer is told when this fires (blank: the default)"
+					placeholder={t('gates.message.placeholder')}
 					value={draft.message ?? ''}
 					oninput={(e) => (draft!.message = (e.currentTarget as HTMLTextAreaElement).value)}></textarea>
 			</label>
 			{#if draft.point === 'tool'}
 				<label class="field">
-					<span class="label">Tools</span><input
+					<span class="label">{t('gates.field.tools')}</span><input
 						class="input mono"
 						bind:value={toolsText}
 						oninput={() => (draft!.tools = parseTools(toolsText))}
@@ -731,22 +789,29 @@
 				</label>
 				{#if knownTools.length}
 					<div class="chips">
-						{#each knownTools.filter((t) => !(draft?.tools ?? []).includes(t)) as t}
-							<button class="btn sm" type="button" onclick={() => addTool(t)}>+ {t}</button>
+						{#each knownTools.filter((tool) => !(draft?.tools ?? []).includes(tool)) as tool}
+							<button class="btn sm" type="button" onclick={() => addTool(tool)}>+ {tool}</button>
 						{/each}
 					</div>
 				{/if}
 			{/if}
-			<label class="toggle"><input type="checkbox" bind:checked={draft.enabled} /> Enabled</label>
+			<label class="toggle">
+				<input type="checkbox" bind:checked={draft.enabled} />
+				{t('common.enabled')}
+			</label>
 			<p class="muted">{ruleSummary(draft)}</p>
 		</fieldset>
-		{#if serverError}<Callout kind="err" title="Not saved">{serverError}</Callout>{/if}
-		{#if tried && blocked}<p class="field-err">Fix the marked fields before saving.</p>{/if}
+		{#if serverError}<Callout kind="err" title={t('common.not_saved')}>
+				<span dir="auto">{serverError}</span>
+			</Callout>{/if}
+		{#if tried && blocked}<p class="field-err">{t('gates.fix_fields')}</p>{/if}
 		{#if confirmDelete}
 			<div class="actions">
-				<span>Delete {draft.key}? Running conversations stop asking it.</span>
-				<button class="btn" type="button" onclick={() => (confirmDelete = false)}>Keep</button>
-				<button class="btn danger" type="button" disabled={saving} onclick={remove}>Delete</button>
+				<span dir="auto">{t('gates.question.delete_confirm', { key: draft.key })}</span>
+				<button class="btn" type="button" onclick={() => (confirmDelete = false)}>{t('gates.keep')}</button>
+				<button class="btn danger" type="button" disabled={saving} onclick={remove}>
+					{t('common.delete')}
+				</button>
 			</div>
 		{/if}
 		<div class="actions">
@@ -758,7 +823,7 @@
 					title={canWrite ? '' : denied}
 					onclick={() => (confirmDelete = true)}
 				>
-					Delete…
+					{t('gates.delete_ellipsis')}
 				</button>
 			{/if}
 			<button
@@ -768,7 +833,7 @@
 				title={canWrite ? '' : denied}
 				onclick={save}
 			>
-				{saving ? 'Saving…' : 'Save'}
+				{saving ? t('gates.saving') : t('common.save')}
 			</button>
 		</div>
 	{/if}

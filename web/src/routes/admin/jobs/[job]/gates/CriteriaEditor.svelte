@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { choiceOptions, scoreLevels, type GateCriteria, type GateType } from '$lib/api/gates';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	// Mounted per question and per type (the page keys it), so the rows are read from `criteria` once and every
 	// edit writes the whole criteria back.
@@ -31,9 +32,9 @@
 		else if (type === 'choice') {
 			const names = options.map((r) => r.name.trim());
 			invalid = names.some((n) => !n)
-				? 'Every option needs a name.'
+				? t('gates.criteria.invalid.name_required')
 				: new Set(names).size !== names.length
-					? 'Option names must be distinct.'
+					? t('gates.criteria.invalid.name_distinct')
 					: '';
 			criteria = Object.fromEntries(options.map((r) => [r.name.trim(), r.desc]));
 		} else criteria = [...levels];
@@ -63,70 +64,70 @@
 </script>
 
 <fieldset class="crit" {disabled} aria-describedby={invalid || error ? 'gate-err-criteria' : undefined}>
-	<legend class="label">Criteria</legend>
+	<legend class="label">{t('gates.criteria.title')}</legend>
 	{#if type === 'noul'}
 		<label class="field">
-			<span class="label">True when</span><textarea
+			<span class="label">{t('gates.criteria.true_when')}</span><textarea
 				class="input"
 				rows="2"
 				bind:value={noulTrue}
 				oninput={emit}></textarea>
 		</label>
 		<label class="field">
-			<span class="label">False when</span><textarea
+			<span class="label">{t('gates.criteria.false_when')}</span><textarea
 				class="input"
 				rows="2"
 				bind:value={noulFalse}
 				oninput={emit}></textarea>
 		</label>
 	{:else if type === 'choice'}
-		<p class="muted">2–255 options. laya picks one and reports a probability per option.</p>
+		<p class="muted">{t('gates.criteria.choice_help')}</p>
 		{#each options as o, i (i)}
 			<div class="row">
 				<input
 					class="input mono name"
-					aria-label="Option {i + 1} name"
-					placeholder="option"
+					aria-label={t('gates.criteria.option.name_aria', { number: i + 1 })}
+					placeholder={t('gates.criteria.option.placeholder')}
 					bind:value={o.name}
 					oninput={emit}
 				/>
 				<input
 					class="input"
-					aria-label="Option {i + 1} description"
-					placeholder="what this option means"
+					aria-label={t('gates.criteria.option.description_aria', { number: i + 1 })}
+					placeholder={t('gates.criteria.option.description_placeholder')}
 					bind:value={o.desc}
 					oninput={emit}
 				/>
 				<button
 					class="btn sm"
 					type="button"
-					aria-label="Remove option {i + 1}"
+					aria-label={t('gates.criteria.option.remove_aria', { number: i + 1 })}
 					disabled={options.length <= 2}
 					onclick={() => removeOption(i)}
 				>
-					Remove
+					{t('common.remove')}
 				</button>
 			</div>
 		{/each}
 		<button class="btn sm" type="button" disabled={options.length >= 255} onclick={addOption}>
-			Add option
+			{t('gates.criteria.option.add')}
 		</button>
 	{:else}
-		<p class="muted">2–10 ordered levels, lowest first. The score is the level's index.</p>
+		<p class="muted">{t('gates.criteria.score_help')}</p>
 		{#each levels as _, i (i)}
 			<div class="row">
 				<span class="mono idx">{i}</span>
 				<input
 					class="input"
-					aria-label="Level {i}"
-					placeholder="level label"
+					aria-label={t('gates.criteria.level.aria', { number: i })}
+					placeholder={t('gates.criteria.level.placeholder')}
 					bind:value={levels[i]}
 					oninput={emit}
 				/>
 				<button
 					class="btn sm"
 					type="button"
-					aria-label="Move level {i} up"
+					aria-label={t('gates.criteria.level.up_aria', { number: i })}
 					disabled={i === 0}
 					onclick={() => moveLevel(i, -1)}
 				>
@@ -135,7 +136,7 @@
 				<button
 					class="btn sm"
 					type="button"
-					aria-label="Move level {i} down"
+					aria-label={t('gates.criteria.level.down_aria', { number: i })}
 					disabled={i === levels.length - 1}
 					onclick={() => moveLevel(i, 1)}
 				>
@@ -144,17 +145,21 @@
 				<button
 					class="btn sm"
 					type="button"
-					aria-label="Remove level {i}"
+					aria-label={t('gates.criteria.level.remove_aria', { number: i })}
 					disabled={levels.length <= 2}
 					onclick={() => removeLevel(i)}
 				>
-					Remove
+					{t('common.remove')}
 				</button>
 			</div>
 		{/each}
-		<button class="btn sm" type="button" disabled={levels.length >= 10} onclick={addLevel}>Add level</button>
+		<button class="btn sm" type="button" disabled={levels.length >= 10} onclick={addLevel}>
+			{t('gates.criteria.level.add')}
+		</button>
 	{/if}
-	{#if invalid || error}<span class="field-err" id="gate-err-criteria">{invalid || error}</span>{/if}
+	{#if invalid || error}<span class="field-err" id="gate-err-criteria" dir="auto">
+			{invalid || error}
+		</span>{/if}
 </fieldset>
 
 <style>

@@ -13,6 +13,8 @@
 		Paged,
 		Scope,
 	} from '$lib/api/types';
+	import { t } from '$lib/i18n/locale.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
@@ -22,8 +24,6 @@
 	import OntologyGraph from '$lib/ontology/OntologyGraph.svelte';
 	import {
 		CARDINALITIES,
-		CARDINALITY_LABEL,
-		SCOPE_LABEL,
 		distinct,
 		entityFormErrors,
 		heading,
@@ -47,12 +47,29 @@
 			return entities.refreshing || relations.refreshing || spaces.refreshing;
 		},
 		get updatedAt() {
-			const t = [entities.updatedAt, relations.updatedAt, spaces.updatedAt].filter((d): d is Date => !!d);
-			return t.length ? new Date(Math.min(...t.map((d) => d.getTime()))) : null;
+			const times = [entities.updatedAt, relations.updatedAt, spaces.updatedAt].filter((d): d is Date => !!d);
+			return times.length ? new Date(Math.min(...times.map((d) => d.getTime()))) : null;
 		},
 		refresh: async () => {
 			await Promise.all([spaces.refresh(), entities.refresh(), relations.refresh()]);
 		},
+	};
+
+	const SCOPE_KEYS: Record<Scope, AdminKey> = {
+		generic: 'ontology.scope.generic',
+		industry: 'ontology.scope.industry',
+		industry_dept: 'ontology.scope.industry_dept',
+	};
+	const CARDINALITY_KEYS: Record<Cardinality, AdminKey> = {
+		'1:1': 'ontology.cardinality.one_to_one',
+		'1:n': 'ontology.cardinality.one_to_many',
+		'n:1': 'ontology.cardinality.many_to_one',
+		'n:m': 'ontology.cardinality.many_to_many',
+	};
+	/** A scope's label; a scope this build does not name falls back to its raw API value. */
+	const scopeLabel = (s: string) => {
+		const key = SCOPE_KEYS[s as Scope];
+		return key ? t(key) : s;
 	};
 
 	const canWrite = $derived(session.can('tenant_admin'));
@@ -90,10 +107,15 @@
 		open = true;
 	}
 
+	/** The 403 message for each write this page makes. */
+	type DeniedKey =
+		| 'ontology.err.needs_admin_delete_relations'
+		| 'ontology.err.needs_admin_add_relations'
+		| 'ontology.err.needs_admin_add_entities';
 	/** Turns a failed write into the inline message the form shows. */
-	function explain(e: unknown, what: string): string {
-		if (e instanceof ApiError && e.status === 403) return `You need the tenant_admin role to ${what}.`;
-		if (e instanceof ApiError && e.status === 0) return 'carebus-api is unreachable. Nothing was saved.';
+	function explain(e: unknown, deniedKey: DeniedKey): string {
+		if (e instanceof ApiError && e.status === 403) return t(deniedKey);
+		if (e instanceof ApiError && e.status === 0) return t('ontology.err.unreachable');
 		if (e instanceof ApiError) return `${e.message} (${e.code})`;
 		return (e as Error).message;
 	}
@@ -112,7 +134,7 @@
 			confirmKey = null;
 			await relations.refresh();
 		} catch (e) {
-			relError = explain(e, 'delete relations');
+			relError = explain(e, 'ontology.err.needs_admin_delete_relations');
 		} finally {
 			deleting = false;
 		}
@@ -148,7 +170,7 @@
 			addingRel = false;
 			await relations.refresh();
 		} catch (e) {
-			relApiError = explain(e, 'add relations');
+			relApiError = explain(e, 'ontology.err.needs_admin_add_relations');
 		} finally {
 			savingRel = false;
 		}
@@ -161,12 +183,15 @@
 		// PUT takes the full EntityInput (plan 05 routes::ontology::update); the overlay fields are not part of it.
 		const { hidden: _hidden, origin: _origin, overridden: _overridden, ...input } = sel;
 		const next: EntityInput = { ...input, synonyms: [...sel.synonyms, term] };
-		guard(() => api().saveEntity(next), `Added "${term}" to ${sel.label}.`).then(async (ok) => {
-			if (!ok) return;
-			synonym = '';
-			await entities.refresh();
-			if (entities.value.state === 'ok') sel = entities.value.data.items.find((e) => e.name === name) ?? sel;
-		});
+		guard(() => api().saveEntity(next), t('ontology.synonym.added', { term, entity: sel.label })).then(
+			async (ok) => {
+				if (!ok) return;
+				synonym = '';
+				await entities.refresh();
+				if (entities.value.state === 'ok')
+					sel = entities.value.data.items.find((e) => e.name === name) ?? sel;
+			},
+		);
 	}
 
 	// ---- add entity ----
@@ -242,7 +267,7 @@
 				entities.value.state === 'ok' ? entities.value.data.items.find((e) => e.name === input.name) : null;
 			select(fresh ?? created);
 		} catch (e) {
-			apiError = explain(e, 'add entities');
+			apiError = explain(e, 'ontology.err.needs_admin_add_entities');
 		} finally {
 			saving = false;
 		}
@@ -251,14 +276,16 @@
 
 <header class="page-head">
 	<div>
-		<h1>Ontology</h1>
-		<p>Entities, attributes and relations per layer. Context spaces derive the bus topics.</p>
+		<h1>{t('ontology.title')}</h1>
+		<p>{t('ontology.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={fresh} />
 		{#if canWrite}
-			<button type="button" class="btn primary" onclick={startAdd}>Add entity</button>
-			<button type="button" class="btn" onclick={() => startAddRelation()}>Add relation</button>
+			<button type="button" class="btn primary" onclick={startAdd}>{t('ontology.entity.add')}</button>
+			<button type="button" class="btn" onclick={() => startAddRelation()}>
+				{t('ontology.relation.add')}
+			</button>
 		{/if}
 	</div>
 </header>
@@ -266,14 +293,18 @@
 <section class="scopebar card">
 	<div class="scope-title">
 		<h2>{head.text}</h2>
-		<span class="level {head.level}">{head.level === 'all' ? 'All layers' : SCOPE_LABEL[head.level]}</span>
+		<span class="level {head.level}">
+			{head.level === 'all' ? t('ontology.layers.all') : scopeLabel(head.level)}
+		</span>
 		<span class="muted counts">
-			<b>{graph.nodes.length}</b> entities · <b>{graph.edges.length}</b> relations
+			<b>{graph.nodes.length}</b>
+			{t('ontology.counts.entities')} · <b>{graph.edges.length}</b>
+			{t('ontology.counts.relations')}
 		</span>
 	</div>
 	<div class="filters">
-		<div class="frow" role="group" aria-label="Industry">
-			<span class="flabel">Industry</span>
+		<div class="frow" role="group" aria-label={t('ontology.filter.industry')}>
+			<span class="flabel">{t('ontology.filter.industry')}</span>
 			<button
 				type="button"
 				class="chip"
@@ -281,7 +312,7 @@
 				aria-pressed={filter.industry === 'all'}
 				onclick={() => pickIndustry('all')}
 			>
-				All
+				{t('common.all')}
 			</button>
 			{#each industries as ind}
 				<button
@@ -295,8 +326,8 @@
 				</button>
 			{/each}
 		</div>
-		<div class="frow" role="group" aria-label="Department">
-			<span class="flabel">Department</span>
+		<div class="frow" role="group" aria-label={t('ontology.filter.department')}>
+			<span class="flabel">{t('ontology.filter.department')}</span>
 			<button
 				type="button"
 				class="chip"
@@ -304,7 +335,7 @@
 				aria-pressed={filter.department === 'all'}
 				onclick={() => (filter.department = 'all')}
 			>
-				All
+				{t('common.all')}
 			</button>
 			{#each departments as d}
 				<button
@@ -319,21 +350,22 @@
 			{/each}
 		</div>
 		<div class="frow">
-			<label class="flabel" for="onto-space">Context space</label>
+			<label class="flabel" for="onto-space">{t('ontology.filter.context_space')}</label>
 			<select id="onto-space" class="input sm" bind:value={filter.space}>
-				<option value="all">All spaces</option>
+				<option value="all">{t('ontology.filter.all_spaces')}</option>
 				{#each allSpaces as s}<option value={s.key}>{s.label} ({s.area})</option>{/each}
 			</select>
 			{#if hiddenCount > 0}
 				<label class="check">
-					<input type="checkbox" bind:checked={filter.showHidden} /> Show hidden ({hiddenCount})
+					<input type="checkbox" bind:checked={filter.showHidden} />
+					{t('ontology.filter.show_hidden', { count: hiddenCount })}
 				</label>
 			{/if}
 			<span class="spacer"></span>
 			<Seg
 				items={[
-					['graph', 'Graph'],
-					['table', 'Relations list'],
+					['graph', t('ontology.view.graph')],
+					['table', t('ontology.view.relations')],
 				]}
 				bind:active={view}
 			/>
@@ -344,15 +376,15 @@
 {#if entities.value.state === 'unavailable'}
 	<Unavailable reason={entities.value.reason} retry={() => entities.refresh()} />
 {:else if entities.value.state === 'empty'}
-	<div class="empty">No entities yet. Add one with Add entity.</div>
+	<div class="empty">{t('ontology.empty')}</div>
 {:else if entities.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if view === 'graph'}
 	{#if relations.value.state === 'unavailable'}
 		<Unavailable reason={relations.value.reason} retry={() => relations.refresh()} />
 	{/if}
 	{#if shown.length === 0}
-		<div class="empty">No entities match these filters.</div>
+		<div class="empty">{t('ontology.empty_filtered')}</div>
 	{:else}
 		<div class="canvas card">
 			<OntologyGraph
@@ -364,25 +396,35 @@
 		</div>
 	{/if}
 {:else}
-	<Card title="Relations" cls="flush">
+	<Card title={t('ontology.relations.title')} cls="flush">
 		{#if relations.value.state === 'ok'}
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
-					<thead><tr><th>Subject</th><th>Predicate</th><th>Object</th><th>Cardinality</th></tr></thead>
+					<thead>
+						<tr>
+							<th>{t('ontology.col.subject')}</th>
+							<th>{t('ontology.col.predicate')}</th>
+							<th>{t('ontology.col.object')}</th>
+							<th>{t('ontology.col.cardinality')}</th>
+						</tr>
+					</thead>
 					<tbody>
 						{#each graph.edges as e (e.id)}
 							{@const r = e.data!.relation}
 							<tr>
-								<td data-label="Subject">{labelOf(r.subject)}</td><td class="mono" data-label="Predicate">
+								<td data-label={t('ontology.col.subject')} dir="auto">{labelOf(r.subject)}</td>
+								<td class="mono" data-label={t('ontology.col.predicate')} dir="auto">
 									{r.predicate}
-								</td><td data-label="Object">
+								</td>
+								<td data-label={t('ontology.col.object')} dir="auto">
 									{labelOf(r.object)}
-								</td><td class="mono" data-label="Cardinality">{r.cardinality}</td>
+								</td>
+								<td class="mono" data-label={t('ontology.col.cardinality')}>{r.cardinality}</td>
 							</tr>
 						{:else}
 							<tr>
 								<td colspan="4" class="muted" data-label="">
-									No relations between the entities in this filter.
+									{t('ontology.relations.none_filtered')}
 								</td>
 							</tr>
 						{/each}
@@ -392,42 +434,40 @@
 		{:else if relations.value.state === 'unavailable'}
 			<Unavailable reason={relations.value.reason} />
 		{:else if relations.value.state === 'empty'}
-			<div class="empty">No relations.</div>
+			<div class="empty">{t('ontology.relations.none')}</div>
 		{:else}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{/if}
 	</Card>
 
-	<Card
-		title="Context spaces → bus topics"
-		sub="Each department gets its own streams; the topic prefix is the space key"
-		cls="flush"
-	>
+	<Card title={t('ontology.spaces.title')} sub={t('ontology.spaces.sub')} cls="flush">
 		{#if spaces.value.state === 'ok'}
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
 					<thead>
 						<tr>
-							<th>Key</th><th>Topic prefix</th><th>Entities</th><th>Required fields</th><th>Streams</th><th>
-								Procedure
-							</th>
+							<th>{t('common.key')}</th><th>{t('ontology.col.topic_prefix')}</th>
+							<th>{t('ontology.col.entities')}</th><th>{t('ontology.col.required_fields')}</th>
+							<th>{t('ontology.col.streams')}</th><th>{t('ontology.col.procedure')}</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each spaces.value.data.items as s}
 							<tr>
-								<td class="mono" data-label="Key">{s.key}</td>
-								<td class="mono" data-label="Topic prefix">{s.topic_prefix}</td>
-								<td data-label="Entities">{s.entities.map(labelOf).join(', ')}</td>
-								<td data-label="Required fields">{s.required.join(', ')}</td>
-								<td data-label="Streams">
+								<td class="mono" data-label={t('common.key')}>{s.key}</td>
+								<td class="mono" data-label={t('ontology.col.topic_prefix')}>{s.topic_prefix}</td>
+								<td data-label={t('ontology.col.entities')} dir="auto">
+									{s.entities.map(labelOf).join(', ')}
+								</td>
+								<td data-label={t('ontology.col.required_fields')} dir="auto">{s.required.join(', ')}</td>
+								<td data-label={t('ontology.col.streams')}>
 									<div class="chips">
 										<Chip text={s.streams.customer} variant="cust" />
 										{#each s.streams.worker as st}<Chip text={st} variant="work" />{/each}
 										<Chip text={s.streams.worker_results} variant="work" />
 									</div>
 								</td>
-								<td class="mono" data-label="Procedure">{s.procedure}</td>
+								<td class="mono" data-label={t('ontology.col.procedure')}>{s.procedure}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -436,9 +476,9 @@
 		{:else if spaces.value.state === 'unavailable'}
 			<Unavailable reason={spaces.value.reason} />
 		{:else if spaces.value.state === 'empty'}
-			<div class="empty">No context spaces.</div>
+			<div class="empty">{t('ontology.spaces.none')}</div>
 		{:else}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{/if}
 	</Card>
 {/if}
@@ -446,18 +486,20 @@
 <Drawer bind:open title={sel?.label ?? ''} wide>
 	{#snippet sub()}
 		{#if sel}
-			<span class="level {sel.scope}">{SCOPE_LABEL[sel.scope] ?? sel.scope}</span>
-			<span class="mono">
+			<span class="level {sel.scope}">{scopeLabel(sel.scope)}</span>
+			<span class="mono" dir="auto">
 				{sel.name}{sel.industry ? ` · ${sel.industry}` : ''}{sel.department ? ` · ${sel.department}` : ''}
 			</span>
-			{#if sel.hidden}<Chip text="hidden" />{/if}
+			{#if sel.hidden}<Chip text={t('ontology.entity.hidden')} />{/if}
 		{/if}
 	{/snippet}
 	{#if sel}
 		<section>
-			<h3>Synonyms</h3>
+			<h3>{t('ontology.synonyms.title')}</h3>
 			<div class="chips">
-				{#each sel.synonyms as s}<Chip text={s} />{:else}<span class="muted">None.</span>{/each}
+				{#each sel.synonyms as s}<Chip text={s} />{:else}<span class="muted">
+						{t('ontology.none')}
+					</span>{/each}
 			</div>
 			{#if canWrite}
 				<form
@@ -467,53 +509,68 @@
 						addSynonym();
 					}}
 				>
-					<input class="input" bind:value={synonym} placeholder="Add a synonym" aria-label="New synonym" />
-					<button class="btn sm" type="submit">Add</button>
+					<input
+						class="input"
+						bind:value={synonym}
+						placeholder={t('ontology.synonyms.placeholder')}
+						aria-label={t('ontology.synonyms.new_aria')}
+					/>
+					<button class="btn sm" type="submit">{t('common.add')}</button>
 				</form>
 			{/if}
 		</section>
 		<section>
-			<h3>Attributes</h3>
+			<h3>{t('ontology.attributes.title')}</h3>
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
-					<thead><tr><th>Name</th><th>Type</th><th>Personal data</th><th>Synonyms</th></tr></thead>
+					<thead>
+						<tr>
+							<th>{t('common.name')}</th>
+							<th>{t('common.type')}</th>
+							<th>{t('ontology.col.personal_data')}</th>
+							<th>{t('ontology.col.synonyms')}</th>
+						</tr>
+					</thead>
 					<tbody>
 						{#each sel.attributes as a (a.name)}
 							<tr>
-								<td class="mono" data-label="Name">{a.name}</td>
-								<td class="mono" data-label="Type">{a.data_type}</td>
-								<td data-label="Personal data">
-									{#if a.pii}<Chip text="personal data" variant="err" />{:else}<span class="muted">
-											no
+								<td class="mono" data-label={t('common.name')} dir="auto">{a.name}</td>
+								<td class="mono" data-label={t('common.type')}>{a.data_type}</td>
+								<td data-label={t('ontology.col.personal_data')}>
+									{#if a.pii}<Chip text={t('ontology.pii.yes')} variant="err" />{:else}<span class="muted">
+											{t('ontology.pii.no')}
 										</span>{/if}
 								</td>
-								<td data-label="Synonyms">{a.synonyms.join(', ')}</td>
+								<td data-label={t('ontology.col.synonyms')} dir="auto">{a.synonyms.join(', ')}</td>
 							</tr>
 						{:else}
-							<tr><td colspan="4" class="muted" data-label="">No attributes.</td></tr>
+							<tr><td colspan="4" class="muted" data-label="">{t('ontology.attributes.none')}</td></tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
 		</section>
 		{#if relError}
-			<div class="callout err" role="alert"><strong>Not deleted</strong><span>{relError}</span></div>
+			<div class="callout err" role="alert">
+				<strong>{t('ontology.err.not_deleted')}</strong><span dir="auto">{relError}</span>
+			</div>
 		{/if}
 		<section>
 			<div class="sec-head">
-				<h3>Relations out ({selRel.out.length})</h3>
+				<h3>{t('ontology.relations.out', { count: selRel.out.length })}</h3>
 				{#if canWrite}
 					<button type="button" class="btn sm" onclick={() => startAddRelation(sel!.name)}>
-						Add relation
+						{t('ontology.relation.add')}
 					</button>
 				{/if}
 			</div>
 			{#each selRel.out as r (relKey(r))}
 				<div class="rel">
-					<span class="mono">{r.predicate}</span> →
+					<span class="mono" dir="auto">{r.predicate}</span> →
 					<button
 						type="button"
 						class="link"
+						dir="auto"
 						onclick={() => (sel = allEntities.find((e) => e.name === r.object) ?? sel)}
 					>
 						{labelOf(r.object)}
@@ -522,26 +579,28 @@
 					{@render relDelete(r)}
 				</div>
 			{:else}
-				<p class="muted">None.</p>
+				<p class="muted">{t('ontology.none')}</p>
 			{/each}
 		</section>
 		<section>
-			<h3>Relations in ({selRel.in.length})</h3>
+			<h3>{t('ontology.relations.in', { count: selRel.in.length })}</h3>
 			{#each selRel.in as r (relKey(r))}
 				<div class="rel">
 					<button
 						type="button"
 						class="link"
+						dir="auto"
 						onclick={() => (sel = allEntities.find((e) => e.name === r.subject) ?? sel)}
 					>
 						{labelOf(r.subject)}
 					</button>
-					<span class="mono">{r.predicate}</span> → this
+					<span class="mono" dir="auto">{r.predicate}</span>
+					{t('ontology.relations.points_this')}
 					<span class="mono muted">{r.cardinality}</span>
 					{@render relDelete(r)}
 				</div>
 			{:else}
-				<p class="muted">None.</p>
+				<p class="muted">{t('ontology.none')}</p>
 			{/each}
 		</section>
 	{/if}
@@ -551,30 +610,40 @@
 	{#if canWrite}
 		<span class="spacer"></span>
 		{#if confirmKey === relKey(r)}
-			<span class="confirm" role="group" aria-label="Confirm delete">
-				<span class="muted">Delete {r.subject} {r.predicate} {r.object}?</span>
+			<span class="confirm" role="group" aria-label={t('ontology.relation.confirm_aria')}>
+				<span class="muted" dir="auto">
+					{t('ontology.relation.confirm', {
+						subject: r.subject,
+						predicate: r.predicate,
+						object: r.object,
+					})}
+				</span>
 				<button type="button" class="btn sm danger" disabled={deleting} onclick={() => deleteRelation(r)}>
-					{deleting ? 'Deleting…' : 'Delete'}
+					{deleting ? t('ontology.deleting') : t('common.delete')}
 				</button>
-				<button type="button" class="btn sm" onclick={() => (confirmKey = null)}>Keep</button>
+				<button type="button" class="btn sm" onclick={() => (confirmKey = null)}>{t('ontology.keep')}</button>
 			</span>
 		{:else}
 			<button
 				type="button"
 				class="btn sm"
-				aria-label="Delete relation {r.subject} {r.predicate} {r.object}"
+				aria-label={t('ontology.relation.delete_aria', {
+					subject: r.subject,
+					predicate: r.predicate,
+					object: r.object,
+				})}
 				onclick={() => {
 					confirmKey = relKey(r);
 					relError = null;
 				}}
 			>
-				Delete
+				{t('common.delete')}
 			</button>
 		{/if}
 	{/if}
 {/snippet}
 
-<Drawer bind:open={addingRel} title="Add relation" dirty={relDirty}>
+<Drawer bind:open={addingRel} title={t('ontology.relation.add')} dirty={relDirty}>
 	<form
 		class="stack"
 		novalidate
@@ -584,61 +653,63 @@
 		}}
 	>
 		<div class="field">
-			<label for="rel-subject">Subject</label>
+			<label for="rel-subject">{t('ontology.field.subject')}</label>
 			<select id="rel-subject" class="input" bind:value={relDraft.subject}>
-				<option value="">Pick an entity…</option>
+				<option value="">{t('ontology.field.pick_entity')}</option>
 				{#each pickable as en (en.name)}<option value={en.name}>{en.label} ({en.name})</option>{/each}
 			</select>
 		</div>
 		<div class="field">
-			<label for="rel-predicate">Predicate</label>
+			<label for="rel-predicate">{t('ontology.field.predicate')}</label>
 			<input
 				id="rel-predicate"
 				class="input mono"
 				bind:value={relDraft.predicate}
-				placeholder="e.g. places, paidBy"
+				placeholder={t('ontology.relation.predicate_placeholder')}
 				autocomplete="off"
 			/>
 		</div>
 		<div class="field">
-			<label for="rel-object">Object</label>
+			<label for="rel-object">{t('ontology.field.object')}</label>
 			<select id="rel-object" class="input" bind:value={relDraft.object}>
-				<option value="">Pick an entity…</option>
+				<option value="">{t('ontology.field.pick_entity')}</option>
 				{#each pickable as en (en.name)}<option value={en.name}>{en.label} ({en.name})</option>{/each}
 			</select>
 		</div>
 		<div class="field">
-			<label for="rel-card">Cardinality</label>
+			<label for="rel-card">{t('ontology.field.cardinality')}</label>
 			<select id="rel-card" class="input" bind:value={relDraft.cardinality}>
-				{#each CARDINALITIES as c}<option value={c}>{c} · {CARDINALITY_LABEL[c]}</option>{/each}
+				{#each CARDINALITIES as c}<option value={c}>{c} · {t(CARDINALITY_KEYS[c])}</option>{/each}
 			</select>
 		</div>
 		{#if relDraft.subject && relDraft.object && relDraft.predicate.trim()}
 			<p class="muted preview">
-				Reads as: <b>{labelOf(relDraft.subject)}</b>
-				<span class="mono">{relDraft.predicate.trim()}</span>
-				<b>{labelOf(relDraft.object)}</b>
+				{t('ontology.relation.reads_as')} <b dir="auto">{labelOf(relDraft.subject)}</b>
+				<span class="mono" dir="auto">{relDraft.predicate.trim()}</span>
+				<b dir="auto">{labelOf(relDraft.object)}</b>
 			</p>
 		{/if}
 		{#if relFormErrors.length}
 			<div class="callout err" role="alert">
-				<strong>Fix these first</strong>
-				<span>{relFormErrors.join(' ')}</span>
+				<strong>{t('ontology.err.fix_first')}</strong>
+				<span dir="auto">{relFormErrors.join(' ')}</span>
 			</div>
 		{/if}
 		{#if relApiError}
-			<div class="callout err" role="alert"><strong>Not saved</strong><span>{relApiError}</span></div>
+			<div class="callout err" role="alert">
+				<strong>{t('common.not_saved')}</strong><span dir="auto">{relApiError}</span>
+			</div>
 		{/if}
 		<div class="row">
 			<button type="submit" class="btn primary" disabled={savingRel}>
-				{savingRel ? 'Saving…' : 'Create relation'}
+				{savingRel ? t('ontology.saving') : t('ontology.relation.create')}
 			</button>
-			<button type="button" class="btn" onclick={() => (addingRel = false)}>Cancel</button>
+			<button type="button" class="btn" onclick={() => (addingRel = false)}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Drawer>
 
-<Drawer bind:open={adding} title="Add entity" wide dirty={entityDirty}>
+<Drawer bind:open={adding} title={t('ontology.entity.add')} wide dirty={entityDirty}>
 	<form
 		class="stack"
 		novalidate
@@ -649,28 +720,43 @@
 	>
 		<div class="grid g2">
 			<div class="field">
-				<label for="ent-name">Name</label>
-				<input id="ent-name" class="input mono" bind:value={draft.name} placeholder="e.g. Invoice" />
+				<label for="ent-name">{t('common.name')}</label>
+				<input
+					id="ent-name"
+					class="input mono"
+					bind:value={draft.name}
+					placeholder={t('ontology.entity.name_placeholder')}
+				/>
 			</div>
 			<div class="field">
-				<label for="ent-label">Label</label>
-				<input id="ent-label" class="input" bind:value={draft.label} placeholder="e.g. Invoice" />
+				<label for="ent-label">{t('ontology.field.label')}</label>
+				<input
+					id="ent-label"
+					class="input"
+					bind:value={draft.label}
+					placeholder={t('ontology.entity.label_placeholder')}
+				/>
 			</div>
 			<div class="field">
-				<label for="ent-scope">Scope</label>
+				<label for="ent-scope">{t('ontology.field.scope')}</label>
 				<select id="ent-scope" class="input" bind:value={draft.scope}>
-					<option value="generic">Generic</option>
-					<option value="industry">Industry</option>
-					<option value="industry_dept">Specialized (industry × department)</option>
+					<option value="generic">{t('ontology.scope.generic')}</option>
+					<option value="industry">{t('ontology.scope.industry')}</option>
+					<option value="industry_dept">{t('ontology.scope.industry_dept_full')}</option>
 				</select>
 			</div>
 			<div class="field">
-				<label for="ent-syn">Synonyms (comma separated)</label>
-				<input id="ent-syn" class="input" bind:value={draft.synonyms} placeholder="bill, factuur" />
+				<label for="ent-syn">{t('ontology.field.synonyms')}</label>
+				<input
+					id="ent-syn"
+					class="input"
+					bind:value={draft.synonyms}
+					placeholder={t('ontology.entity.synonyms_placeholder')}
+				/>
 			</div>
 			{#if draft.scope !== 'generic'}
 				<div class="field">
-					<label for="ent-ind">Industry</label>
+					<label for="ent-ind">{t('ontology.filter.industry')}</label>
 					<input id="ent-ind" class="input" list="onto-industries" bind:value={draft.industry} />
 					<datalist id="onto-industries">
 						{#each industries as i}<option value={i}></option>{/each}
@@ -679,7 +765,7 @@
 			{/if}
 			{#if draft.scope === 'industry_dept'}
 				<div class="field">
-					<label for="ent-dep">Department</label>
+					<label for="ent-dep">{t('ontology.filter.department')}</label>
 					<input id="ent-dep" class="input" list="onto-departments" bind:value={draft.department} />
 					<datalist id="onto-departments">
 						{#each distinct(allEntities, 'department') as d}<option value={d}></option>{/each}
@@ -689,73 +775,91 @@
 		</div>
 
 		<div>
-			<h3>Attributes</h3>
+			<h3>{t('ontology.attributes.title')}</h3>
 			<div class="tbl-wrap">
 				<table class="tbl dense attrs stack-phone">
-					<thead><tr><th>Name</th><th>Type</th><th>Personal data</th><th>Synonyms</th><th></th></tr></thead>
+					<thead>
+						<tr>
+							<th>{t('common.name')}</th>
+							<th>{t('common.type')}</th>
+							<th>{t('ontology.col.personal_data')}</th>
+							<th>{t('ontology.col.synonyms')}</th>
+							<th></th>
+						</tr>
+					</thead>
 					<tbody>
 						{#each draft.attributes as a, i}
 							<tr>
-								<td data-label="Name">
-									<input class="input mono" aria-label="Attribute {i + 1} name" bind:value={a.name} />
-								</td>
-								<td data-label="Type">
+								<td data-label={t('common.name')}>
 									<input
 										class="input mono"
-										aria-label="Attribute {i + 1} type"
+										aria-label={t('ontology.attribute.name_aria', { number: i + 1 })}
+										bind:value={a.name}
+									/>
+								</td>
+								<td data-label={t('common.type')}>
+									<input
+										class="input mono"
+										aria-label={t('ontology.attribute.type_aria', { number: i + 1 })}
 										list="onto-types"
 										bind:value={a.data_type}
 									/>
 								</td>
-								<td class="c" data-label="Personal data">
+								<td class="c" data-label={t('ontology.col.personal_data')}>
 									<input
 										type="checkbox"
-										aria-label="Attribute {i + 1} is personal data"
+										aria-label={t('ontology.attribute.pii_aria', { number: i + 1 })}
 										bind:checked={a.pii}
 									/>
 								</td>
-								<td data-label="Synonyms">
-									<input class="input" aria-label="Attribute {i + 1} synonyms" bind:value={a.synonyms} />
+								<td data-label={t('ontology.col.synonyms')}>
+									<input
+										class="input"
+										aria-label={t('ontology.attribute.synonyms_aria', { number: i + 1 })}
+										bind:value={a.synonyms}
+									/>
 								</td>
 								<td data-label="">
 									<button
 										type="button"
 										class="btn sm"
-										aria-label="Remove attribute {i + 1}"
+										aria-label={t('ontology.attribute.remove_aria', { number: i + 1 })}
 										onclick={() => draft.attributes.splice(i, 1)}
 									>
-										Remove
+										{t('common.remove')}
 									</button>
 								</td>
 							</tr>
 						{:else}
-							<tr><td colspan="5" class="muted" data-label="">No attributes.</td></tr>
+							<tr><td colspan="5" class="muted" data-label="">{t('ontology.attributes.none')}</td></tr>
 						{/each}
 					</tbody>
 				</table>
 				<datalist id="onto-types">
-					{#each TYPES as t}<option value={t}></option>{/each}
+					{#each TYPES as ty}<option value={ty}></option>{/each}
 				</datalist>
 			</div>
 			<button type="button" class="btn sm add-attr" onclick={() => draft.attributes.push(blankAttr())}>
-				Add attribute
+				{t('ontology.attribute.add')}
 			</button>
 		</div>
 
 		{#if formErrors.length}
 			<div class="callout err" role="alert">
-				<strong>Fix these first</strong>
-				<span>{formErrors.join(' ')}</span>
+				<strong>{t('ontology.err.fix_first')}</strong>
+				<span dir="auto">{formErrors.join(' ')}</span>
 			</div>
 		{/if}
 		{#if apiError}
-			<div class="callout err" role="alert"><strong>Not saved</strong><span>{apiError}</span></div>
+			<div class="callout err" role="alert">
+				<strong>{t('common.not_saved')}</strong><span dir="auto">{apiError}</span>
+			</div>
 		{/if}
 		<div class="row">
 			<button type="submit" class="btn primary" disabled={saving}>
-				{saving ? 'Saving…' : 'Create entity'}
+				{saving ? t('ontology.saving') : t('ontology.entity.create')}
 			</button>
-			<button type="button" class="btn" onclick={() => (adding = false)}>Cancel</button>
+			<button type="button" class="btn" onclick={() => (adding = false)}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Drawer>

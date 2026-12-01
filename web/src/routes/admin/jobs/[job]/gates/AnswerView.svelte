@@ -2,6 +2,7 @@
 	import Chip from '$lib/ui/Chip.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	import {
 		isSkipped,
 		probabilityRows,
@@ -32,21 +33,27 @@
 	<div class="head">
 		<span class="mono key">{q.key}</span>
 		<Chip text={q.type} variant="accent" />
-		{#if fired}<Chip text="fired · {q.action}" variant="err" />{:else if skipped}<Chip
-				text="skipped · precheck"
-				variant="muted"
-			/>{:else if a}<Chip text="no fire" variant="ok" />{:else}<Chip text="not asked" variant="muted" />{/if}
+		{#if fired}<Chip
+				text={t('gates.answer.fired', { action: q.action })}
+				variant="err"
+			/>{:else if skipped}<Chip text={t('gates.answer.skipped')} variant="muted" />{:else if a}<Chip
+				text={t('gates.answer.no_fire')}
+				variant="ok"
+			/>{:else}<Chip text={t('gates.answer.not_asked')} variant="muted" />{/if}
 		<span class="muted rule">{ruleSummary(q)}</span>
 	</div>
 	{#if text != null}
 		<div class="line">
-			<span class="lbl">{skipped ? 'not sent' : 'sent'}</span><span class="mono sent">{text}</span>
+			<span class="lbl">{skipped ? t('gates.answer.not_sent') : t('gates.answer.sent')}</span><span
+				class="mono sent"
+				dir="auto"
+			>
+				{text}
+			</span>
 		</div>
 	{/if}
 	{#if skipped}
-		<p class="muted">
-			Its precheck did not match this text, so laya was not asked. A skipped question never fires.
-		</p>
+		<p class="muted">{t('gates.answer.skipped_body')}</p>
 	{:else if a}
 		{#if q.type === 'noul'}
 			<div class="line">
@@ -57,13 +64,17 @@
 		{:else if q.type === 'choice'}
 			<div class="line">
 				<span class="lbl">choice</span><span class="mono">{a.choice ?? '—'}</span>
-				<span class="muted">confidence {a.confidence == null ? '—' : a.confidence.toFixed(2)}</span>
+				<span class="muted">
+					{t('gates.answer.confidence', { value: a.confidence == null ? '—' : a.confidence.toFixed(2) })}
+				</span>
 			</div>
 		{:else}
 			<div class="line">
 				<span class="lbl">score</span><span class="mono">{a.score ?? '—'}</span>
 				{#if level}<span>{level}</span>{/if}
-				{#if a.confidence != null}<span class="muted">confidence {a.confidence.toFixed(2)}</span>{/if}
+				{#if a.confidence != null}<span class="muted">
+						{t('gates.answer.confidence', { value: a.confidence.toFixed(2) })}
+					</span>{/if}
 			</div>
 		{/if}
 		{#each rows as [label, p]}
@@ -80,7 +91,7 @@
 			</div>
 		{/each}
 		{#if local !== null && local !== fired}
-			<p class="muted">The server's verdict differs from this rule applied to the answer shown.</p>
+			<p class="muted">{t('gates.answer.verdict_differs')}</p>
 		{/if}
 	{/if}
 </div>
