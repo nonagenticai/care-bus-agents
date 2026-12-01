@@ -1022,7 +1022,11 @@ export const es: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · cuerpo truncado a 256 KB',
 	'knowledge.source.discovered': 'Campos detectados: {fields}',
 	'knowledge.source.no_fields': 'No se detectó ningún campo en el registro de muestra.',
-	'knowledge.source.preview': '{rows} filas · columnas: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} fila · columnas: {columns}',
+		many: '{count} filas · columnas: {columns}',
+		other: '{count} filas · columnas: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Eso parece una clave',
 	'knowledge.source.secret_looks_like_key_body':
 		'Ponga las claves y los tokens en el campo de credenciales; estos ajustes se guardan sin cifrar.',
@@ -1190,7 +1194,16 @@ export const es: LocaleCatalog = {
 		'El árbol de almacenes de strata_rag, sus documentos y una vista previa de búsqueda en vivo.',
 	'knowledge.stores.label': 'Almacenes',
 	'knowledge.stores.tree_empty': 'Aún no hay almacenes en strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} fragmentos · {tokens} tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} fragmento',
+		many: '{chunks} fragmentos',
+		other: '{chunks} fragmentos',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} token',
+		many: '{tokens} tokens',
+		other: '{tokens} tokens',
+	},
 	'knowledge.stores.new_name': 'Nombre del nuevo almacén',
 	'knowledge.stores.kind': 'Tipo',
 	'knowledge.stores.kind_leaf': 'Hoja (contiene documentos)',
@@ -1220,7 +1233,6 @@ export const es: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Un enrutador no contiene documentos: remite cada consulta a los almacenes que tiene debajo.',
 	'knowledge.stores.empty': 'Este almacén no tiene documentos.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} fragmentos',
 	'knowledge.stores.doc_deleted': 'Documento eliminado de strata_rag.',
 	'knowledge.stores.load_more_error': 'No se pudieron cargar más documentos: {message}',
 	'knowledge.stores.untitled': 'Documento sin título',

@@ -1007,7 +1007,10 @@ export const de: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · Antworttext bei 256 KB gekürzt',
 	'knowledge.source.discovered': 'Erkannte Felder: {fields}',
 	'knowledge.source.no_fields': 'Im Beispieldatensatz wurden keine Felder erkannt.',
-	'knowledge.source.preview': '{rows} Zeilen · Spalten: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} Zeile · Spalten: {columns}',
+		other: '{count} Zeilen · Spalten: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Das sieht nach einem Schlüssel aus',
 	'knowledge.source.secret_looks_like_key_body':
 		'Legen Sie Schlüssel und Tokens in das Feld „Anmeldedaten“; diese Einstellungen werden im Klartext gespeichert.',
@@ -1167,7 +1170,14 @@ export const de: LocaleCatalog = {
 	'knowledge.stores.intro': 'Der Speicherbaum von strata_rag, seine Dokumente und eine Live-Suchvorschau.',
 	'knowledge.stores.label': 'Speicher',
 	'knowledge.stores.tree_empty': 'Noch keine Speicher in strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} Chunks · {tokens} Tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} Chunk',
+		other: '{chunks} Chunks',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} Token',
+		other: '{tokens} Tokens',
+	},
 	'knowledge.stores.new_name': 'Name des neuen Speichers',
 	'knowledge.stores.kind': 'Art',
 	'knowledge.stores.kind_leaf': 'Blatt (enthält Dokumente)',
@@ -1198,7 +1208,6 @@ export const de: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Ein Router enthält keine Dokumente: Er leitet Abfragen an die darunterliegenden Speicher weiter.',
 	'knowledge.stores.empty': 'Dieser Speicher enthält keine Dokumente.',
-	'knowledge.stores.doc_counts': '{tokens} Tokens · {chunks} Chunks',
 	'knowledge.stores.doc_deleted': 'Dokument aus strata_rag gelöscht.',
 	'knowledge.stores.load_more_error': 'Weitere Dokumente konnten nicht geladen werden: {message}',
 	'knowledge.stores.untitled': 'Dokument ohne Titel',

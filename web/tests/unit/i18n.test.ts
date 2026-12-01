@@ -18,23 +18,38 @@ const pluralKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => isFami
  * The placeholders that carry a runtime count the UI displays. A plain string in which one of
  * these is followed by a word must be a plural family — the rule is not limited to `{count}`,
  * which is how the console trace note (`{shown}`/`{hidden}`), the deleted-source messages
- * (`{documents}`) and the JSON viewer / eval progress (`{total}`) escaped it.
+ * (`{documents}`), the JSON viewer / eval progress (`{total}`) and the store size chips
+ * (`{chunks}`/`{tokens}`) escaped it.
  *
  * `{max}`/`{min}` are validation bounds, not display counts: every bound the UI shows is at
  * least 20 (SPACE_LABEL_MAX/STORE_LABEL_MAX 120, MAX_PRECHECK 500, QUESTION_MAX 8000,
  * STORES_MAX 20, MATTER_NAME_MAX 200, MATTER_REFERENCE_MAX 100), so no reachable value falls
  * in a language's one/few band.
  */
-const COUNT_PLACEHOLDERS = ['count', 'shown', 'hidden', 'total', 'documents'] as const;
+const COUNT_PLACEHOLDERS = [
+	'count',
+	'shown',
+	'hidden',
+	'total',
+	'documents',
+	'chunks',
+	'tokens',
+	'rows',
+	'remaining',
+	'steps',
+] as const;
 const COUNT_WORD = new RegExp(`\\{(${COUNT_PLACEHOLDERS.join('|')})\\}\\s+[A-Za-z]`);
 
 /** Plain English strings where a count is followed by a word but does NOT govern it: a label
- * ("N of M"), an adverb ("(N now)"). Each entry states why it is not a governed noun. */
+ * ("N of M"), an adverb ("(N now)"). Each entry states why it is not a governed noun; an entry
+ * whose key no longer matches the rule is stale and fails the test. */
 const COUNT_LABEL_ALLOW = new Map([
 	['knowledge.eval.questions_sub', '"{count} of {max}" is a label; "of" is not a noun'],
 	['jobs_content.research.err.question_long', '"{count} now" is an adverb (a parenthetical)'],
 	['admin.onboarding.step_summary', '"{done}/{total} done" is a progress label; "done" is a participle'],
 	['knowledge.stores.result_summary', '"{total} total" is a modifier, not a governed noun'],
+	['console.demo.armed_left', '"{remaining} left" is an adverb; nothing is counted'],
+	['admin.onboarding.steps_failed', '"{steps} failed" is a participle, not a governed noun'],
 ]);
 
 const LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
@@ -144,6 +159,29 @@ describe('admin i18n', () => {
 		expect(tpIn('he', key, 1)).toBe(form('he', 1));
 		expect(tpIn('he', key, 2)).toBe(form('he', 2));
 		expect(tpIn('he', key, 3)).toBe(form('he', 3));
+
+		// The console note carries two counts in two families: each selects on its own number, and
+		// the pair is not one form reused (the defect the split exists to fix).
+		const trace = (lang: (typeof LANGUAGES)[number], traceKey: string, count: number) => {
+			const f = LOCALES[lang][traceKey as keyof (typeof LOCALES)[typeof lang]] as Record<string, string>;
+			const category = new Intl.PluralRules(lang).select(count);
+			return (f[category] ?? f.other!).replace('{count}', String(count));
+		};
+		for (const lang of LANGUAGES) {
+			for (const n of [1, 2, 3, 5, 11, 22, 300]) {
+				expect(tpIn(lang, 'console.trace.trimmed_shown', n)).toBe(
+					trace(lang, 'console.trace.trimmed_shown', n),
+				);
+				expect(tpIn(lang, 'console.trace.trimmed_hidden', n)).toBe(
+					trace(lang, 'console.trace.trimmed_hidden', n),
+				);
+			}
+		}
+		expect(tpIn('en', 'console.trace.trimmed_shown', 1)).toBe('Showing the last 1 event per bus');
+		expect(tpIn('en', 'console.trace.trimmed_hidden', 1)).toBe('1 older not shown');
+		expect(tpIn('pl', 'console.trace.trimmed_shown', 2)).not.toBe(
+			tpIn('pl', 'console.trace.trimmed_shown', 5),
+		);
 	});
 
 	it('fills {count} and the caller placeholders in the selected form', () => {
@@ -175,10 +213,15 @@ describe('admin i18n', () => {
 				).toBe(true);
 			}
 		}
-		// Every allowlist entry must name a real key and carry a reason; a stale entry is a hole.
+		// Every allowlist entry must name a real key, carry a reason, and still match the rule: an
+		// entry for a key that no longer trips it is stale and hides the next real violation.
 		for (const [key, reason] of COUNT_LABEL_ALLOW) {
-			expect(typeof en[key as keyof typeof en], `${key} exists`).not.toBe('undefined');
+			const value = en[key as keyof typeof en];
+			expect(typeof value, `${key} exists`).toBe('string');
 			expect(reason.length, `${key} states a reason`).toBeGreaterThan(10);
+			expect(COUNT_WORD.test(value as string), `${key} still matches the rule (drop a stale entry)`).toBe(
+				true,
+			);
 		}
 	});
 

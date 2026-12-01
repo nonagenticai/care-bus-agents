@@ -213,7 +213,13 @@ test('long trace stays bounded to the last 300 events per lane and says so', asy
 	// Phone-width console shows one panel at a time; the trace bar lives on the Activity view.
 	const activityTab = page.getByRole('tab', { name: 'Activity', exact: true });
 	if (await activityTab.isVisible()) await activityTab.click();
-	await expect(page.getByText('Showing the last 300 events per bus; 50 older not shown')).toBeVisible();
+	// The WHOLE sentence: the two counts and the "(open the case …)" parenthetical. A prefix-only
+	// assertion let a split that dropped the "(" pass, which is why this is not truncated.
+	await expect(
+		page.getByText(
+			'Showing the last 300 events per bus; 50 older not shown (open the case for its full trace).',
+		),
+	).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
 	await page.screenshot({ path: testInfo.outputPath('long-trace.png'), fullPage: true });
 });

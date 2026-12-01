@@ -976,7 +976,11 @@ export const he: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · הגוף נקטע ב-256 KB',
 	'knowledge.source.discovered': 'שדות שהתגלו: {fields}',
 	'knowledge.source.no_fields': 'לא התגלו שדות ברשומת הדוגמה.',
-	'knowledge.source.preview': '{rows} שורות · עמודות: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} שורה · עמודות: {columns}',
+		two: '{count} שורות · עמודות: {columns}',
+		other: '{count} שורות · עמודות: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'זה נראה כמו מפתח',
 	'knowledge.source.secret_looks_like_key_body':
 		'שים מפתחות וטוקנים בשדה פרטי גישה; ההגדרות האלה נשמרות ללא הצפנה.',
@@ -1135,7 +1139,16 @@ export const he: LocaleCatalog = {
 	'knowledge.stores.intro': 'עץ המאגרים של strata_rag, המסמכים שבו ותצוגה מקדימה של חיפוש חי.',
 	'knowledge.stores.label': 'מאגרים',
 	'knowledge.stores.tree_empty': 'אין עדיין מאגרים ב-strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} מקטעים · {tokens} אסימונים',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} קטע',
+		two: '{chunks} קטעים',
+		other: '{chunks} קטעים',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} אסימון',
+		two: '{tokens} אסימונים',
+		other: '{tokens} אסימונים',
+	},
 	'knowledge.stores.new_name': 'שם מאגר חדש',
 	'knowledge.stores.kind': 'סוג',
 	'knowledge.stores.kind_leaf': 'עלה (מכיל מסמכים)',
@@ -1163,7 +1176,6 @@ export const he: LocaleCatalog = {
 	'knowledge.stores.pick': 'בחר מאגר כדי להציג את המסמכים שלו.',
 	'knowledge.stores.router_empty': 'מאגר מנתב אינו מכיל מסמכים: הוא מעביר את השאילתה למאגרים שמתחתיו.',
 	'knowledge.stores.empty': 'למאגר הזה אין מסמכים.',
-	'knowledge.stores.doc_counts': '{tokens} אסימונים · {chunks} מקטעים',
 	'knowledge.stores.doc_deleted': 'המסמך נמחק מ-strata_rag.',
 	'knowledge.stores.load_more_error': 'לא ניתן היה לטעון מסמכים נוספים: {message}',
 	'knowledge.stores.untitled': 'מסמך ללא כותרת',

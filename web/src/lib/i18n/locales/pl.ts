@@ -1031,7 +1031,12 @@ export const pl: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · treść ucięta na 256 KB',
 	'knowledge.source.discovered': 'Wykryte pola: {fields}',
 	'knowledge.source.no_fields': 'Nie wykryto żadnych pól w rekordzie próbki.',
-	'knowledge.source.preview': 'Wierszy: {rows} · kolumny: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} wiersz · kolumny: {columns}',
+		few: '{count} wiersze · kolumny: {columns}',
+		many: '{count} wierszy · kolumny: {columns}',
+		other: '{count} wiersza · kolumny: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'To wygląda na klucz',
 	'knowledge.source.secret_looks_like_key_body':
 		'Klucze i tokeny umieść w polu poświadczeń; te ustawienia są przechowywane jawnie.',
@@ -1204,7 +1209,18 @@ export const pl: LocaleCatalog = {
 	'knowledge.stores.intro': 'Drzewo magazynów strata_rag, jego dokumenty i podgląd wyszukiwania na żywo.',
 	'knowledge.stores.label': 'Magazyny',
 	'knowledge.stores.tree_empty': 'Nie ma jeszcze magazynów w strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} fragmentów · {tokens} tokenów',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} fragment',
+		few: '{chunks} fragmenty',
+		many: '{chunks} fragmentów',
+		other: '{chunks} fragmentu',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} token',
+		few: '{tokens} tokeny',
+		many: '{tokens} tokenów',
+		other: '{tokens} tokenu',
+	},
 	'knowledge.stores.new_name': 'Nazwa nowego magazynu',
 	'knowledge.stores.kind': 'Rodzaj',
 	'knowledge.stores.kind_leaf': 'Końcowy (przechowuje dokumenty)',
@@ -1235,7 +1251,6 @@ export const pl: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Magazyn routujący nie przechowuje dokumentów: przekazuje zapytanie do magazynów poniżej.',
 	'knowledge.stores.empty': 'Ten magazyn nie ma dokumentów.',
-	'knowledge.stores.doc_counts': '{tokens} tokenów · {chunks} fragmentów',
 	'knowledge.stores.doc_deleted': 'Dokument usunięty z strata_rag.',
 	'knowledge.stores.load_more_error': 'Nie udało się wczytać kolejnych dokumentów: {message}',
 	'knowledge.stores.untitled': 'Dokument bez tytułu',

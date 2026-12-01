@@ -170,7 +170,10 @@ export const enKnowledge = {
 	'knowledge.source.test_truncated': ' · body cut at 256 KB',
 	'knowledge.source.discovered': 'Discovered fields: {fields}',
 	'knowledge.source.no_fields': 'No fields discovered in the sample record.',
-	'knowledge.source.preview': '{rows} rows · columns: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} row · columns: {columns}',
+		other: '{count} rows · columns: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'That looks like a key',
 	'knowledge.source.secret_looks_like_key_body':
 		'Put keys and tokens in the credentials field; these settings are stored in clear.',
@@ -322,7 +325,10 @@ export const enKnowledge = {
 	'knowledge.stores.intro': 'The strata_rag store tree, its documents and a live search preview.',
 	'knowledge.stores.label': 'Stores',
 	'knowledge.stores.tree_empty': 'No stores in strata_rag yet.',
-	'knowledge.stores.chunks_tokens': '{chunks} chunks · {tokens} tokens',
+	// The two size chips are composed by the page, one family per count: a single family cannot
+	// carry two counts, and the values are pre-formatted ("1.2k"), so the form keeps its own name.
+	'knowledge.stores.size_chunks': { one: '{chunks} chunk', other: '{chunks} chunks' },
+	'knowledge.stores.size_tokens': { one: '{tokens} token', other: '{tokens} tokens' },
 	'knowledge.stores.new_name': 'New store name',
 	'knowledge.stores.kind': 'Kind',
 	'knowledge.stores.kind_leaf': 'Leaf (holds documents)',
@@ -350,7 +356,6 @@ export const enKnowledge = {
 	'knowledge.stores.pick': 'Pick a store to see its documents.',
 	'knowledge.stores.router_empty': 'A router holds no documents: it sends a query on to the stores below it.',
 	'knowledge.stores.empty': 'This store has no documents.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} chunks',
 	'knowledge.stores.doc_deleted': 'Document deleted from strata_rag.',
 	'knowledge.stores.load_more_error': 'Could not load more documents: {message}',
 	'knowledge.stores.untitled': 'Untitled document',

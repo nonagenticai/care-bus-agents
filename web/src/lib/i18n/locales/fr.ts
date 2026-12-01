@@ -1030,7 +1030,11 @@ export const fr: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · corps tronqué à 256 Ko',
 	'knowledge.source.discovered': 'Champs découverts : {fields}',
 	'knowledge.source.no_fields': 'Aucun champ découvert dans l’enregistrement d’exemple.',
-	'knowledge.source.preview': '{rows} lignes · colonnes : {columns}',
+	'knowledge.source.preview': {
+		one: '{count} ligne · colonnes : {columns}',
+		many: '{count} lignes · colonnes : {columns}',
+		other: '{count} lignes · colonnes : {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Cela ressemble à une clé',
 	'knowledge.source.secret_looks_like_key_body':
 		'Placez les clés et jetons dans le champ des identifiants ; ces paramètres sont enregistrés en clair.',
@@ -1202,7 +1206,16 @@ export const fr: LocaleCatalog = {
 		'L’arborescence des stockages strata_rag, leurs documents et un aperçu de recherche en direct.',
 	'knowledge.stores.label': 'Stockages',
 	'knowledge.stores.tree_empty': 'Aucun stockage dans strata_rag pour l’instant.',
-	'knowledge.stores.chunks_tokens': '{chunks} chunks · {tokens} tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} fragment',
+		many: '{chunks} fragments',
+		other: '{chunks} fragments',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} jeton',
+		many: '{tokens} jetons',
+		other: '{tokens} jetons',
+	},
 	'knowledge.stores.new_name': 'Nom du nouveau stockage',
 	'knowledge.stores.kind': 'Type',
 	'knowledge.stores.kind_leaf': 'Feuille (contient des documents)',
@@ -1232,7 +1245,6 @@ export const fr: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Un routeur ne contient pas de documents : il transmet la requête aux stockages situés en dessous de lui.',
 	'knowledge.stores.empty': 'Ce stockage ne contient aucun document.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} chunks',
 	'knowledge.stores.doc_deleted': 'Document supprimé de strata_rag.',
 	'knowledge.stores.load_more_error': 'Impossible de charger plus de documents : {message}',
 	'knowledge.stores.untitled': 'Document sans titre',

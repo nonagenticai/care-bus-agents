@@ -1007,7 +1007,10 @@ export const nl: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · inhoud afgekapt op 256 KB',
 	'knowledge.source.discovered': 'Gevonden velden: {fields}',
 	'knowledge.source.no_fields': 'Geen velden gevonden in het voorbeeldrecord.',
-	'knowledge.source.preview': '{rows} rijen · kolommen: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} rij · kolommen: {columns}',
+		other: '{count} rijen · kolommen: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Dat lijkt op een sleutel',
 	'knowledge.source.secret_looks_like_key_body':
 		'Zet sleutels en tokens in het veld Inloggegevens; deze instellingen worden onversleuteld opgeslagen.',
@@ -1165,7 +1168,14 @@ export const nl: LocaleCatalog = {
 	'knowledge.stores.intro': 'De opslagboom van strata_rag, de documenten en een live zoekvoorbeeld.',
 	'knowledge.stores.label': 'Opslagen',
 	'knowledge.stores.tree_empty': 'Nog geen opslagen in strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} chunks · {tokens} tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} chunk',
+		other: '{chunks} chunks',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} token',
+		other: '{tokens} tokens',
+	},
 	'knowledge.stores.new_name': 'Naam van de nieuwe opslag',
 	'knowledge.stores.kind': 'Soort',
 	'knowledge.stores.kind_leaf': 'Blad (bevat documenten)',
@@ -1195,7 +1205,6 @@ export const nl: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Een router bevat geen documenten: hij stuurt een zoekopdracht door naar de opslagen eronder.',
 	'knowledge.stores.empty': 'Deze opslag heeft geen documenten.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} chunks',
 	'knowledge.stores.doc_deleted': 'Document uit strata_rag verwijderd.',
 	'knowledge.stores.load_more_error': 'Kon niet meer documenten laden: {message}',
 	'knowledge.stores.untitled': 'Document zonder titel',

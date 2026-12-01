@@ -6,7 +6,7 @@
 	import { toast } from '$lib/ui/toaster.svelte';
 	import { citation, fmt } from '$lib/format';
 	import { storeTree } from '$lib/sources';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import type { Paged, QueryResult, StoreDocument, StoreInput, StoreNode } from '$lib/api/types';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -175,8 +175,9 @@
 					<span class="chip">{node.kind}</span>
 					<span dir="auto">{node.name}</span>
 					<span class="muted mono">
-						{t('knowledge.stores.chunks_tokens', {
+						{tp('knowledge.stores.size_chunks', node.chunk_count, {
 							chunks: fmt.k(node.chunk_count),
+						})} · {tp('knowledge.stores.size_tokens', node.token_count, {
 							tokens: fmt.k(node.token_count),
 						})}
 					</span>
@@ -304,8 +305,9 @@
 							{docName(d)}{#if d.title && d.source}<span class="cell-sub mono">{d.source}</span>{/if}
 						</span>
 						<span class="muted mono">
-							{t('knowledge.stores.doc_counts', {
+							{tp('knowledge.stores.size_tokens', d.token_count, {
 								tokens: fmt.n(d.token_count),
+							})} · {tp('knowledge.stores.size_chunks', d.chunk_count, {
 								chunks: fmt.n(d.chunk_count),
 							})}
 						</span>
