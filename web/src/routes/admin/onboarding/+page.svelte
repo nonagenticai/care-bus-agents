@@ -11,11 +11,10 @@
 	import { api } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
 	import { ApiError } from '$lib/api/client';
-	import { t } from '$lib/i18n/locale.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import { languageNameOf, t, tp } from '$lib/i18n/locale.svelte';
+	import type { StringKey } from '$lib/i18n/messages';
 	import {
 		FILTERS,
-		LOCALE_NAMES,
 		REMOVAL_STEP_VARIANT,
 		ROW_STATE,
 		SIGNUP_LOCALES,
@@ -371,11 +370,7 @@
 			const r = await api().retrySignup(s.id);
 			const still = stepSummary(r.steps).failed.length;
 			toast(
-				still
-					? still === 1
-						? t('admin.onboarding.toast.retried_one', { count: still })
-						: t('admin.onboarding.toast.retried_many', { count: still })
-					: t('admin.onboarding.toast.retry_done'),
+				still ? tp('admin.onboarding.toast.retried', still) : t('admin.onboarding.toast.retry_done'),
 				still ? 'err' : 'ok',
 			);
 			const next = { ...s, steps: r.steps };
@@ -415,7 +410,7 @@
 		});
 	}
 
-	function removalDone(r: Signup, whatKey: AdminKey) {
+	function removalDone(r: Signup, whatKey: StringKey) {
 		const state = r.removal?.state ?? r.removal_state;
 		const what = t(whatKey);
 		toast(
@@ -437,7 +432,7 @@
 		void load();
 	}
 
-	const label = (s: Signup, action: Action, idle: AdminKey, running: AdminKey) =>
+	const label = (s: Signup, action: Action, idle: StringKey, running: StringKey) =>
 		busy?.id === s.id && busy.action === action ? t(running) : t(idle);
 
 	// ---- invite -----------------------------------------------------------------------------------------------
@@ -480,7 +475,7 @@
 					email: maskEmail(input.email),
 					language: input.locale
 						? t('admin.onboarding.notice.invited_language', {
-								language: LOCALE_NAMES[input.locale],
+								language: languageNameOf(input.locale),
 							})
 						: '',
 					email_note: emailNote(r.steps, t),
@@ -527,7 +522,7 @@
 					<Chip text={st.status} variant={STEP_VARIANT[st.status] ?? 'muted'} />
 					<b>{stepLabel(st.step, t)}</b>
 					{#if st.attempts > 1}<span class="cell-sub">
-							{t('admin.onboarding.attempts', { count: st.attempts })}
+							{tp('admin.onboarding.attempts', st.attempts)}
 						</span>{/if}
 					{#if st.status === 'pending' && st.next_attempt_at}<span class="cell-sub">
 							{t('admin.onboarding.next_try', { when: when(st.next_attempt_at) })}
@@ -553,7 +548,7 @@
 				<Chip text={st.status} variant={REMOVAL_STEP_VARIANT[st.status] ?? 'muted'} />
 				<b>{removalStepLabel(st.step, t)}</b>
 				{#if st.attempts > 1}<span class="cell-sub">
-						{t('admin.onboarding.attempts', { count: st.attempts })}
+						{tp('admin.onboarding.attempts', st.attempts)}
 					</span>{/if}
 				{#if st.code || st.message}
 					<details class="raw">
@@ -1097,7 +1092,7 @@
 			<label for="inv-locale">{t('admin.onboarding.language')}</label>
 			<select id="inv-locale" class="input" bind:value={inv.locale} {...faultAttrs('locale')}>
 				<option value="">{t('admin.onboarding.english_not_told')}</option>
-				{#each SIGNUP_LOCALES as l (l)}<option value={l}>{LOCALE_NAMES[l]} ({l})</option>{/each}
+				{#each SIGNUP_LOCALES as l (l)}<option value={l}>{languageNameOf(l)} ({l})</option>{/each}
 			</select>
 			{#if fieldMsg('locale')}<span class="field-err" id="inv-err-locale">{fieldMsg('locale')}</span>{/if}
 		</div>

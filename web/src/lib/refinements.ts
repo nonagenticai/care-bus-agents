@@ -6,13 +6,13 @@ import type {
 	ReleaseConflict,
 	StoreNode,
 } from './api/types';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /**
@@ -148,7 +148,7 @@ export function actionsFor(row: Pick<SideRow, 'state' | 'conflict'>, canWrite: b
 }
 
 /** The catalog keys of the row actions; the table translates them with `t` at render. */
-export const ACTION_LABEL: Record<RefinementOp, AdminKey> = {
+export const ACTION_LABEL: Record<RefinementOp, StringKey> = {
 	revert: 'jobs_content.refinements.action.revert',
 	rebase: 'jobs_content.refinements.action.rebase',
 	hide: 'jobs_content.refinements.action.hide',
@@ -156,7 +156,7 @@ export const ACTION_LABEL: Record<RefinementOp, AdminKey> = {
 };
 
 /** The catalog keys of the row states; the table translates them with `t` at render. */
-export const STATE_LABEL: Record<RowState, AdminKey> = {
+export const STATE_LABEL: Record<RowState, StringKey> = {
 	base: 'jobs_content.refinements.state.base',
 	override: 'jobs_content.refinements.state.override',
 	extension: 'jobs_content.refinements.state.extension',
@@ -173,7 +173,7 @@ export const SPACE_ROUTING = ['key', 'area', 'request_type', 'procedure'] as con
 /** The catalog keys of the space fields; the editor translates them with `t` at render. */
 export const SPACE_FIELD_LABEL: Record<
 	(typeof SPACE_EDITABLE)[number] | (typeof SPACE_ROUTING)[number],
-	AdminKey
+	StringKey
 > = {
 	label: 'jobs_content.refinements.space.field.label',
 	required: 'jobs_content.refinements.space.field.required',

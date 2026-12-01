@@ -110,8 +110,10 @@ export const enJobsContent = {
 
 	// Research: one run in the drawer
 	'jobs_content.research.detail.not_found': 'This run no longer exists.',
-	'jobs_content.research.detail.poll_stopped':
-		'Stopped following this run after {count} failed reads: {message}',
+	'jobs_content.research.detail.poll_stopped': {
+		one: 'Stopped following this run after {count} failed read: {message}',
+		other: 'Stopped following this run after {count} failed reads: {message}',
+	},
 	'jobs_content.research.detail.cancelled': 'Run cancelled.',
 	'jobs_content.research.detail.cancel_requested_toast': 'Cancel requested; the run stops after its step.',
 	'jobs_content.research.detail.already_finished': 'This run has already finished.',

@@ -1,7 +1,7 @@
 import type { Entry, GroupInfo } from '$lib/api/types';
 import { CATALOGUE, clock, consumerOf, eventOf, producerOf, summary } from '$lib/console/bus';
 import { areaLabel } from '$lib/areas';
-import { t } from '$lib/i18n/locale.svelte';
+import { t, tp } from '$lib/i18n/locale.svelte';
 
 export { areaLabel };
 
@@ -35,7 +35,7 @@ export function agentName(id: string): string {
 export const publisherName = (from: string) => agentName(producerOf(from));
 
 export const groupChipText = (g: GroupInfo) =>
-	t('jobs.buses.group_chip', { agent: agentName(g.name), count: g.pending, lag: g.lag ?? '—' });
+	tp('jobs.buses.group_chip', g.pending, { agent: agentName(g.name), lag: g.lag ?? '—' });
 
 /** One-line view of a bus entry: event, publisher → consumer group, publish time and the payload summary. */
 export function entryLine(e: Entry): {

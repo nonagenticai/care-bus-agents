@@ -1,6 +1,14 @@
 // web/tests/e2e/i18n.spec.ts
 import { expect, test, type Page } from '@playwright/test';
 import { mockApi } from './mock-api';
+import { LOCALES } from '../../src/lib/i18n/locales';
+
+/** The catalog value of `key` in `lang`, with `{count}` filled. */
+function counted(lang: 'pl' | 'ar', key: string, count: number): string {
+	const forms = (LOCALES[lang] as unknown as Record<string, Record<string, string>>)[key]!;
+	const category = new Intl.PluralRules(lang).select(count);
+	return (forms[category] ?? forms.other!).replace('{count}', String(count));
+}
 
 /** The nav is in the sidebar on desktop; on phone it lives in the off-canvas drawer. */
 async function openNav(page: Page) {
@@ -70,4 +78,69 @@ test('a super_admin tenant switch relabels the shell without a reload', async ({
 	await expect(page.locator('nav')).toContainText('Konsola');
 	const stored = await page.evaluate(() => sessionStorage.getItem('carebus-active-tenant'));
 	expect(stored).toBe(B);
+});
+
+test('language pickers name languages in the UI language', async ({ page }) => {
+	await mockApi(page, { tenantSettings: { language: 'pl' } });
+
+	// Admin → Tenant settings: the tenant-wide picker.
+	await page.goto('/admin/tenant');
+	const tenantSelect = page.locator('main select.input').first();
+	await expect(tenantSelect).toBeVisible();
+	await expect(tenantSelect.locator('option[value="en"]')).toHaveText('Angielski');
+	await expect(tenantSelect.locator('option[value="pl"]')).toHaveText('Polski');
+
+	// Admin → job settings: the per-job picker uses the same catalog. The settings tab is the last one.
+	await page.goto('/admin/jobs/customer_care_agent/refinements');
+	await page.getByRole('tab').last().click();
+	const jobSelect = page.locator('select.input:has(option[value="pl"])');
+	await expect(jobSelect).toBeVisible({ timeout: 30_000 });
+	await expect(jobSelect.locator('option[value="en"]')).toHaveText('Angielski');
+	await expect(jobSelect.locator('option[value="pl"]')).toHaveText('Polski');
+});
+
+test('plural forms follow the number in Polish and Arabic', async ({ page }) => {
+	const agent = (id: string, consumers: number) => ({
+		id,
+		name: id,
+		kind: 'worker',
+		group: id,
+		tool: null,
+		consumers,
+		pending: 0,
+		lag: 0,
+		streams: [],
+		status: 'ok',
+		model_routes: [],
+	});
+
+	// Polish: 1 = one, 2 = few, 5 = many, 22 = few, 25 = many.
+	await mockApi(page, {
+		tenantSettings: { language: 'pl' },
+		override: {
+			'/api/agents': {
+				items: [agent('a1', 1), agent('a2', 2), agent('a5', 5), agent('a22', 22), agent('a25', 25)],
+				next: null,
+			},
+		},
+	});
+	await page.goto('/admin/jobs/customer_care_agent/agents');
+	for (const n of [1, 2, 5, 22, 25]) {
+		await expect(page.getByText(counted('pl', 'jobs.agents.consumers', n)).first()).toBeVisible();
+	}
+
+	// Arabic: 0 = zero, 1 = one, 2 = two, 3 = few, 11 = many, 100 = other.
+	await mockApi(page, {
+		tenantSettings: { language: 'ar' },
+		override: {
+			'/api/agents': {
+				items: [0, 1, 2, 3, 11, 100].map((n) => agent(`b${n}`, n)),
+				next: null,
+			},
+		},
+	});
+	await page.goto('/admin/jobs/customer_care_agent/agents');
+	for (const n of [0, 1, 2, 3, 11, 100]) {
+		await expect(page.getByText(counted('ar', 'jobs.agents.consumers', n)).first()).toBeVisible();
+	}
 });

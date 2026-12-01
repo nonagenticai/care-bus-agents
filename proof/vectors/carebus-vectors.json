@@ -18,7 +18,13 @@
     { "text": "marker [1]", "max": 0, "expected": "marker [1]" },
     { "text": "€5 [1] pricing", "max": 1, "expected": "€5 pricing" },
     { "text": "", "max": 3, "expected": "" },
-    { "text": "   ", "max": 3, "expected": "" }
+    { "text": "   ", "max": 3, "expected": "" },
+    { "text": "offset [+1] second", "max": 1, "expected": "offset [+1] second" },
+    { "text": " word[1] ", "max": 1, "expected": "word" },
+    { "text": " word ", "max": 1, "expected": "word" },
+    { "text": "\u0085word ", "max": 1, "expected": "word" },
+    { "text": "　spaced　[1]　", "max": 1, "expected": "spaced" },
+    { "text": "a [1] b", "max": 1, "expected": "a b" }
   ],
   "newlines": [
     { "text": "Care Bus is open source.\\n\\nhttps://example.test [1]", "expected": "Care Bus is open source.\n\nhttps://example.test [1]" },

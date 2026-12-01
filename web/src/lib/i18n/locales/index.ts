@@ -1,5 +1,5 @@
 import type { Language } from '$lib/languages';
-import { en, type AdminKey } from '../en';
+import { en, type LocaleCatalog } from '../en';
 import { ar } from './ar';
 import { de } from './de';
 import { es } from './es';
@@ -12,7 +12,7 @@ import { pl } from './pl';
  * Every supported locale, complete: each translates every English key (compile-enforced per
  * locale). `tIn` still falls back to `en` as a safety net.
  */
-export const LOCALES: Record<Language, Record<AdminKey, string>> = {
+export const LOCALES: Record<Language, LocaleCatalog> = {
 	ar,
 	de,
 	en,

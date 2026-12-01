@@ -1,9 +1,9 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
-	import { LANGUAGE_ENDONYMS, LANGUAGES, languageCode } from '$lib/languages';
+	import { LANGUAGES } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
-	import { setLocale, t } from '$lib/i18n/locale.svelte';
+	import { languageNameOf, setLocale, t } from '$lib/i18n/locale.svelte';
 	import type { TenantSettings } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
@@ -18,9 +18,7 @@
 	let choice = $state<string | null>(null);
 	let busy = $state(false);
 	const selected = $derived(choice ?? current ?? '');
-	const currentLabel = $derived(
-		current ? LANGUAGE_ENDONYMS[languageCode(current)] : t('admin.tenant.english_unset'),
-	);
+	const currentLabel = $derived(current ? languageNameOf(current) : t('admin.tenant.english_unset'));
 
 	async function save() {
 		if (busy || !canWrite) return;
@@ -66,7 +64,7 @@
 			>
 				<option value="">{t('admin.tenant.no_default')}</option>
 				{#each LANGUAGES as code (code)}
-					<option value={code}>{LANGUAGE_ENDONYMS[code]}</option>
+					<option value={code}>{languageNameOf(code)}</option>
 				{/each}
 			</select>
 		</label>

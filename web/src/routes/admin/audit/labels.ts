@@ -1,19 +1,19 @@
 import type { AuditRow } from '$lib/api/types';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /** A translator: `t` from the locale, or the English catalog for tests and non-UI callers. */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** Known actor types: the API value and the catalog key of its label. */
-export const ACTOR_TYPES: [string, AdminKey][] = [
+export const ACTOR_TYPES: [string, StringKey][] = [
 	['human', 'admin.audit.actor.human'],
 	['ai_agent', 'admin.audit.actor.ai_agent'],
 	['system', 'admin.audit.actor.system'],
 ];
 /** Known resource types: the API value and the catalog key of its label. */
-export const RESOURCE_TYPES: [string, AdminKey][] = [
+export const RESOURCE_TYPES: [string, StringKey][] = [
 	['procedure', 'admin.audit.resource.procedure'],
 	['tool', 'admin.audit.resource.tool'],
 	['connector', 'admin.audit.resource.connector'],
@@ -23,9 +23,9 @@ export const RESOURCE_TYPES: [string, AdminKey][] = [
 	['ontology_entity', 'admin.audit.resource.ontology_entity'],
 	['demo', 'admin.audit.resource.demo'],
 ];
-const find = (list: [string, AdminKey][], k: string) => list.find(([x]) => x === k)?.[1] ?? null;
+const find = (list: [string, StringKey][], k: string) => list.find(([x]) => x === k)?.[1] ?? null;
 /** The label of `k`: the catalog's, else the raw value with underscores as spaces (as it always was). */
-const labelOf = (list: [string, AdminKey][], k: string, tr: Translate) => {
+const labelOf = (list: [string, StringKey][], k: string, tr: Translate) => {
 	const key = find(list, k);
 	return key ? tr(key) : k.replaceAll('_', ' ');
 };

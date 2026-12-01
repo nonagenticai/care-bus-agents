@@ -7,19 +7,19 @@
 // see the matter's runs unless a lead made them a member. Lead or admin rename / close / delete and manage members;
 // only a lead attaches stores.
 import { keyMap } from './shapes';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 export type MatterRole = 'lead' | 'member';
 export const MATTER_ROLES: readonly MatterRole[] = ['lead', 'member'];
 /** The catalog keys of the roles; the pages translate them with `t` at render. */
-export const MATTER_ROLE_LABEL: Record<MatterRole, AdminKey> = {
+export const MATTER_ROLE_LABEL: Record<MatterRole, StringKey> = {
 	lead: 'jobs_content.matters.role.lead',
 	member: 'jobs_content.matters.role.member',
 };

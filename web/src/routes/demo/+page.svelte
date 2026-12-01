@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { armedFaults, FAULT_TOOLS, faultToolLabel, TABLES } from './tables';
 	import type { FaultInput, FaultState, ScenarioList } from '$lib/api/types';
@@ -156,8 +156,7 @@
 						() => api().setFault({ tool: faultTool, mode: faultMode, count: faultCount }),
 						faultMode === 'none'
 							? t('console.demo.fault_cleared', { tool: faultToolLabel(faultTool) })
-							: t('console.demo.fault_armed', {
-									count: faultCount,
+							: tp('console.demo.fault_armed', faultCount, {
 									tool: faultToolLabel(faultTool),
 									mode: faultMode,
 								}),

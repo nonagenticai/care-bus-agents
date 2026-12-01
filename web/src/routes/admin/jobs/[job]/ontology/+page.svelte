@@ -14,7 +14,7 @@
 		Scope,
 	} from '$lib/api/types';
 	import { t } from '$lib/i18n/locale.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
@@ -55,12 +55,12 @@
 		},
 	};
 
-	const SCOPE_KEYS: Record<Scope, AdminKey> = {
+	const SCOPE_KEYS: Record<Scope, StringKey> = {
 		generic: 'ontology.scope.generic',
 		industry: 'ontology.scope.industry',
 		industry_dept: 'ontology.scope.industry_dept',
 	};
-	const CARDINALITY_KEYS: Record<Cardinality, AdminKey> = {
+	const CARDINALITY_KEYS: Record<Cardinality, StringKey> = {
 		'1:1': 'ontology.cardinality.one_to_one',
 		'1:n': 'ontology.cardinality.one_to_many',
 		'n:1': 'ontology.cardinality.many_to_one',

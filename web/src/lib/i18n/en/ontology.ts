@@ -270,10 +270,11 @@ export const enOntology = {
 	'procedures.runs_title': 'Resolved cases this version ran in the last 7 days',
 	'procedures.success_title':
 		'Completed or not eligible, out of the runs in the last 7 days; only failed counts as a failure',
-	'procedures.sub.one': 'domain {domain} · updated {date} · {count} reviewer',
-	'procedures.sub.many': 'domain {domain} · updated {date} · {count} reviewers',
-	'procedures.phases.one': 'in {count} phase',
-	'procedures.phases.many': 'in {count} phases',
+	'procedures.sub': {
+		one: 'domain {domain} · updated {date} · {count} reviewer',
+		other: 'domain {domain} · updated {date} · {count} reviewers',
+	},
+	'procedures.phases': { one: 'in {count} phase', other: 'in {count} phases' },
 	'procedures.drawer_default': 'Procedure',
 	'procedures.updated': 'updated {date}',
 	'procedures.field.context_space': 'Context space',

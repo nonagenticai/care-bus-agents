@@ -3,7 +3,7 @@
 	import { app } from '$lib/app.svelte';
 	import type { SourceMapping } from '$lib/api/types';
 	import { mapAllFields, unmappedCount } from '$lib/sources';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	let {
 		rows = $bindable(),
 		options,
@@ -30,9 +30,7 @@
 		rows = r.rows;
 		const rest = r.added - r.matched;
 		note =
-			(r.added === 1
-				? t('knowledge.source.map.added_one', { added: r.added, matched: r.matched })
-				: t('knowledge.source.map.added_many', { added: r.added, matched: r.matched })) +
+			tp('knowledge.source.map.added', r.added, { added: r.added, matched: r.matched }) +
 			(rest ? t('knowledge.source.map.pick_rest', { count: rest }) : '');
 	}
 	function add() {
@@ -114,9 +112,7 @@
 	</button>
 	{#if unmapped > 0}
 		<button type="button" class="btn sm" {disabled} title={why} onclick={mapAll}>
-			{unmapped === 1
-				? t('knowledge.source.map.all_one', { count: unmapped })
-				: t('knowledge.source.map.all_many', { count: unmapped })}
+			{tp('knowledge.source.map.all', unmapped)}
 		</button>
 	{/if}
 	{#if note}<span class="muted" role="status">{note}</span>{/if}

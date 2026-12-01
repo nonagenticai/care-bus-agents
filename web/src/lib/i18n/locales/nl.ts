@@ -1,7 +1,7 @@
-import type { AdminKey } from '../en';
+import type { LocaleCatalog } from '../en';
 
 /** Dutch (nl). Filled by the admin-i18n translation pass. */
-export const nl: Record<AdminKey, string> = {
+export const nl: LocaleCatalog = {
 	// Algemene labels
 	'common.loading': 'Bezig met laden…',
 	'common.save': 'Opslaan',
@@ -87,8 +87,14 @@ export const nl: Record<AdminKey, string> = {
 	'ui.bars.value': 'Waarde',
 	// Gedeelde UI-componenten: Pagination.
 	'ui.pagination.results_pages': 'Resultaatpagina’s',
-	'ui.pagination.results_more': '{count} resultaten op deze pagina · Meer resultaten beschikbaar',
-	'ui.pagination.results_end': '{count} resultaten op deze pagina · Einde van de resultaten',
+	'ui.pagination.results_more': {
+		one: '{count} resultaat op deze pagina · Meer resultaten beschikbaar',
+		other: '{count} resultaten op deze pagina · Meer resultaten beschikbaar',
+	},
+	'ui.pagination.results_end': {
+		one: '{count} resultaat op deze pagina · Einde van de resultaten',
+		other: '{count} resultaten op deze pagina · Einde van de resultaten',
+	},
 	'ui.pagination.newest': 'Nieuwste resultaten',
 	'ui.pagination.newer': 'Nieuwere resultaten',
 	'ui.pagination.older': 'Oudere resultaten',
@@ -175,6 +181,15 @@ export const nl: Record<AdminKey, string> = {
 	'common.write.needs_admin_toast': 'Voor deze actie is de rol tenant_admin nodig.',
 	'common.write.uncertain':
 		'De uitkomst van het opslaan is onzeker: er kwam geen antwoord terug. Laad de pagina opnieuw voordat u het opnieuw probeert; de server heeft de wijziging mogelijk geaccepteerd.',
+	// De taalkiezers: de naam van elke aangeboden taal in de taal van de UI.
+	'ui.language.name.ar': 'Arabisch',
+	'ui.language.name.de': 'Duits',
+	'ui.language.name.en': 'Engels',
+	'ui.language.name.es': 'Spaans',
+	'ui.language.name.fr': 'Frans',
+	'ui.language.name.he': 'Hebreeuws',
+	'ui.language.name.nl': 'Nederlands',
+	'ui.language.name.pl': 'Pools',
 	// De toepassingsschil: navigatie, topbar, de geblokkeerde statussen en de tenantlades.
 	'shell.signing_in': 'Bezig met aanmelden…',
 	'shell.config_missing_title': 'Deze installatie is niet geconfigureerd',
@@ -612,7 +627,7 @@ export const nl: Record<AdminKey, string> = {
 	'admin.onboarding.fault.resume':
 		'Er is niets beslist; opnieuw goedkeuren hervat vanaf de stap die is mislukt.',
 	'admin.onboarding.journal_aria': 'Inrichtingsstappen',
-	'admin.onboarding.attempts': '{count} pogingen',
+	'admin.onboarding.attempts': { one: '{count} poging', other: '{count} pogingen' },
 	'admin.onboarding.next_try': 'volgende poging {when}',
 	'admin.onboarding.error_details': 'Foutdetails',
 	'admin.onboarding.removal_journal_aria': 'Verwijderingsstappen',
@@ -734,8 +749,10 @@ export const nl: Record<AdminKey, string> = {
 	'admin.onboarding.toast.approved': 'Aanmelding goedgekeurd.',
 	'admin.onboarding.toast.rejected': 'Aanmelding afgewezen.',
 	'admin.onboarding.toast.invited': 'Uitnodiging verstuurd.',
-	'admin.onboarding.toast.retried_one': 'Opnieuw geprobeerd; nog {count} stap mislukt.',
-	'admin.onboarding.toast.retried_many': 'Opnieuw geprobeerd; nog {count} stappen mislukken.',
+	'admin.onboarding.toast.retried': {
+		one: 'Opnieuw geprobeerd; nog {count} stap mislukt.',
+		other: 'Opnieuw geprobeerd; nog {count} stappen mislukken.',
+	},
 	'admin.onboarding.toast.retry_done': 'Mislukte stappen worden opnieuw uitgevoerd.',
 	'admin.onboarding.removal.what': 'Verwijdering',
 	'admin.onboarding.removal.retried_what': 'Verwijdering opnieuw geprobeerd',
@@ -836,13 +853,17 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.run.unsupported': 'Nog niet ondersteund door strata_ingest',
 
 	// Samenvattingen van taken (childrenSummary / replaceSummary)
-	'knowledge.summary.pages_one': '{count} pagina',
-	'knowledge.summary.pages_many': '{count} pagina’s',
-	'knowledge.summary.replaced_one': 'Verving {count} ouder document',
-	'knowledge.summary.replaced_many': 'Verving {count} oudere documenten',
-	'knowledge.summary.kept': '{count} ongewijzigd behouden',
-	'knowledge.summary.gone': '{count} al verdwenen',
-	'knowledge.summary.failed': '{count} niet verwijderd (opnieuw geprobeerd bij de volgende voltooide run)',
+	'knowledge.summary.pages': { one: '{count} pagina', other: '{count} pagina’s' },
+	'knowledge.summary.replaced': {
+		one: 'Verving {count} ouder document',
+		other: 'Verving {count} oudere documenten',
+	},
+	'knowledge.summary.kept': { one: '{count} ongewijzigd behouden', other: '{count} ongewijzigd behouden' },
+	'knowledge.summary.gone': { one: '{count} al verdwenen', other: '{count} al verdwenen' },
+	'knowledge.summary.failed': {
+		one: '{count} niet verwijderd (opnieuw geprobeerd bij de volgende voltooide run)',
+		other: '{count} niet verwijderd (opnieuw geprobeerd bij de volgende voltooide run)',
+	},
 
 	// Bronnen: de lijstpagina (routes/admin/jobs/[job]/knowledge)
 	'knowledge.sources.title': 'Bronnen',
@@ -876,8 +897,7 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.source.mode.sitemap_hint': 'Lees de pagina’s die een sitemap.xml vermeldt',
 
 	// Bronnen: validatie- en uitkomstmeldingen (sources.ts)
-	'knowledge.source.documents_one': '{count} document',
-	'knowledge.source.documents_many': '{count} documenten',
+	'knowledge.source.documents': { one: '{count} document', other: '{count} documenten' },
 	'knowledge.source.deleted_with': 'Bron verwijderd, inclusief {documents}.',
 	'knowledge.source.deleted_kept': 'Bron verwijderd. {documents} behouden in strata_rag.',
 	'knowledge.source.resync_started': 'Hersynchronisatie gestart.',
@@ -998,10 +1018,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.source.delete_button': 'Bron verwijderen',
 
 	// Bronnen: de toewijzingseditor
-	'knowledge.source.map.added_one':
-		'{added} rij toegevoegd; {matched} kwamen op naam overeen met een ontologie-attribuut.',
-	'knowledge.source.map.added_many':
-		'{added} rijen toegevoegd; {matched} kwamen op naam overeen met een ontologie-attribuut.',
+	'knowledge.source.map.added': {
+		one: '{added} rij toegevoegd; {matched} op naam gekoppeld aan een ontologie-attribuut.',
+		other: '{added} rijen toegevoegd; {matched} op naam gekoppeld aan een ontologie-attribuut.',
+	},
 	'knowledge.source.map.pick_rest': ' Kies een attribuut voor de overige {count}, of verwijder ze.',
 	'knowledge.source.map.row_no_attrs':
 		'Rij toegevoegd, maar er zijn nog geen ontologie-attributen om die aan te koppelen.',
@@ -1017,8 +1037,7 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.source.map.empty_hint':
 		' Test de verbinding (of bekijk de kolommen) om de bronvelden te vinden.',
 	'knowledge.source.map.add': 'Toewijzing toevoegen',
-	'knowledge.source.map.all_one': 'Alle {count} veld koppelen',
-	'knowledge.source.map.all_many': 'Alle {count} velden koppelen',
+	'knowledge.source.map.all': { one: 'Alle {count} veld koppelen', other: 'Alle {count} velden koppelen' },
 
 	// Bronnen: rungeschiedenis
 	'knowledge.source.runs.title': 'Runs',
@@ -1030,8 +1049,14 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.source.runs.not_synced': 'Nog niet gesynchroniseerd.',
 	'knowledge.source.runs.col_documents': 'Documenten',
 	'knowledge.source.runs.stale': 'strata_ingest is niet bereikbaar; deze status kan achterlopen',
-	'knowledge.source.runs.page_more': '{count} runs op deze pagina · meer beschikbaar',
-	'knowledge.source.runs.page_end': '{count} runs op deze pagina · einde',
+	'knowledge.source.runs.page_more': {
+		one: '{count} run op deze pagina · meer beschikbaar',
+		other: '{count} runs op deze pagina · meer beschikbaar',
+	},
+	'knowledge.source.runs.page_end': {
+		one: '{count} run op deze pagina · einde',
+		other: '{count} runs op deze pagina · einde',
+	},
 	'knowledge.source.runs.blocked_running': 'Er loopt nog een run',
 	'knowledge.source.runs.blocked_disabled': 'Schakel eerst de bron in',
 	'knowledge.source.runs.blocked_files': 'Kies de bestanden voor de ingestie',
@@ -1041,7 +1066,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.jobs.intro':
 		'Wat strata_ingest met elke bron heeft gedaan: stappen, aanbieders, modellen en kosten.',
 	'knowledge.jobs.empty': 'Geen ingestietaken die overeenkomen.',
-	'knowledge.jobs.newest': 'De {count} nieuwste taken worden getoond.',
+	'knowledge.jobs.newest': {
+		one: 'De {count} nieuwste taak wordt getoond.',
+		other: 'De {count} nieuwste taken worden getoond.',
+	},
 	'knowledge.jobs.polling': 'Taken die lopen: deze lijst wordt elke {seconds} seconden vernieuwd.',
 	'knowledge.jobs.search_label': 'Ingestietaken zoeken',
 	'knowledge.jobs.search_placeholder': 'Zoek op taak, bron of status',
@@ -1050,7 +1078,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.jobs.col_source': 'Bron',
 	'knowledge.jobs.col_steps': 'Stappen',
 	'knowledge.jobs.col_cost': 'Kosten',
-	'knowledge.jobs.drawer_summary': ' · {count} documenten · totaal {cost}',
+	'knowledge.jobs.drawer_summary': {
+		one: ' · {count} document · totaal {cost}',
+		other: ' · {count} documenten · totaal {cost}',
+	},
 	'knowledge.jobs.page_jobs': 'Paginataken: {summary}',
 	'knowledge.jobs.page_job_lead': 'Een paginataak van crawl ',
 	'knowledge.jobs.page_job_tail': ': deze wordt alleen samen met de bovenliggende crawl verwijderd.',
@@ -1073,11 +1104,15 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.jobs.delete_title': 'Deze taak verwijderen?',
 	'knowledge.jobs.delete_body_lead':
 		'Het record en de klaargezette bestanden in strata_ingest worden verwijderd',
-	'knowledge.jobs.delete_body_page_jobs': ', samen met de {count} paginataken',
-	'knowledge.jobs.delete_body_docs_one':
-		'. Het {count} document dat deze taak heeft opgeleverd blijft in de kennisopslag: verwijder het onder Opslag als het ook weg moet.',
-	'knowledge.jobs.delete_body_docs_many':
-		'. De {count} documenten die deze taak heeft opgeleverd blijven in de kennisopslag: verwijder ze onder Opslag als ze ook weg moeten.',
+	'knowledge.jobs.delete_body_page_jobs': {
+		one: ', samen met de {count} paginataak',
+		other: ', samen met de {count} paginataken',
+	},
+	'knowledge.jobs.delete_body_docs': {
+		one: '. Het {count} document dat deze taak heeft opgeleverd blijft in de kennisopslag: verwijder het onder Opslag als het ook weg moet.',
+		other:
+			'. De {count} documenten die deze taak heeft opgeleverd blijven in de kennisopslag: verwijder ze onder Opslag als ze ook weg moeten.',
+	},
 	'knowledge.jobs.not_deleted': 'Niet verwijderd: {reason}',
 	'knowledge.jobs.open_parent': 'De bovenliggende crawl openen',
 	'knowledge.jobs.delete_job': 'Taak verwijderen',
@@ -1097,8 +1132,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.jobs.cancelling_toast': 'Wordt geannuleerd: de stap die nog loopt, wordt eerst afgerond.',
 	'knowledge.jobs.job_cancelled': 'Taak geannuleerd.',
 	'knowledge.jobs.deleting_toast': 'Verwijderen… strata_ingest rondt dit op de achtergrond af.',
-	'knowledge.jobs.deleted_docs_one': 'Taak verwijderd. Het {count} document blijft in de kennisopslag.',
-	'knowledge.jobs.deleted_docs_many': 'Taak verwijderd. De {count} documenten blijven in de kennisopslag.',
+	'knowledge.jobs.deleted_docs': {
+		one: 'Taak verwijderd. Het {count} document blijft in de kennisopslag.',
+		other: 'Taak verwijderd. De {count} documenten blijven in de kennisopslag.',
+	},
 	'knowledge.jobs.job_deleted': 'Taak verwijderd.',
 	'knowledge.jobs.delete_not_finished': 'Verwijderen is niet afgerond',
 	'knowledge.jobs.delete_stopped': 'Het verwijderen is gestopt: de taak is {status}.',
@@ -1222,8 +1259,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.eval.question_saved': 'Vraag opgeslagen.',
 	'knowledge.eval.question_added': 'Vraag toegevoegd.',
 	'knowledge.eval.question_deleted': 'Vraag verwijderd. Eerdere runs behouden hem.',
-	'knowledge.eval.imported_one': '{added} vraag geïmporteerd; de tenant heeft er nu {total}.',
-	'knowledge.eval.imported_many': '{added} vragen geïmporteerd; de tenant heeft er nu {total}.',
+	'knowledge.eval.imported': {
+		one: '{added} vraag geïmporteerd; de tenant heeft er nu {total}.',
+		other: '{added} vragen geïmporteerd; de tenant heeft er nu {total}.',
+	},
 
 	// RAG-evaluatie: een evaluatie uitvoeren
 	'knowledge.eval.run_card': 'Evaluatie uitvoeren',
@@ -1244,7 +1283,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.eval.running':
 		'Bezig {progress}. strata_rag beoordeelt de evaluatie op de achtergrond (laya en hybrid roepen laya aan voor elke vraag), dus u kunt deze pagina verlaten en later terugkomen; de run blijft in de lijst staan.',
 	'knowledge.eval.poll_gone': 'Deze run bestaat niet meer.',
-	'knowledge.eval.poll_lost': 'Deze run is na {count} mislukte leespogingen uit het oog verloren: {message}',
+	'knowledge.eval.poll_lost': {
+		one: 'Deze run is na {count} mislukte leespoging uit het oog verloren: {message}',
+		other: 'Deze run is na {count} mislukte leespogingen uit het oog verloren: {message}',
+	},
 	'knowledge.eval.failed_toast': 'Evaluatie mislukt: {message}',
 	'knowledge.eval.no_reason': 'strata_rag gaf geen reden',
 	'knowledge.eval.finished_toast': 'Evaluatie voltooid: {verdict}.',
@@ -1264,7 +1306,10 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.eval.compare_run_aria': 'Run {when} vergelijken',
 	'knowledge.eval.open': 'Openen',
 	'knowledge.eval.run_title': 'Run {when}',
-	'knowledge.eval.run_detail_sub': '{store} · {count} vragen · beam {beam} · min. score {min_score}',
+	'knowledge.eval.run_detail_sub': {
+		one: '{store} · {count} vraag · beam {beam} · min. score {min_score}',
+		other: '{store} · {count} vragen · beam {beam} · min. score {min_score}',
+	},
 	'knowledge.eval.run_detail_took': ' · duurde {seconds} s',
 	'knowledge.eval.scoring_progress':
 		'Bezig met beoordelen {progress}. De resultaten verschijnen hier zodra het klaar is.',
@@ -1313,10 +1358,8 @@ export const nl: Record<AdminKey, string> = {
 	'knowledge.eval.chip.failed': 'mislukt',
 	'knowledge.eval.expectation.document': 'document “{name}”',
 	'knowledge.eval.expectation.text': 'tekst “{text}”',
-	'knowledge.eval.expectation.document_id_one': '{count} document-id',
-	'knowledge.eval.expectation.document_id_many': '{count} document-id’s',
-	'knowledge.eval.expectation.chunk_id_one': '{count} chunk-id',
-	'knowledge.eval.expectation.chunk_id_many': '{count} chunk-id’s',
+	'knowledge.eval.expectation.document_id': { one: '{count} document-id', other: '{count} document-id’s' },
+	'knowledge.eval.expectation.chunk_id': { one: '{count} chunk-id', other: '{count} chunk-id’s' },
 	'knowledge.eval.form.question_required': 'Schrijf de vraag op.',
 	'knowledge.eval.form.expectation_required':
 		'Geef minstens één verwachting: een document, een tekst, document-id’s of chunk-id’s.',
@@ -1343,8 +1386,7 @@ export const nl: Record<AdminKey, string> = {
 	'jobs.agents.empty': 'Nog geen agenten. Start de agentdiensten en klik op Vernieuwen.',
 	'jobs.agents.no_model': 'geen model',
 	'jobs.agents.reads': 'Leest',
-	'jobs.agents.consumers_one': '1 consumer',
-	'jobs.agents.consumers_many': '{count} consumers',
+	'jobs.agents.consumers': { one: '{count} consumer', other: '{count} consumers' },
 	'jobs.agents.pending_word': 'wachtend',
 	'jobs.agents.lag_word': 'achterstand',
 	'jobs.agents.id': 'Id',
@@ -1524,11 +1566,13 @@ export const nl: Record<AdminKey, string> = {
 	'jobs.buses.col.pending': 'Wachtend',
 	'jobs.buses.col.lag': 'Achterstand',
 	'jobs.buses.col.last_delivered': 'Laatst afgeleverd',
+	'jobs.buses.claim_result': {
+		one: '{count} vastgelopen entry voor {agent} overgenomen.',
+		other: '{count} vastgelopen entries voor {agent} overgenomen.',
+	},
 	'jobs.buses.claim': 'Vastgelopen overnemen',
 	'jobs.buses.claim_title': 'Draag entries die 30 s of langer inactief zijn over aan een andere consumer',
 	'jobs.buses.claim_none': 'Niets over te nemen voor {agent}: geen entry is 30 s of langer inactief geweest.',
-	'jobs.buses.claim_one': '{count} vastgelopen entry voor {agent} overgenomen.',
-	'jobs.buses.claim_many': '{count} vastgelopen entries voor {agent} overgenomen.',
 	'jobs.buses.recent_entries': 'Recente entries',
 	'jobs.buses.empty_entries': 'Geen entries op deze stream.',
 	'jobs.buses.stream.customer': '{area} · klantbus',
@@ -1536,7 +1580,10 @@ export const nl: Record<AdminKey, string> = {
 	'jobs.buses.stream.work': '{area} · werk voor {tool}',
 	'jobs.buses.stream.tool': 'toolaanroepen van {tool}',
 	'jobs.buses.stream.dead': 'Dead letters',
-	'jobs.buses.group_chip': '{agent} · {count} wachtend · achterstand {lag}',
+	'jobs.buses.group_chip': {
+		one: '{agent} · {count} wachtend · achterstand {lag}',
+		other: '{agent} · {count} wachtend · achterstand {lag}',
+	},
 	'jobs.buses.recorder': 'Recorder van de zaakgeschiedenis',
 	'jobs.buses.replay_not_dead': 'Geen dead letter: er is geen stream om naar terug te spelen',
 	'jobs.buses.claim_nothing': 'Er is niets wachtend in deze groep',
@@ -1569,7 +1616,7 @@ export const nl: Record<AdminKey, string> = {
 		'Geen versie vastgelegd voor deze zaak; dit is de procedure die de contextruimte ervan draait',
 	'jobs.cases.from_context_space': 'uit contextruimte',
 	'jobs.cases.procedure_derived': '{procedure} (uit contextruimte; versie niet vastgelegd)',
-	'jobs.cases.retry_suffix': ' (+{count} nieuwe poging)',
+	'jobs.cases.retry_suffix': { one: ' (+{count} nieuwe poging)', other: ' (+{count} nieuwe pogingen)' },
 	'jobs.cases.back': '← Zaken',
 	'jobs.cases.show_summary': 'Samenvatting tonen',
 	'jobs.cases.focus_trace': 'Trace focussen',
@@ -1583,15 +1630,16 @@ export const nl: Record<AdminKey, string> = {
 	'jobs.cases.started': 'Gestart',
 	'jobs.cases.resolved': 'Opgelost',
 	'jobs.cases.answer': 'Antwoord',
-	'jobs.cases.cited_one': '{count} bron geciteerd',
-	'jobs.cases.cited_many': '{count} bronnen geciteerd',
+	'jobs.cases.cited': { one: '{count} bron geciteerd', other: '{count} bronnen geciteerd' },
 	'jobs.cases.no_grounding': 'geen onderbouwing',
 	'jobs.cases.not_recorded': 'niet vastgelegd voor dit aanvraagtype',
 	'jobs.cases.no_answer':
 		'Deze zaak heeft geen opgeslagen antwoord — alleen aanvraagtypes die er een opleveren (de website-FAQ, de assistent) leggen het vast in hun feiten.',
 	'jobs.cases.trace_title': 'Trace over de bussen',
-	'jobs.cases.events_one': '{count} gebeurtenis vastgelegd voor deze zaak',
-	'jobs.cases.events_many': '{count} gebeurtenissen vastgelegd voor deze zaak',
+	'jobs.cases.events': {
+		one: '{count} gebeurtenis vastgelegd voor deze zaak',
+		other: '{count} gebeurtenissen vastgelegd voor deze zaak',
+	},
 	'jobs.cases.lane.customer': 'customer-bus',
 	'jobs.cases.lane.worker': 'worker-bus',
 	'jobs.cases.lane.tool': 'tool-bus',
@@ -1616,7 +1664,10 @@ export const nl: Record<AdminKey, string> = {
 	'jobs.tasks.empty_all':
 		'Nog geen taken. Een taak verschijnt wanneer een tool een persoon nodig heeft om iets te beantwoorden of goed te keuren.',
 	'jobs.tasks.list_gone': 'De takenlijst is niet meer beschikbaar.',
-	'jobs.tasks.stopped_refreshing': 'Vernieuwen gestopt na {count} mislukte leespogingen: {message}',
+	'jobs.tasks.stopped_refreshing': {
+		one: 'Vernieuwen gestopt na {count} mislukte leespoging: {message}',
+		other: 'Vernieuwen gestopt na {count} mislukte leespogingen: {message}',
+	},
 	'jobs.tasks.task_aria': 'Taak {tool}',
 	'jobs.tasks.cancel_requested': 'annulering aangevraagd',
 	'jobs.tasks.created': 'Aangemaakt {when}',
@@ -1773,8 +1824,10 @@ export const nl: Record<AdminKey, string> = {
 
 	// Onderzoek: één run in het detailpaneel
 	'jobs_content.research.detail.not_found': 'Deze run bestaat niet meer.',
-	'jobs_content.research.detail.poll_stopped':
-		'Het volgen van deze run is gestopt na {count} mislukte leespogingen: {message}',
+	'jobs_content.research.detail.poll_stopped': {
+		one: 'Het volgen van deze run is gestopt na {count} mislukte leespoging: {message}',
+		other: 'Het volgen van deze run is gestopt na {count} mislukte leespogingen: {message}',
+	},
 	'jobs_content.research.detail.cancelled': 'Run geannuleerd.',
 	'jobs_content.research.detail.cancel_requested_toast': 'Annulering aangevraagd; de run stopt na zijn stap.',
 	'jobs_content.research.detail.already_finished': 'Deze run is al afgerond.',
@@ -2367,10 +2420,11 @@ export const nl: Record<AdminKey, string> = {
 	'procedures.runs_title': 'Opgeloste zaken die deze versie de afgelopen 7 dagen heeft uitgevoerd',
 	'procedures.success_title':
 		'Voltooid of niet in aanmerking, van de runs van de afgelopen 7 dagen; alleen mislukt telt als mislukking',
-	'procedures.sub.one': 'domein {domain} · bijgewerkt {date} · {count} beoordelaar',
-	'procedures.sub.many': 'domein {domain} · bijgewerkt {date} · {count} beoordelaars',
-	'procedures.phases.one': 'in {count} fase',
-	'procedures.phases.many': 'in {count} fasen',
+	'procedures.sub': {
+		one: 'domein {domain} · bijgewerkt {date} · {count} beoordelaar',
+		other: 'domein {domain} · bijgewerkt {date} · {count} beoordelaars',
+	},
+	'procedures.phases': { one: 'in {count} fase', other: 'in {count} fasen' },
 	'procedures.drawer_default': 'Procedure',
 	'procedures.updated': 'bijgewerkt {date}',
 	'procedures.field.context_space': 'Contextruimte',
@@ -2603,8 +2657,10 @@ export const nl: Record<AdminKey, string> = {
 	'console.bus.pending': 'wachtend',
 	'console.bus.acked': 'bevestigd',
 	'console.bus.no_events': 'Geen gebeurtenissen voor zaak {caseId} in deze baan.',
-	'console.bus.new_event': '{count} nieuwe gebeurtenis ↓',
-	'console.bus.new_events': '{count} nieuwe gebeurtenissen ↓',
+	'console.bus.new_event': {
+		one: '{count} nieuwe gebeurtenis ↓',
+		other: '{count} nieuwe gebeurtenissen ↓',
+	},
 	'console.bus.ack_acked_title': 'Met XACK bevestigd door {group}',
 	'console.bus.ack_pending_title': 'In {group}: nog niet bevestigd',
 	'console.direction.forward': 'voorwaarts',
@@ -2681,7 +2737,10 @@ export const nl: Record<AdminKey, string> = {
 	'console.demo.count': 'Aantal',
 	'console.demo.apply': 'Toepassen',
 	'console.demo.fault_cleared': 'Fouten voor {tool} gewist.',
-	'console.demo.fault_armed': 'Volgende {count} {tool}-aanroep(en): {mode}.',
+	'console.demo.fault_armed': {
+		one: 'Volgende {count} {tool}-aanroep: {mode}.',
+		other: 'Volgende {count} {tool}-aanroepen: {mode}.',
+	},
 	'console.demo.armed_left': '{mode} × {remaining} over',
 	'console.demo.no_faults': 'Geen fouten klaargezet.',
 	'console.demo.reset.title': 'Alle demogegevens terugzetten',

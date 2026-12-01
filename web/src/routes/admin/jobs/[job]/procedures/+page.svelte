@@ -20,7 +20,7 @@
 		type FormField,
 	} from './view';
 	import { ApiError } from '$lib/api/client';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import type {
 		ContextSpace,
 		Paged,
@@ -300,17 +300,7 @@
 						<tr tabindex="0" onclick={() => show(p)} onkeydown={(e) => e.key === 'Enter' && show(p)}>
 							<td data-label={t('procedures.col.procedure')}>
 								<span class="cell-title mono" dir="auto">{p.name}</span><span class="cell-sub">
-									{p.reviewers.length === 1
-										? t('procedures.sub.one', {
-												domain: p.domain,
-												date: day(p.updated_at),
-												count: p.reviewers.length,
-											})
-										: t('procedures.sub.many', {
-												domain: p.domain,
-												date: day(p.updated_at),
-												count: p.reviewers.length,
-											})}
+									{tp('procedures.sub', p.reviewers.length, { domain: p.domain, date: day(p.updated_at) })}
 								</span>
 							</td>
 							<td class="mono" data-label={t('procedures.col.version')}>{p.version}</td>
@@ -319,9 +309,7 @@
 							<td class="r" data-label={t('procedures.col.steps')}>
 								{sum.steps}{#if sum.phases}
 									<span class="muted">
-										{sum.phases === 1
-											? t('procedures.phases.one', { count: sum.phases })
-											: t('procedures.phases.many', { count: sum.phases })}
+										{tp('procedures.phases', sum.phases)}
 									</span>{/if}
 							</td>
 							<td class="r mono" data-label={t('procedures.col.runs')}>{p.runs_7d}</td>

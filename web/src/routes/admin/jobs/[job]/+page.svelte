@@ -6,7 +6,7 @@
 	import { fmt } from '$lib/format';
 	import { kpiDelta, overviewKpis, type KpiView } from './analytics/series';
 	import { t } from '$lib/i18n/locale.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import type { Overview } from '$lib/api/types';
 	import Kpi from '$lib/ui/Kpi.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -26,12 +26,12 @@
 				: k.unit === 'ms'
 					? fmt.ms(k.value)
 					: fmt.n(k.value);
-	const HEALTH_LABEL: Record<'ok' | 'down' | 'unconfigured', AdminKey> = {
+	const HEALTH_LABEL: Record<'ok' | 'down' | 'unconfigured', StringKey> = {
 		ok: 'jobs_content.dashboard.health.ok',
 		down: 'jobs_content.dashboard.health.down',
 		unconfigured: 'jobs_content.dashboard.health.unconfigured',
 	};
-	const SEVERITY_LABEL: Record<'err' | 'warn', AdminKey> = {
+	const SEVERITY_LABEL: Record<'err' | 'warn', StringKey> = {
 		err: 'jobs_content.dashboard.severity.err',
 		warn: 'jobs_content.dashboard.severity.warn',
 	};

@@ -23,8 +23,8 @@
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import { agentName, caseAnswer, caseProcedure, spaceLabels, traceRows } from '../lanes';
 	import type { BusEvent, CaseDetail, ContextSpace, Outcome, Paged } from '$lib/api/types';
-	import type { AdminKey } from '$lib/i18n/messages';
-	import { t } from '$lib/i18n/locale.svelte';
+	import type { StringKey } from '$lib/i18n/messages';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 
 	const job = $derived(page.params.job ?? '');
 	const id = $derived(page.params.id ?? '');
@@ -58,7 +58,7 @@
 
 	const when = (iso: string | null) => (iso ? iso.replace('T', ' ').slice(0, 19) : '—');
 	/** outcomeLabel builds its text in lanes.ts; map the raw outcome to its catalog key at render. */
-	const OUTCOME_LABEL: Record<Outcome, AdminKey> = {
+	const OUTCOME_LABEL: Record<Outcome, StringKey> = {
 		completed: 'jobs.cases.outcome.completed',
 		not_eligible: 'jobs.cases.outcome.not_eligible',
 		failed: 'jobs.cases.outcome.failed',
@@ -68,7 +68,7 @@
 		const key = OUTCOME_LABEL[o];
 		return key ? t(key) : o;
 	};
-	const LANE: Record<string, AdminKey> = {
+	const LANE: Record<string, StringKey> = {
 		customer: 'jobs.cases.lane.customer',
 		worker: 'jobs.cases.lane.worker',
 		tool: 'jobs.cases.lane.tool',
@@ -135,7 +135,7 @@
 							[t('jobs.cases.conversation'), c.conversation_id ?? '—'],
 							[
 								t('jobs.cases.col.work_items'),
-								`${c.work_items}${c.retries ? t('jobs.cases.retry_suffix', { count: c.retries }) : ''}`,
+								`${c.work_items}${c.retries ? tp('jobs.cases.retry_suffix', c.retries) : ''}`,
 							],
 							[t('jobs.cases.total_time'), fmt.ms(c.duration_ms)],
 							[t('jobs.cases.started'), when(c.started_at)],
@@ -147,11 +147,7 @@
 					<summary>
 						{t('jobs.cases.answer')}
 						{#if answer}<span class="hint">
-								{answer.cited
-									? answer.cited === 1
-										? t('jobs.cases.cited_one', { count: answer.cited })
-										: t('jobs.cases.cited_many', { count: answer.cited })
-									: t('jobs.cases.no_grounding')}
+								{answer.cited ? tp('jobs.cases.cited', answer.cited) : t('jobs.cases.no_grounding')}
 							</span>{:else}<span class="hint">{t('jobs.cases.not_recorded')}</span>{/if}
 					</summary>
 					{#if answer}
@@ -169,9 +165,7 @@
 					<div>
 						<h2>{t('jobs.cases.trace_title')}</h2>
 						<p>
-							{rows.length === 1
-								? t('jobs.cases.events_one', { count: rows.length })
-								: t('jobs.cases.events_many', { count: rows.length })}
+							{tp('jobs.cases.events', rows.length)}
 						</p>
 					</div>
 				</header>

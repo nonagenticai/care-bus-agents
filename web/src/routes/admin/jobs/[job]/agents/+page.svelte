@@ -3,8 +3,8 @@
 	import { api } from '$lib/app.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import type { AgentKind, AgentView, Paged } from '$lib/api/types';
-	import type { AdminKey } from '$lib/i18n/messages';
-	import { t } from '$lib/i18n/locale.svelte';
+	import type { StringKey } from '$lib/i18n/messages';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
@@ -17,13 +17,13 @@
 	agents.refresh();
 	let sel = $state<AgentView | null>(null);
 	let open = $state(false);
-	const GROUPS: [AgentKind, AdminKey][] = [
+	const GROUPS: [AgentKind, StringKey][] = [
 		['front', 'jobs.agents.group.front'],
 		['coordination', 'jobs.agents.group.coordination'],
 		['worker', 'jobs.agents.group.worker'],
 		['bridge', 'jobs.agents.group.bridge'],
 	];
-	const KIND: Record<AgentKind, AdminKey> = {
+	const KIND: Record<AgentKind, StringKey> = {
 		front: 'jobs.agents.kind.front',
 		coordination: 'jobs.agents.kind.coordination',
 		worker: 'jobs.agents.kind.worker',
@@ -38,7 +38,7 @@
 					? 'tool'
 					: 'muted';
 	// AgentView.status: idle = no consumer in its group yet; warn = lag > 20 or pending > 10 (plan 05 routes::agents)
-	const LABEL: Record<AgentView['status'], AdminKey> = {
+	const LABEL: Record<AgentView['status'], StringKey> = {
 		idle: 'jobs.agents.status.idle',
 		ok: 'jobs.agents.status.ok',
 		warn: 'jobs.agents.status.warn',
@@ -96,9 +96,7 @@
 								</span>
 							{/if}
 							<span class="muted">
-								{a.consumers === 1
-									? t('jobs.agents.consumers_one')
-									: t('jobs.agents.consumers_many', { count: a.consumers })} ·
+								{tp('jobs.agents.consumers', a.consumers)} ·
 								<b class:warn-num={a.status === 'warn'}>{a.pending}</b>
 								{t('jobs.agents.pending_word')} · {t('jobs.agents.lag_word')}
 								<b class:warn-num={a.status === 'warn'}>{a.lag}</b>

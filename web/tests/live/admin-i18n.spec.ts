@@ -4,6 +4,10 @@
  * the English default. Host-run like admin-case.spec.ts: the super-admin
  * password never enters a pod that executes LLM-generated test code.
  *
+ * The super admin has no tenant of their own, so the active tenant is seeded in
+ * sessionStorage before bootstrap — the same mechanism admin-case.spec.ts uses.
+ * Without it the app shows the tenant chooser and there is no admin shell to check.
+ *
  * Skips (not fails) without CAREBUS_FRTEST_PASSWORD, so CI never needs it.
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -26,18 +30,6 @@ async function login(page: Page) {
 	await expect(page.locator('a[href*="/admin/"]').first()).toBeVisible({ timeout: 90_000 });
 }
 
-/** Act in the demo tenant through the shipped picker (the tenant button opens it). */
-async function actInDemoTenant(page: Page) {
-	const tenantButton = page.locator('.who button.btn.sm').first();
-	await tenantButton.click();
-	const id = page.getByPlaceholder(/tenant uuid/i);
-	await id.fill(DEMO_TENANT);
-	await page.getByRole('button', { name: /^Act in tenant$/i }).click();
-	await expect(page.locator('.who button.btn.sm').first()).toContainText(/fr-test e2e/i, {
-		timeout: 60_000,
-	});
-}
-
 /** The tenant settings page's one select + its primary Save (labels translate with the UI). */
 async function setTenantLanguage(page: Page, value: string) {
 	await page.goto('/admin/tenant');
@@ -49,8 +41,15 @@ async function setTenantLanguage(page: Page, value: string) {
 }
 
 test('the demo tenant admin UI follows pl and ar and returns to English', async ({ page }) => {
+	// The super admin has no tenant; seed the demo tenant so bootstrapScope does not stop at the chooser.
+	await page.addInitScript((tenant) => {
+		sessionStorage.setItem('carebus-active-tenant', tenant);
+	}, DEMO_TENANT);
+
 	await login(page);
-	await actInDemoTenant(page);
+	await expect(page.locator('.who button.btn.sm').first()).toContainText(/fr-test e2e/i, {
+		timeout: 60_000,
+	});
 
 	try {
 		await setTenantLanguage(page, 'pl');
@@ -58,6 +57,18 @@ test('the demo tenant admin UI follows pl and ar and returns to English', async 
 		await expect(page.locator('nav')).toContainText('Konsola', { timeout: 60_000 });
 		await page.goto(`/admin/jobs/${JOB}`);
 		await expect(page.locator('main')).toContainText('Pulpit', { timeout: 60_000 });
+
+		// The picker names languages in the UI language once the tenant is Polish.
+		await page.goto('/admin/tenant');
+		await expect(page.locator('main select.input option[value="en"]')).toHaveText('Angielski', {
+			timeout: 60_000,
+		});
+
+		// A counting surface renders the Polish form of the family (and no English "(s)" hack): the
+		// agents page shows "{count} consumer" through tp.
+		await page.goto(`/admin/jobs/${JOB}/agents`);
+		await expect(page.getByText(/konsument/).first()).toBeVisible({ timeout: 60_000 });
+		await expect(page.locator('main')).not.toContainText('(s)');
 
 		await setTenantLanguage(page, 'ar');
 		await expect(page.locator('html')).toHaveAttribute('lang', 'ar');

@@ -26,8 +26,8 @@
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
-	import { t } from '$lib/i18n/locale.svelte';
+	import type { StringKey } from '$lib/i18n/messages';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 
 	let tab = $state('streams');
 	const streams = new Resource<Paged<StreamInfo>>(() => api().streams());
@@ -66,7 +66,7 @@
 				? t('jobs.buses.bus.other')
 				: t('jobs.buses.bus.named', { bus: b });
 	/** streamHealth's labels are built in cases/lanes.ts; map each to its catalog key at render. */
-	const STREAM_HEALTH: Record<string, AdminKey> = {
+	const STREAM_HEALTH: Record<string, StringKey> = {
 		'Has entries': 'jobs.buses.health.has_entries',
 		Healthy: 'jobs.buses.health.ok',
 		Behind: 'jobs.buses.health.behind',
@@ -106,9 +106,7 @@
 			() =>
 				n === 0
 					? t('jobs.buses.claim_none', { agent: agentName(group) })
-					: n === 1
-						? t('jobs.buses.claim_one', { count: n, agent: agentName(group) })
-						: t('jobs.buses.claim_many', { count: n, agent: agentName(group) }),
+					: tp('jobs.buses.claim_result', n, { agent: agentName(group) }),
 		);
 		if (!ok) return;
 		await streams.refresh();

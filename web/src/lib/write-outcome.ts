@@ -8,7 +8,7 @@
 import { ApiError } from './api/client';
 import type { Connector, ConnectorInput, Mapping, Source, SourceInput } from './api/types';
 import type { ProviderInput, ProviderView } from './api/providers';
-import type { AdminKey } from '$lib/i18n/messages';
+import type { StringKey } from '$lib/i18n/messages';
 import { t } from '$lib/i18n/locale.svelte';
 
 export type WriteKind = 'ok' | 'rejected' | 'uncertain';
@@ -55,7 +55,7 @@ export function unreachableText(): string {
 }
 
 /** The write-only field labels the comparisons produce, mapped to the catalog for the sentence below. */
-const UNCHECKED_LABELS: Record<string, AdminKey> = {
+const UNCHECKED_LABELS: Record<string, StringKey> = {
 	'API key': 'common.write.unchecked.api_key',
 	'credentials secret': 'common.write.unchecked.credentials',
 };

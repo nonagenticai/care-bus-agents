@@ -1,12 +1,12 @@
 // Number formatters for the care-bus UI.
 import { t } from './i18n/locale.svelte';
-import type { AdminKey } from './i18n/messages';
+import type { StringKey } from './i18n/messages';
 
 /**
  * A translator: the live locale's `t`, so an existing call site renders the tenant's language. The
  * unit tests run with the locale at its English default, so the pinned English output is unchanged.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 
 export const fmt = {
 	n: (v: number | null | undefined) => (v == null ? '—' : Number(v).toLocaleString('en-GB')),

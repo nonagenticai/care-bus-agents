@@ -88,8 +88,14 @@ export const enCommon = {
 	'ui.bars.value': 'Value',
 	// Shared UI components: Pagination.
 	'ui.pagination.results_pages': 'Results pages',
-	'ui.pagination.results_more': '{count} results on this page · More results available',
-	'ui.pagination.results_end': '{count} results on this page · End of results',
+	'ui.pagination.results_more': {
+		one: '{count} result on this page · More results available',
+		other: '{count} results on this page · More results available',
+	},
+	'ui.pagination.results_end': {
+		one: '{count} result on this page · End of results',
+		other: '{count} results on this page · End of results',
+	},
 	'ui.pagination.newest': 'Newest results',
 	'ui.pagination.newer': 'Newer results',
 	'ui.pagination.older': 'Older results',
@@ -176,4 +182,14 @@ export const enCommon = {
 	'common.write.needs_admin_toast': 'You need the tenant_admin role to do this.',
 	'common.write.uncertain':
 		'The write outcome is uncertain: no answer came back. Reload before trying again; the server may have accepted it.',
+
+	// The language pickers: the name of each offered language in the UI's own language.
+	'ui.language.name.ar': 'Arabic',
+	'ui.language.name.de': 'German',
+	'ui.language.name.en': 'English',
+	'ui.language.name.es': 'Spanish',
+	'ui.language.name.fr': 'French',
+	'ui.language.name.he': 'Hebrew',
+	'ui.language.name.nl': 'Dutch',
+	'ui.language.name.pl': 'Polish',
 } as const;

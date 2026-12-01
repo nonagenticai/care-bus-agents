@@ -2,11 +2,28 @@
 import { describe, expect, it } from 'vitest';
 import { en } from '../../src/lib/i18n/en';
 import { LOCALES } from '../../src/lib/i18n/locales';
-import { adminLanguage, tIn } from '../../src/lib/i18n/messages';
-import { dir, setLocale } from '../../src/lib/i18n/locale.svelte';
+import { adminLanguage, tIn, tpIn } from '../../src/lib/i18n/messages';
+import { dir, languageNameOf, setLocale } from '../../src/lib/i18n/locale.svelte';
 
 /** The `{name}` placeholders in a template, as a sorted list. */
 const placeholders = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!).sort();
+
+type EnValue = (typeof en)[keyof typeof en];
+const isFamily = (v: EnValue | unknown): v is Record<string, string> => typeof v === 'object' && v !== null;
+
+const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
+const pluralKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => isFamily(en[k]));
+
+/**
+ * Plain English strings where `{count}` is followed by a word but does NOT govern it: a label
+ * ("N of M"), an adverb ("(N now)"). Every other count-then-word string must be a plural family.
+ */
+const COUNT_LABEL_ALLOW = new Set([
+	'knowledge.eval.questions_sub',
+	'jobs_content.research.err.question_long',
+]);
+
+const LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
 
 describe('admin i18n', () => {
 	it('normalizes a language tag to a supported code, unknown values to English', () => {
@@ -38,10 +55,13 @@ describe('admin i18n', () => {
 		setLocale('en');
 	});
 
-	it('has no placeholder mismatch in any translated value', () => {
+	it('has no placeholder mismatch in any translated plain value', () => {
 		for (const [lang, messages] of Object.entries(LOCALES)) {
 			for (const [key, value] of Object.entries(messages)) {
-				expect(placeholders(value), `${lang}:${key}`).toEqual(placeholders(en[key as keyof typeof en] ?? ''));
+				const english = en[key as keyof typeof en];
+				if (typeof english !== 'string') continue;
+				expect(typeof value, `${lang}:${key}`).toBe('string');
+				expect(placeholders(value as string), `${lang}:${key}`).toEqual(placeholders(english));
 			}
 		}
 	});
@@ -54,6 +74,109 @@ describe('admin i18n', () => {
 				`${lang} is missing ${missing.length} key(s): ${missing.slice(0, 10).join(', ')}`,
 			).toEqual([]);
 		}
+	});
+
+	it('every plural family carries exactly its locale categories with matching placeholders', () => {
+		for (const lang of LANGUAGES) {
+			const required = new Intl.PluralRules(lang).resolvedOptions().pluralCategories;
+			const messages = LOCALES[lang];
+			for (const key of pluralKeys) {
+				const english = en[key] as unknown as Record<string, string>;
+				const forms = messages[key];
+				expect(isFamily(forms), `${lang}:${key} is a plural family`).toBe(true);
+				const got = forms as Record<string, string>;
+				for (const category of required) {
+					expect(typeof got[category], `${lang}:${key} has ${category}`).toBe('string');
+				}
+				for (const [category, form] of Object.entries(got)) {
+					expect(PLURAL_CATEGORIES, `${lang}:${key}.${category} is a CLDR category`).toContain(category);
+					expect(form.trim(), `${lang}:${key}.${category} is not empty`).not.toBe('');
+					expect(placeholders(form), `${lang}:${key}.${category}`).toEqual(placeholders(english.other!));
+				}
+			}
+		}
+	});
+
+	it('selects the form by the locale CLDR rules', () => {
+		const key = 'knowledge.source.documents';
+		const forms = (lang: (typeof LANGUAGES)[number]) => LOCALES[lang][key] as Record<string, string>;
+		/** The catalog form `count` selects, with `{count}` filled: what the UI should show. */
+		const form = (lang: (typeof LANGUAGES)[number], count: number) => {
+			const category = new Intl.PluralRules(lang).select(count);
+			return (forms(lang)[category] ?? forms(lang).other!).replace('{count}', String(count));
+		};
+
+		expect(tpIn('en', key, 1)).toBe('1 document');
+		expect(tpIn('en', key, 2)).toBe('2 documents');
+		// Unknown or missing language reads as English.
+		expect(tpIn('xx', key, 2)).toBe('2 documents');
+
+		// Polish: 1 = one, 2 = few, 5 = many, 22 = few, 25 = many.
+		expect(tpIn('pl', key, 1)).toBe(form('pl', 1));
+		expect(tpIn('pl', key, 2)).toBe(form('pl', 2));
+		expect(tpIn('pl', key, 5)).toBe(form('pl', 5));
+		expect(tpIn('pl', key, 22)).toBe(form('pl', 22));
+		expect(tpIn('pl', key, 25)).toBe(form('pl', 25));
+
+		// Arabic: 0 = zero, 1 = one, 2 = two, 3 = few, 11 = many, 100 = other.
+		expect(tpIn('ar', key, 0)).toBe(form('ar', 0));
+		expect(tpIn('ar', key, 1)).toBe(form('ar', 1));
+		expect(tpIn('ar', key, 2)).toBe(form('ar', 2));
+		expect(tpIn('ar', key, 3)).toBe(form('ar', 3));
+		expect(tpIn('ar', key, 11)).toBe(form('ar', 11));
+		expect(tpIn('ar', key, 100)).toBe(form('ar', 100));
+
+		// Hebrew: 1 = one, 2 = two, 3 = other.
+		expect(tpIn('he', key, 1)).toBe(form('he', 1));
+		expect(tpIn('he', key, 2)).toBe(form('he', 2));
+		expect(tpIn('he', key, 3)).toBe(form('he', 3));
+	});
+
+	it('fills {count} and the caller placeholders in the selected form', () => {
+		expect(tpIn('en', 'jobs.buses.claim_result', 1, { agent: 'Ada' })).toBe(
+			'Took over 1 stuck entry for Ada.',
+		);
+		expect(tpIn('en', 'jobs.buses.claim_result', 3, { agent: 'Ada' })).toBe(
+			'Took over 3 stuck entries for Ada.',
+		);
+	});
+
+	it('has no manual plural hack and no ungoverned count-word string', () => {
+		// The hack ban covers every locale, not just English: a translated "(s)" is the same defect.
+		for (const [lang, messages] of Object.entries(LOCALES)) {
+			for (const [key, value] of Object.entries(messages)) {
+				const forms = typeof value === 'string' ? [value] : Object.values(value);
+				for (const form of forms) {
+					// "(s)"/"(es)" attached to a word is the plural hack; " (s)" after a space is a unit (seconds).
+					// \p{L} with /u so a non-ASCII word (e.g. "créé(s)") cannot slip through.
+					expect(form, `${lang}:${key} has an "(s)" hack`).not.toMatch(/[\p{L}]\((?:s|es)\)/u);
+				}
+			}
+		}
+		for (const [key, value] of Object.entries(en)) {
+			if (typeof value === 'string' && /\{count\}\s+[A-Za-z]/.test(value)) {
+				expect(COUNT_LABEL_ALLOW.has(key), `${key} must be a plural family (or allowlisted)`).toBe(true);
+			}
+		}
+	});
+
+	it('names every supported language in every locale', () => {
+		for (const code of LANGUAGES) {
+			for (const lang of LANGUAGES) {
+				const name = LOCALES[lang][`ui.language.name.${code}` as keyof (typeof LOCALES)[typeof lang]];
+				expect(typeof name, `${lang}: ui.language.name.${code}`).toBe('string');
+				expect((name as string).trim(), `${lang}: ui.language.name.${code}`).not.toBe('');
+			}
+		}
+	});
+
+	it('renders a language name in the current UI language', () => {
+		setLocale('en');
+		expect(languageNameOf('pl')).toBe('Polish');
+		expect(languageNameOf('xx')).toBe('English');
+		setLocale('pl');
+		expect(languageNameOf('en')).not.toBe('English');
+		setLocale('en');
 	});
 
 	it('has an object for every supported language', () => {

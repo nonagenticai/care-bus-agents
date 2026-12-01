@@ -3,7 +3,7 @@
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
 	import { childrenSummary, replaceSummary, resyncToast, runLabel } from '$lib/sources';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import type { Paged, Source, SourceRun } from '$lib/api/types';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
@@ -151,9 +151,10 @@
 				{t('ui.pagination.newer')}
 			</button>
 			<span class="muted" role="status">
-				{next
-					? t('knowledge.source.runs.page_more', { count: runs.value.data.items.length })
-					: t('knowledge.source.runs.page_end', { count: runs.value.data.items.length })}
+				{tp(
+					next ? 'knowledge.source.runs.page_more' : 'knowledge.source.runs.page_end',
+					runs.value.data.items.length,
+				)}
 			</span>
 			<button
 				class="btn"

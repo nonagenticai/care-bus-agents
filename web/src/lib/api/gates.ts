@@ -2,13 +2,13 @@
 // routes carebus-api serves under `/api/jobs/{job}/gates`; the pure helpers below (rule summary, fire evaluation,
 // criteria validation) are what the gates page renders and are unit-tested in tests/unit/gates.test.ts.
 import { ACTIVE_TENANT_HEADER, ApiError } from './client';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 export type GatePoint = 'request' | 'tool' | 'response';

@@ -2,21 +2,21 @@
 // src/routes/signups.rs (`item`, `step_json`, `list`) and signup/store.rs `Approval`; every route answers 503
 // `signup_not_configured` while the feature is off. Pure helpers only, so the onboarding page logic is unit tested
 // directly (tests/unit/signups.test.ts).
-import { LANGUAGES, LANGUAGE_NAMES, type Language } from '$lib/languages';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { LANGUAGES, type Language } from '$lib/languages';
+import { languageNameOf } from '$lib/i18n/locale.svelte';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 import { ApiError } from './client';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** signup/mod.rs `SIGNUP_LOCALES`: the languages the set-password email ships in (one product language list). */
 export const SIGNUP_LOCALES = LANGUAGES;
 export type SignupLocale = Language;
-export const LOCALE_NAMES: Record<SignupLocale, string> = LANGUAGE_NAMES;
 
 export type SignupStatus = 'pending' | 'approved' | 'rejected' | 'removed';
 export type StepStatus = 'pending' | 'ok' | 'failed' | 'skipped';
@@ -130,7 +130,7 @@ export interface InviteInput {
 // ---- steps ------------------------------------------------------------------------------------------------------
 
 /** provisioning.rs `STEPS`, in order, as the page names them: step code → catalog key. */
-export const STEP_LABELS: Record<string, AdminKey> = {
+export const STEP_LABELS: Record<string, StringKey> = {
 	keycloak_user: 'admin.signups.step.keycloak_user',
 	tenant: 'admin.signups.step.tenant',
 	membership: 'admin.signups.step.membership',
@@ -162,7 +162,7 @@ export function uncertainEmail(s: Pick<Signup, 'steps'>): boolean {
 }
 
 /** The catalog key of the warning shown for an uncertain email outcome. */
-export const UNCERTAIN_EMAIL_KEY: AdminKey = 'admin.signups.uncertain_email';
+export const UNCERTAIN_EMAIL_KEY: StringKey = 'admin.signups.uncertain_email';
 
 export interface StepSummary {
 	done: number;
@@ -213,7 +213,7 @@ export function rowState(
 /** Each row state's catalog key (the UI translates it at render) and chip variant. */
 export const ROW_STATE: Record<
 	RowState,
-	{ labelKey: AdminKey; variant: 'ok' | 'err' | 'warn' | 'muted' | 'accent' }
+	{ labelKey: StringKey; variant: 'ok' | 'err' | 'warn' | 'muted' | 'accent' }
 > = {
 	pending: { labelKey: 'admin.signups.state.pending', variant: 'accent' },
 	approving: { labelKey: 'admin.signups.state.approving', variant: 'warn' },
@@ -233,7 +233,7 @@ export const canRetry = (s: Pick<Signup, 'status' | 'steps'>) =>
 // ---- removal ---------------------------------------------------------------------------------------------------
 
 /** removal.rs `STEPS`, in order, as the page names them: step code → catalog key. */
-export const REMOVAL_STEP_LABELS: Record<string, AdminKey> = {
+export const REMOVAL_STEP_LABELS: Record<string, StringKey> = {
 	suspend: 'admin.signups.removal_step.suspend',
 	members: 'admin.signups.removal_step.members',
 	licences: 'admin.signups.removal_step.licences',
@@ -270,7 +270,7 @@ export const removalConfirmed = (typed: string, slug: string | null | undefined)
 
 /** The page's filter. `failed` is not a server status: it is the approved rows with a failed step. */
 export type Filter = 'pending' | 'approved' | 'rejected' | 'removed' | 'failed' | 'all';
-export const FILTERS: [Filter, AdminKey][] = [
+export const FILTERS: [Filter, StringKey][] = [
 	['pending', 'admin.signups.filter.pending'],
 	['approved', 'admin.signups.filter.approved'],
 	['rejected', 'admin.signups.filter.rejected'],
@@ -305,7 +305,7 @@ export function maskEmail(email: string): string {
 
 export function localeLabel(l: string | null, tr: Translate = english): string {
 	if (!l) return tr('admin.onboarding.english_not_told');
-	return l in LOCALE_NAMES ? `${LOCALE_NAMES[l as SignupLocale]} (${l})` : l;
+	return (LANGUAGES as readonly string[]).includes(l) ? `${languageNameOf(l)} (${l})` : l;
 }
 
 /** `reject_repair` as one line: what an aborted approve had founded and what the reject did to it. */
@@ -329,7 +329,7 @@ export function emailNote(steps: SignupStep[], tr: Translate = english): string 
 }
 
 /** Conflicts the approve/invite/reject routes answer with: code → catalog key, said for the person deciding. */
-export const CONFLICT_TEXT: Record<string, AdminKey> = {
+export const CONFLICT_TEXT: Record<string, StringKey> = {
 	signup_not_pending: 'admin.signups.conflict.signup_not_pending',
 	approval_in_progress: 'admin.signups.conflict.approval_in_progress',
 	approval_claim_lost: 'admin.signups.conflict.approval_claim_lost',
@@ -490,4 +490,4 @@ export function uncertainFailure(e: unknown): boolean {
 }
 
 /** The catalog key of the "outcome unknown" text after an action that got no answer. */
-export const UNCERTAIN_ACTION_KEY: AdminKey = 'admin.signups.uncertain_action';
+export const UNCERTAIN_ACTION_KEY: StringKey = 'admin.signups.uncertain_action';

@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
-	import { t } from '$lib/i18n/locale.svelte';
-	import { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_NAMES, languageName } from '$lib/languages';
+	import { languageNameOf, t } from '$lib/i18n/locale.svelte';
+	import { DEFAULT_LANGUAGE, LANGUAGES } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
 	import { fmtValue } from '$lib/refinements';
 	import type { JobSettingsView } from '$lib/api/types';
@@ -83,7 +83,7 @@
 										{t('jobs_content.refinements.settings.hint.language')}
 										{#if tenantLanguage}· <a href="/admin/tenant">
 												{t('jobs_content.refinements.settings.tenant_default', {
-													language: languageName(tenantLanguage),
+													language: languageNameOf(tenantLanguage),
 												})}
 											</a>{/if}
 									</span>{/if}
@@ -133,7 +133,7 @@
 										onchange={(e) => (drafts[k] = e.currentTarget.value)}
 									>
 										{#each LANGUAGES as code (code)}
-											<option value={code}>{LANGUAGE_NAMES[code]}</option>
+											<option value={code}>{languageNameOf(code)}</option>
 										{/each}
 									</select>
 								{:else}
@@ -154,7 +154,7 @@
 							<td data-label={t('jobs_content.refinements.settings.effective')} dir="auto">
 								{k === 'language'
 									? v.effective[k]
-										? languageName(v.effective[k])
+										? languageNameOf(v.effective[k])
 										: t('jobs_content.refinements.settings.english_default')
 									: fmtValue(v.effective[k], t)}
 							</td>

@@ -332,7 +332,7 @@ test('ingest jobs: cancel a running job (cancelling), delete an ended one whose 
 	await expect(drawer.getByRole('button', { name: 'Cancel job' })).toBeDisabled();
 	await drawer.getByRole('button', { name: 'Delete job' }).click();
 	const confirm = drawer.getByRole('alertdialog', { name: 'Delete job' });
-	await expect(confirm).toContainText('stay in the knowledge store');
+	await expect(confirm).toContainText('stays in the knowledge store');
 	await confirm.getByRole('button', { name: 'Delete job' }).click();
 	await expect(page.getByText(/^Job deleted\./)).toBeVisible();
 	await expect(rows).toHaveCount(1);
