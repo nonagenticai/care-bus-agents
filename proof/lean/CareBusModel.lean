@@ -292,14 +292,14 @@ theorem trimLeft_eq_or_shorter (l : List Char) :
       unfold trimLeft
       split
       · right
-        have h := trimLeft_length_le cs
-        simp only [List.length_cons]
-        omega
-      · rcases ih with h | h
-        · left; simp [h]
-        · right
+        rcases ih with h | h
+        · rw [h]
           simp only [List.length_cons]
           omega
+        · simp only [List.length_cons]
+          omega
+      · left
+        rfl
 
 theorem trimRight_eq_or_shorter (l : List Char) :
     trimRight l = l ∨ (trimRight l).length < l.length := by
@@ -355,7 +355,7 @@ theorem stripGo_eq_or_shorter (max fuel : Nat) (out rest : List Char)
                   have hle := stripGo_length_le max n (dropTrailingSpace out) after (by omega)
                   simp only [List.length_append, List.length_cons]
                   omega
-                · simp only [hcited, if_false]
+                · simp [hcited]
                   have hcs : cs.length ≤ n := by
                     simp only [List.length_cons] at h
                     omega
