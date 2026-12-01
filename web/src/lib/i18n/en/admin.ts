@@ -480,4 +480,72 @@ export const enAdmin = {
 	'admin.onboarding.removal.stopped_toast': '{what}: stopped ({state}); see the steps.',
 	'admin.onboarding.err.invite_unknown':
 		'No answer came back, so the invite may have gone through. It is not sent again by itself: look for this address in the queue (Approved) before sending it again.',
+
+	// Early-access signups (src/lib/api/signups.ts): step labels, row states, filters and messages
+	'admin.signups.step.keycloak_user': 'Login',
+	'admin.signups.step.tenant': 'Workspace',
+	'admin.signups.step.membership': 'Admin seat',
+	'admin.signups.step.base_release': 'Base content',
+	'admin.signups.step.licences_tenant': 'Workspace licence',
+	'admin.signups.step.member_licence': 'Member licence',
+	'admin.signups.step.invite_email': 'Set-password email',
+	'admin.signups.removal_step.suspend': 'Suspend workspace',
+	'admin.signups.removal_step.members': 'Delete members',
+	'admin.signups.removal_step.licences': 'Revoke licences',
+	'admin.signups.removal_step.identity': 'Delete login',
+	'admin.signups.removal_step.licences_tenant': 'Archive licences tenant',
+	'admin.signups.state.pending': 'Pending',
+	'admin.signups.state.approving': 'Approving…',
+	'admin.signups.state.approved': 'Approved',
+	'admin.signups.state.provisioning': 'Provisioning',
+	'admin.signups.state.failed': 'Step failed',
+	'admin.signups.state.rejected': 'Rejected',
+	'admin.signups.state.removing': 'Removing…',
+	'admin.signups.state.removal_stuck': 'Removal stopped',
+	'admin.signups.state.removed': 'Removed',
+	'admin.signups.filter.pending': 'Pending',
+	'admin.signups.filter.approved': 'Approved',
+	'admin.signups.filter.rejected': 'Rejected',
+	'admin.signups.filter.removed': 'Removed',
+	'admin.signups.filter.failed': 'Failed',
+	'admin.signups.filter.all': 'All',
+	'admin.signups.email.none': 'no email step yet',
+	'admin.signups.email.sent': 'set-password email sent',
+	'admin.signups.email.uncertain': 'email outcome unknown (no answer from Keycloak); check before Retry',
+	'admin.signups.email.failed': 'email failed: use Retry',
+	'admin.signups.email.skipped': 'no email (skipped)',
+	'admin.signups.email.pending': 'email follows once the earlier steps are done',
+	'admin.signups.conflict.signup_not_pending': 'This signup was decided already. The list has been reloaded.',
+	'admin.signups.conflict.approval_in_progress':
+		'An approve is running for this signup right now (screen or Telegram). Reload in a moment.',
+	'admin.signups.conflict.approval_claim_lost':
+		'The approve lost its claim (another approver took over, or it ran too long). Nothing further was done; reload and look again.',
+	'admin.signups.conflict.identity_exists':
+		'A login for this address already exists and was not created by this signup, so it is never written to or mailed.',
+	'admin.signups.conflict.user_belongs_to_another_workspace':
+		'This person already belongs to another care-bus workspace.',
+	'admin.signups.conflict.signup_not_approved':
+		'Only an approved signup has steps to retry or can be removed.',
+	'admin.signups.conflict.removal_exists':
+		'This signup is being removed or was removed already. The list has been reloaded.',
+	'admin.signups.conflict.removal_done': 'This removal is finished; there is nothing to retry.',
+	'admin.signups.conflict.removal_in_progress': 'This removal is running right now. Reload in a moment.',
+	'admin.signups.conflict.signup_not_removed': 'Only a removal can be retried.',
+	'admin.signups.conflict.signup_no_workspace': "The signup's workspace no longer exists.",
+	'admin.signups.conflict.tenant_mismatch':
+		"The signup's workspace is not the one its approve founded, so it is never removed from here.",
+	'admin.signups.conflict.provisioning_in_progress':
+		'A provisioning step of this signup is running right now. Try again in a few minutes.',
+	'admin.signups.conflict.removal_confirm_mismatch': 'Type the workspace slug exactly as shown to confirm.',
+	'admin.signups.conflict.signup_not_found': 'No such signup.',
+	'admin.signups.conflict.signup_not_configured': 'Early-access signup is not enabled on this deployment.',
+	'admin.signups.uncertain_email':
+		'The set-password email may have been sent: Keycloak did not answer. Retry sends a NEW link and the first one stops working, so check with the requester (or the Keycloak events) first.',
+	'admin.signups.uncertain_action':
+		'No answer came back, so it may have been carried out. Nothing is sent again by itself: the signup has been re-read, look at its state before you try again.',
+	'admin.signups.err.email': 'Enter an email address such as anna@example.com.',
+	'admin.signups.err.name': 'Enter the name.',
+	'admin.signups.err.too_long': 'At most 160 characters.',
+	'admin.signups.err.workspace': '2 to 120 characters.',
+	'admin.signups.err.locale': 'Choose one of the listed languages.',
 } as const;

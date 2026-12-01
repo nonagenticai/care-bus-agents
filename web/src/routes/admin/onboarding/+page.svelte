@@ -14,15 +14,14 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { AdminKey } from '$lib/i18n/messages';
 	import {
-		CONFLICT_TEXT,
 		FILTERS,
 		LOCALE_NAMES,
 		REMOVAL_STEP_VARIANT,
 		ROW_STATE,
 		SIGNUP_LOCALES,
 		STEP_VARIANT,
-		UNCERTAIN_ACTION_TEXT,
-		UNCERTAIN_EMAIL_TEXT,
+		UNCERTAIN_ACTION_KEY,
+		UNCERTAIN_EMAIL_KEY,
 		Latest,
 		applies,
 		canRemove,
@@ -260,14 +259,14 @@
 		} catch (e) {
 			if (uncertainFailure(e)) {
 				if (selectedId === s.id)
-					fault = { field: null, code: 'no_answer', message: UNCERTAIN_ACTION_TEXT, steps: [] };
-				else toast(UNCERTAIN_ACTION_TEXT, 'err');
+					fault = { field: null, code: 'no_answer', message: t(UNCERTAIN_ACTION_KEY), steps: [] };
+				else toast(t(UNCERTAIN_ACTION_KEY), 'err');
 				if (selectedId === s.id) {
 					await readDetail(s.id);
 					mode = 'view';
 				}
 			} else {
-				const f = inviteFault(e);
+				const f = inviteFault(e, t);
 				if (selectedId === s.id) fault = { ...f, field: null };
 				else toast(t('admin.onboarding.action_failed', { action, error: f.message }), 'err');
 				if (
@@ -312,7 +311,7 @@
 					who: s.company ?? s.name,
 					workspace: r.tenant.name,
 					email: maskEmail(s.email),
-					email_note: emailNote(r.steps),
+					email_note: emailNote(r.steps, t),
 				}),
 				steps: r.steps,
 			};
@@ -447,7 +446,7 @@
 	let inviteTouched = $state(false);
 	let inviting = $state(false);
 	let inviteError = $state<Fault | null>(null);
-	const inviteErrors = $derived(validateInvite(inv));
+	const inviteErrors = $derived(validateInvite(inv, t));
 	const fieldMsg = (f: InviteField) =>
 		inviteError?.field === f ? inviteError.message : inviteTouched ? (inviteErrors[f] ?? '') : '';
 	const faultAttrs = (f: InviteField) =>
@@ -484,7 +483,7 @@
 								language: LOCALE_NAMES[input.locale],
 							})
 						: '',
-					email_note: emailNote(r.steps),
+					email_note: emailNote(r.steps, t),
 					reused: r.reused_pending ? t('admin.onboarding.notice.invited_reused') : '',
 				}),
 				steps: r.steps,
@@ -500,7 +499,7 @@
 						message: t('admin.onboarding.err.invite_unknown'),
 						steps: [],
 					}
-				: inviteFault(err);
+				: inviteFault(err, t);
 			if (uncertainFailure(err)) void load();
 		} finally {
 			inviting = false;
@@ -526,7 +525,7 @@
 			{#each list as st (st.step)}
 				<li data-testid="provisioning-step" data-step={st.step} data-status={st.status}>
 					<Chip text={st.status} variant={STEP_VARIANT[st.status] ?? 'muted'} />
-					<b>{stepLabel(st.step)}</b>
+					<b>{stepLabel(st.step, t)}</b>
 					{#if st.attempts > 1}<span class="cell-sub">
 							{t('admin.onboarding.attempts', { count: st.attempts })}
 						</span>{/if}
@@ -552,7 +551,7 @@
 		{#each list as st (st.step)}
 			<li data-testid="removal-step" data-step={st.step} data-status={st.status}>
 				<Chip text={st.status} variant={REMOVAL_STEP_VARIANT[st.status] ?? 'muted'} />
-				<b>{removalStepLabel(st.step)}</b>
+				<b>{removalStepLabel(st.step, t)}</b>
 				{#if st.attempts > 1}<span class="cell-sub">
 						{t('admin.onboarding.attempts', { count: st.attempts })}
 					</span>{/if}
@@ -620,7 +619,7 @@
 	{:else}
 		<div class="split bar">
 			<div class="seg" role="group" aria-label={t('admin.onboarding.filters_aria')}>
-				{#each FILTERS as [f, name] (f)}
+				{#each FILTERS as [f, nameKey] (f)}
 					<button
 						type="button"
 						class="tab"
@@ -628,7 +627,7 @@
 						aria-pressed={filter === f}
 						onclick={() => show(f)}
 					>
-						{name}{#if meta && f === 'pending'}<span class="count">
+						{t(nameKey)}{#if meta && f === 'pending'}<span class="count">
 								{meta.pending}
 							</span>{:else if meta && f === 'approved'}<span class="count">
 								{meta.counts.approved}
@@ -683,16 +682,16 @@
 										<button class="linkish" type="button" onclick={() => select(s.id)} dir="auto">
 											{s.name}
 										</button>
-										<span class="cell-sub mono" title={t('admin.onboarding.email_hidden_title')}>
+										<span class="cell-sub mono" dir="auto" title={t('admin.onboarding.email_hidden_title')}>
 											{maskEmail(s.email)}
 										</span>
 									</td>
 									<td dir="auto">{s.company ?? '—'}</td>
 									<td>
 										<Chip text={s.source} />
-										<span class="cell-sub">{localeLabel(s.locale)}</span>
+										<span class="cell-sub">{localeLabel(s.locale, t)}</span>
 									</td>
-									<td><Chip text={ROW_STATE[st].label} variant={ROW_STATE[st].variant} /></td>
+									<td><Chip text={t(ROW_STATE[st].labelKey)} variant={ROW_STATE[st].variant} /></td>
 									<td>
 										{#if sum.total}
 											<span data-testid="step-summary">
@@ -703,11 +702,11 @@
 											</span>
 											{#if sum.failed.length}<span class="cell-sub err-text">
 													{t('admin.onboarding.steps_failed', {
-														steps: sum.failed.map((x) => stepLabel(x.step)).join(', '),
+														steps: sum.failed.map((x) => stepLabel(x.step, t)).join(', '),
 													})}
 												</span>{:else if sum.pending.length}<span class="cell-sub">
 													{t('admin.onboarding.step_next', {
-														step: stepLabel(sum.pending[0]!.step),
+														step: stepLabel(sum.pending[0]!.step, t),
 													})}
 												</span>{/if}
 										{:else}
@@ -814,10 +813,10 @@
 					{modeNote}
 				</Callout>{/if}
 			<div class="row">
-				<Chip text={ROW_STATE[st].label} variant={ROW_STATE[st].variant} />
+				<Chip text={t(ROW_STATE[st].labelKey)} variant={ROW_STATE[st].variant} />
 				<Chip text={t('admin.onboarding.via', { source: s.source })} />
 				{#if s.invited_by}<Chip text={t('admin.onboarding.invited_by', { who: s.invited_by })} />{/if}
-				<Chip text={localeLabel(s.locale)} variant="accent" />
+				<Chip text={localeLabel(s.locale, t)} variant="accent" />
 				{#if s.trust}<Chip text={t('admin.onboarding.trust', { trust: s.trust })} variant="ok" />{/if}
 			</div>
 			<dl class="kv">
@@ -829,7 +828,7 @@
 				<dd>{when(s.created_at)}</dd>
 				{#if s.status !== 'pending'}
 					<dt>{t('admin.onboarding.decided')}</dt>
-					<dd>
+					<dd dir="auto">
 						{when(s.decided_at)}{s.decided_by ? ` · ${s.decided_by}` : ''}{s.decided_via
 							? ` · ${s.decided_via}`
 							: ''}
@@ -850,7 +849,9 @@
 			</dl>
 			{#if s.message}<blockquote class="msg" dir="auto">{s.message}</blockquote>{/if}
 			{#if uncertainEmail(s)}
-				<Callout kind="gap" title={t('admin.onboarding.email_unknown_title')}>{UNCERTAIN_EMAIL_TEXT}</Callout>
+				<Callout kind="gap" title={t('admin.onboarding.email_unknown_title')}>
+					{t(UNCERTAIN_EMAIL_KEY)}
+				</Callout>
 			{/if}
 			{#if s.steps.length}
 				<div>
@@ -860,7 +861,7 @@
 			{/if}
 			{#if s.removal}
 				<div data-testid="removal" data-state={s.removal.state}>
-					<span class="label">
+					<span class="label" dir="auto">
 						{t('admin.onboarding.removal_summary', {
 							state: s.removal.state,
 							who: s.removal.requested_by,
@@ -902,7 +903,7 @@
 							</li>
 							<li>
 								{t('admin.onboarding.plan.licences', {
-									language: s.locale ? localeLabel(s.locale) : t('admin.onboarding.english'),
+									language: s.locale ? localeLabel(s.locale, t) : t('admin.onboarding.english'),
 								})}
 							</li>
 						</ol>

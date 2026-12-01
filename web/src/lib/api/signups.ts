@@ -3,7 +3,15 @@
 // `signup_not_configured` while the feature is off. Pure helpers only, so the onboarding page logic is unit tested
 // directly (tests/unit/signups.test.ts).
 import { LANGUAGES, LANGUAGE_NAMES, type Language } from '$lib/languages';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
 import { ApiError } from './client';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** signup/mod.rs `SIGNUP_LOCALES`: the languages the set-password email ships in (one product language list). */
 export const SIGNUP_LOCALES = LANGUAGES;
@@ -121,17 +129,21 @@ export interface InviteInput {
 
 // ---- steps ------------------------------------------------------------------------------------------------------
 
-/** provisioning.rs `STEPS`, in order, as the page names them. */
-export const STEP_LABELS: Record<string, string> = {
-	keycloak_user: 'Login',
-	tenant: 'Workspace',
-	membership: 'Admin seat',
-	base_release: 'Base content',
-	licences_tenant: 'Workspace licence',
-	member_licence: 'Member licence',
-	invite_email: 'Set-password email',
+/** provisioning.rs `STEPS`, in order, as the page names them: step code → catalog key. */
+export const STEP_LABELS: Record<string, AdminKey> = {
+	keycloak_user: 'admin.signups.step.keycloak_user',
+	tenant: 'admin.signups.step.tenant',
+	membership: 'admin.signups.step.membership',
+	base_release: 'admin.signups.step.base_release',
+	licences_tenant: 'admin.signups.step.licences_tenant',
+	member_licence: 'admin.signups.step.member_licence',
+	invite_email: 'admin.signups.step.invite_email',
 };
-export const stepLabel = (step: string) => STEP_LABELS[step] ?? step;
+/** The label of a step code; a code the catalog does not name passes through raw. */
+export const stepLabel = (step: string, tr: Translate = english) => {
+	const key = STEP_LABELS[step];
+	return key ? tr(key) : step;
+};
 
 export const STEP_VARIANT: Record<StepStatus, 'ok' | 'err' | 'warn' | 'muted'> = {
 	ok: 'ok',
@@ -149,8 +161,8 @@ export function uncertainEmail(s: Pick<Signup, 'steps'>): boolean {
 	);
 }
 
-export const UNCERTAIN_EMAIL_TEXT =
-	'The set-password email may have been sent: Keycloak did not answer. Retry sends a NEW link and the first one stops working, so check with the requester (or the Keycloak events) first.';
+/** The catalog key of the warning shown for an uncertain email outcome. */
+export const UNCERTAIN_EMAIL_KEY: AdminKey = 'admin.signups.uncertain_email';
 
 export interface StepSummary {
 	done: number;
@@ -198,19 +210,20 @@ export function rowState(
 	return 'approved';
 }
 
+/** Each row state's catalog key (the UI translates it at render) and chip variant. */
 export const ROW_STATE: Record<
 	RowState,
-	{ label: string; variant: 'ok' | 'err' | 'warn' | 'muted' | 'accent' }
+	{ labelKey: AdminKey; variant: 'ok' | 'err' | 'warn' | 'muted' | 'accent' }
 > = {
-	pending: { label: 'Pending', variant: 'accent' },
-	approving: { label: 'Approving…', variant: 'warn' },
-	approved: { label: 'Approved', variant: 'ok' },
-	provisioning: { label: 'Provisioning', variant: 'warn' },
-	failed: { label: 'Step failed', variant: 'err' },
-	rejected: { label: 'Rejected', variant: 'muted' },
-	removing: { label: 'Removing…', variant: 'warn' },
-	removal_stuck: { label: 'Removal stopped', variant: 'err' },
-	removed: { label: 'Removed', variant: 'muted' },
+	pending: { labelKey: 'admin.signups.state.pending', variant: 'accent' },
+	approving: { labelKey: 'admin.signups.state.approving', variant: 'warn' },
+	approved: { labelKey: 'admin.signups.state.approved', variant: 'ok' },
+	provisioning: { labelKey: 'admin.signups.state.provisioning', variant: 'warn' },
+	failed: { labelKey: 'admin.signups.state.failed', variant: 'err' },
+	rejected: { labelKey: 'admin.signups.state.rejected', variant: 'muted' },
+	removing: { labelKey: 'admin.signups.state.removing', variant: 'warn' },
+	removal_stuck: { labelKey: 'admin.signups.state.removal_stuck', variant: 'err' },
+	removed: { labelKey: 'admin.signups.state.removed', variant: 'muted' },
 };
 
 /** Retry is offered for an approved signup with a failed step (routes::signups `retry` answers 409 otherwise). */
@@ -219,15 +232,19 @@ export const canRetry = (s: Pick<Signup, 'status' | 'steps'>) =>
 
 // ---- removal ---------------------------------------------------------------------------------------------------
 
-/** removal.rs `STEPS`, in order, as the page names them. */
-export const REMOVAL_STEP_LABELS: Record<string, string> = {
-	suspend: 'Suspend workspace',
-	members: 'Delete members',
-	licences: 'Revoke licences',
-	identity: 'Delete login',
-	licences_tenant: 'Archive licences tenant',
+/** removal.rs `STEPS`, in order, as the page names them: step code → catalog key. */
+export const REMOVAL_STEP_LABELS: Record<string, AdminKey> = {
+	suspend: 'admin.signups.removal_step.suspend',
+	members: 'admin.signups.removal_step.members',
+	licences: 'admin.signups.removal_step.licences',
+	identity: 'admin.signups.removal_step.identity',
+	licences_tenant: 'admin.signups.removal_step.licences_tenant',
 };
-export const removalStepLabel = (step: string) => REMOVAL_STEP_LABELS[step] ?? step;
+/** The label of a removal step code; a code the catalog does not name passes through raw. */
+export const removalStepLabel = (step: string, tr: Translate = english) => {
+	const key = REMOVAL_STEP_LABELS[step];
+	return key ? tr(key) : step;
+};
 
 export const REMOVAL_STEP_VARIANT: Record<RemovalStepStatus, 'ok' | 'err' | 'warn' | 'muted'> = {
 	ok: 'ok',
@@ -253,13 +270,13 @@ export const removalConfirmed = (typed: string, slug: string | null | undefined)
 
 /** The page's filter. `failed` is not a server status: it is the approved rows with a failed step. */
 export type Filter = 'pending' | 'approved' | 'rejected' | 'removed' | 'failed' | 'all';
-export const FILTERS: [Filter, string][] = [
-	['pending', 'Pending'],
-	['approved', 'Approved'],
-	['rejected', 'Rejected'],
-	['removed', 'Removed'],
-	['failed', 'Failed'],
-	['all', 'All'],
+export const FILTERS: [Filter, AdminKey][] = [
+	['pending', 'admin.signups.filter.pending'],
+	['approved', 'admin.signups.filter.approved'],
+	['rejected', 'admin.signups.filter.rejected'],
+	['removed', 'admin.signups.filter.removed'],
+	['failed', 'admin.signups.filter.failed'],
+	['all', 'admin.signups.filter.all'],
 ];
 
 export function isFilter(v: string | null): v is Filter {
@@ -286,8 +303,8 @@ export function maskEmail(email: string): string {
 	return `${local.slice(0, Math.min(2, local.length))}…${email.slice(at)}`;
 }
 
-export function localeLabel(l: string | null): string {
-	if (!l) return 'English (not told)';
+export function localeLabel(l: string | null, tr: Translate = english): string {
+	if (!l) return tr('admin.onboarding.english_not_told');
 	return l in LOCALE_NAMES ? `${LOCALE_NAMES[l as SignupLocale]} (${l})` : l;
 }
 
@@ -299,42 +316,43 @@ export function repairLine(r: Record<string, string> | null | undefined): string
 }
 
 /** What the requester was told, from the journal (provisioning.rs `email_note`). */
-export function emailNote(steps: SignupStep[]): string {
+export function emailNote(steps: SignupStep[], tr: Translate = english): string {
 	const r = steps.find((s) => s.step === 'invite_email');
-	if (!r) return 'no email step yet';
-	if (r.status === 'ok') return 'set-password email sent';
+	if (!r) return tr('admin.signups.email.none');
+	if (r.status === 'ok') return tr('admin.signups.email.sent');
 	if (r.status === 'failed')
 		return r.code === UNCERTAIN_EMAIL
-			? 'email outcome unknown (no answer from Keycloak); check before Retry'
-			: 'email failed: use Retry';
-	if (r.status === 'skipped') return 'no email (skipped)';
-	return 'email follows once the earlier steps are done';
+			? tr('admin.signups.email.uncertain')
+			: tr('admin.signups.email.failed');
+	if (r.status === 'skipped') return tr('admin.signups.email.skipped');
+	return tr('admin.signups.email.pending');
 }
 
-/** Conflicts the approve/invite/reject routes answer with, said for the person deciding. */
-export const CONFLICT_TEXT: Record<string, string> = {
-	signup_not_pending: 'This signup was decided already. The list has been reloaded.',
-	approval_in_progress:
-		'An approve is running for this signup right now (screen or Telegram). Reload in a moment.',
-	approval_claim_lost:
-		'The approve lost its claim (another approver took over, or it ran too long). Nothing further was done; reload and look again.',
-	identity_exists:
-		'A login for this address already exists and was not created by this signup, so it is never written to or mailed.',
-	user_belongs_to_another_workspace: 'This person already belongs to another care-bus workspace.',
-	signup_not_approved: 'Only an approved signup has steps to retry or can be removed.',
-	removal_exists: 'This signup is being removed or was removed already. The list has been reloaded.',
-	removal_done: 'This removal is finished; there is nothing to retry.',
-	removal_in_progress: 'This removal is running right now. Reload in a moment.',
-	signup_not_removed: 'Only a removal can be retried.',
-	signup_no_workspace: "The signup's workspace no longer exists.",
-	tenant_mismatch:
-		"The signup's workspace is not the one its approve founded, so it is never removed from here.",
-	provisioning_in_progress:
-		'A provisioning step of this signup is running right now. Try again in a few minutes.',
-	removal_confirm_mismatch: 'Type the workspace slug exactly as shown to confirm.',
-	signup_not_found: 'No such signup.',
-	signup_not_configured: 'Early-access signup is not enabled on this deployment.',
+/** Conflicts the approve/invite/reject routes answer with: code → catalog key, said for the person deciding. */
+export const CONFLICT_TEXT: Record<string, AdminKey> = {
+	signup_not_pending: 'admin.signups.conflict.signup_not_pending',
+	approval_in_progress: 'admin.signups.conflict.approval_in_progress',
+	approval_claim_lost: 'admin.signups.conflict.approval_claim_lost',
+	identity_exists: 'admin.signups.conflict.identity_exists',
+	user_belongs_to_another_workspace: 'admin.signups.conflict.user_belongs_to_another_workspace',
+	signup_not_approved: 'admin.signups.conflict.signup_not_approved',
+	removal_exists: 'admin.signups.conflict.removal_exists',
+	removal_done: 'admin.signups.conflict.removal_done',
+	removal_in_progress: 'admin.signups.conflict.removal_in_progress',
+	signup_not_removed: 'admin.signups.conflict.signup_not_removed',
+	signup_no_workspace: 'admin.signups.conflict.signup_no_workspace',
+	tenant_mismatch: 'admin.signups.conflict.tenant_mismatch',
+	provisioning_in_progress: 'admin.signups.conflict.provisioning_in_progress',
+	removal_confirm_mismatch: 'admin.signups.conflict.removal_confirm_mismatch',
+	signup_not_found: 'admin.signups.conflict.signup_not_found',
+	signup_not_configured: 'admin.signups.conflict.signup_not_configured',
 };
+
+/** The text of a conflict code, or null for a code the catalog does not name. */
+export function conflictText(code: string, tr: Translate = english): string | null {
+	const key = CONFLICT_TEXT[code];
+	return key ? tr(key) : null;
+}
 
 // ---- invite form ------------------------------------------------------------------------------------------------
 
@@ -357,7 +375,7 @@ export const emptyInvite = (): InviteDraft => ({
 });
 
 /** signup/mod.rs `email_address`: one `@`, no whitespace, a dotted domain, at most 254 characters. */
-export function emailProblem(raw: string): string {
+export function emailProblem(raw: string, tr: Translate = english): string {
 	const e = raw.trim();
 	const [local, domain, extra] = e.split('@');
 	const ok =
@@ -370,20 +388,23 @@ export function emailProblem(raw: string): string {
 		domain.includes('.') &&
 		!domain.startsWith('.') &&
 		!domain.endsWith('.');
-	return ok ? '' : 'Enter an email address such as anna@example.com.';
+	return ok ? '' : tr('admin.signups.err.email');
 }
 
 /** Field → message; empty = nothing found. carebus-api stays the authority. */
-export function validateInvite(d: InviteDraft): Partial<Record<InviteField, string>> {
+export function validateInvite(
+	d: InviteDraft,
+	tr: Translate = english,
+): Partial<Record<InviteField, string>> {
 	const e: Partial<Record<InviteField, string>> = {};
-	const email = emailProblem(d.email);
+	const email = emailProblem(d.email, tr);
 	if (email) e.email = email;
-	if (!d.name.trim()) e.name = 'Enter the name.';
-	else if (d.name.trim().length > 160) e.name = 'At most 160 characters.';
-	if (d.company.trim().length > 160) e.company = 'At most 160 characters.';
+	if (!d.name.trim()) e.name = tr('admin.signups.err.name');
+	else if (d.name.trim().length > 160) e.name = tr('admin.signups.err.too_long');
+	if (d.company.trim().length > 160) e.company = tr('admin.signups.err.too_long');
 	const t = d.tenantName.trim();
-	if (t && (t.length < 2 || t.length > 120)) e.tenantName = '2 to 120 characters.';
-	if (d.locale && !SIGNUP_LOCALES.includes(d.locale)) e.locale = 'Choose one of the listed languages.';
+	if (t && (t.length < 2 || t.length > 120)) e.tenantName = tr('admin.signups.err.workspace');
+	if (d.locale && !SIGNUP_LOCALES.includes(d.locale)) e.locale = tr('admin.signups.err.locale');
 	return e;
 }
 
@@ -410,11 +431,11 @@ export interface Fault {
  * the server sends one, else from the code (422 `invalid_locale`, 409 `identity_exists`, …), else from the message
  * of a 400/422 (`"email must be an email address"`, `"tenantName must be 2 to 120 characters"`).
  */
-export function inviteFault(e: unknown): Fault {
+export function inviteFault(e: unknown, tr: Translate = english): Fault {
 	if (!(e instanceof ApiError))
 		return { field: null, code: 'error', message: (e as Error)?.message ?? String(e), steps: [] };
 	const steps = Array.isArray(e.details.steps) ? (e.details.steps as SignupStep[]) : [];
-	const message = CONFLICT_TEXT[e.code] && e.status === 409 ? CONFLICT_TEXT[e.code]! : e.message;
+	const message = (e.status === 409 ? conflictText(e.code, tr) : null) ?? e.message;
 	const named = typeof e.details.field === 'string' ? e.details.field : null;
 	let field: InviteField | null = INVITE_FIELDS.find((f) => f === named) ?? null;
 	if (!field && e.code === 'invalid_locale') field = 'locale';
@@ -468,5 +489,5 @@ export function uncertainFailure(e: unknown): boolean {
 	return e.status === 502 && !Array.isArray(e.details.steps);
 }
 
-export const UNCERTAIN_ACTION_TEXT =
-	'No answer came back, so it may have been carried out. Nothing is sent again by itself: the signup has been re-read, look at its state before you try again.';
+/** The catalog key of the "outcome unknown" text after an action that got no answer. */
+export const UNCERTAIN_ACTION_KEY: AdminKey = 'admin.signups.uncertain_action';
