@@ -3,6 +3,7 @@
 	import { app } from '$lib/app.svelte';
 	import type { SourceMapping } from '$lib/api/types';
 	import { mapAllFields, unmappedCount } from '$lib/sources';
+	import { t } from '$lib/i18n/locale.svelte';
 	let {
 		rows = $bindable(),
 		options,
@@ -29,50 +30,56 @@
 		rows = r.rows;
 		const rest = r.added - r.matched;
 		note =
-			`Added ${r.added} row${r.added === 1 ? '' : 's'}; ${r.matched} matched an ontology attribute by name.` +
-			(rest ? ` Pick an attribute for the other ${rest}, or remove them.` : '');
+			(r.added === 1
+				? t('knowledge.source.map.added_one', { added: r.added, matched: r.matched })
+				: t('knowledge.source.map.added_many', { added: r.added, matched: r.matched })) +
+			(rest ? t('knowledge.source.map.pick_rest', { count: rest }) : '');
 	}
 	function add() {
 		rows = [...rows, { source_field: '', entity: '', attribute: '' }];
-		note = options.length ? '' : 'Row added, but there are no ontology attributes to map it to yet.';
+		note = options.length ? '' : t('knowledge.source.map.row_no_attrs');
 	}
 </script>
 
 {#if options.length === 0}
 	<div class="callout gap" role="note">
-		<strong>No ontology attributes yet</strong>
+		<strong>{t('knowledge.source.map.no_attrs_title')}</strong>
 		<span>
-			Mapped fields need an Entity.attribute target. <a href={jobPath(app.job, '/ontology')}>
-				Define entities in the ontology
-			</a>
-			first; until then the source can be saved without a mapping.
+			{t('knowledge.source.map.no_attrs_lead')}<a href={jobPath(app.job, '/ontology')}>
+				{t('knowledge.source.map.no_attrs_link')}
+			</a>{t('knowledge.source.map.no_attrs_tail')}
 		</span>
 	</div>
 {/if}
 <div class="tbl-wrap">
 	<table class="tbl dense stack-phone">
-		<thead><tr><th>Source field</th><th>Ontology attribute</th><th></th></tr></thead>
+		<thead>
+			<tr>
+				<th>{t('knowledge.source.map.col_field')}</th><th>{t('knowledge.source.map.col_attribute')}</th><th
+				></th>
+			</tr>
+		</thead>
 		<tbody>
 			{#each rows as m, i}
 				<tr>
-					<td data-label="Source field">
+					<td data-label={t('knowledge.source.map.col_field')}>
 						<input
 							class="input mono"
 							list={listId}
 							bind:value={m.source_field}
-							aria-label="Source field"
+							aria-label={t('knowledge.source.map.col_field')}
 							{disabled}
 						/>
 					</td>
-					<td data-label="Ontology attribute">
+					<td data-label={t('knowledge.source.map.col_attribute')}>
 						<select
 							class="input"
 							value={target(m)}
 							onchange={(e) => setTarget(i, e.currentTarget.value)}
-							aria-label="Ontology attribute"
+							aria-label={t('knowledge.source.map.col_attribute')}
 							{disabled}
 						>
-							<option value="">Pick an attribute</option>
+							<option value="">{t('knowledge.source.map.pick')}</option>
 							{#each options as o}<option value={`${o.entity}.${o.attribute}`}>{o.label}</option>{/each}
 						</select>
 					</td>
@@ -84,16 +91,14 @@
 							title={why}
 							onclick={() => (rows = rows.filter((_, j) => j !== i))}
 						>
-							Remove
+							{t('common.remove')}
 						</button>
 					</td>
 				</tr>
 			{:else}
 				<tr>
 					<td colspan="3" class="muted" data-label="">
-						No fields mapped yet.{fields.length
-							? ''
-							: ' Test the connection (or preview columns) to discover the source fields.'}
+						{t('knowledge.source.map.empty')}{fields.length ? '' : t('knowledge.source.map.empty_hint')}
 					</td>
 				</tr>
 			{/each}
@@ -104,10 +109,14 @@
 	{#each fields as f}<option value={f}></option>{/each}
 </datalist>
 <div class="actions">
-	<button type="button" class="btn sm" {disabled} title={why} onclick={add}>Add mapping</button>
+	<button type="button" class="btn sm" {disabled} title={why} onclick={add}>
+		{t('knowledge.source.map.add')}
+	</button>
 	{#if unmapped > 0}
 		<button type="button" class="btn sm" {disabled} title={why} onclick={mapAll}>
-			Map all {unmapped} field{unmapped === 1 ? '' : 's'}
+			{unmapped === 1
+				? t('knowledge.source.map.all_one', { count: unmapped })
+				: t('knowledge.source.map.all_many', { count: unmapped })}
 		</button>
 	{/if}
 	{#if note}<span class="muted" role="status">{note}</span>{/if}

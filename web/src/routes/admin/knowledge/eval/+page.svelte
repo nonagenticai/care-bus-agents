@@ -7,6 +7,7 @@
 	import { toast } from '$lib/ui/toaster.svelte';
 	import { storeTree } from '$lib/sources';
 	import { afterPollError } from '$lib/poll';
+	import { t } from '$lib/i18n/locale.svelte';
 	import {
 		EVAL_MAX_QUESTIONS,
 		EVAL_MODES,
@@ -46,7 +47,7 @@
 	questions.refresh();
 	stores.refresh();
 	const canWrite = $derived(session.can('tenant_admin'));
-	const why = $derived(canWrite ? '' : 'Needs the tenant_admin role');
+	const why = $derived(canWrite ? '' : t('knowledge.needs_admin'));
 	const qItems = $derived(questions.value.state === 'ok' ? questions.value.data.items : []);
 
 	// ---- questions: add / edit / delete / import ----
@@ -78,7 +79,7 @@
 			const input = inputOf(form);
 			if (editing) await api().updateEvalQuestion(editing.id, input);
 			else await api().createEvalQuestion(input);
-			toast(editing ? 'Question saved.' : 'Question added.');
+			toast(editing ? t('knowledge.eval.question_saved') : t('knowledge.eval.question_added'));
 			formOpen = false;
 			editing = null;
 			form = emptyForm();
@@ -93,8 +94,8 @@
 		confirmDel = null;
 		const ok = await guard(
 			() => api().deleteEvalQuestion(q.id),
-			'Question deleted. Earlier runs keep it.',
-			'Not deleted',
+			t('knowledge.eval.question_deleted'),
+			t('knowledge.not_deleted'),
 		);
 		if (ok) questions.refresh();
 	}
@@ -108,7 +109,11 @@
 		importErr = '';
 		try {
 			const r = await api().importEvalQuestions(file);
-			toast(`Imported ${r.added} question${r.added === 1 ? '' : 's'}; the tenant now has ${r.total}.`);
+			toast(
+				r.added === 1
+					? t('knowledge.eval.imported_one', { added: r.added, total: r.total })
+					: t('knowledge.eval.imported_many', { added: r.added, total: r.total }),
+			);
 			file = null;
 			questions.refresh();
 		} catch (e) {
@@ -128,7 +133,7 @@
 	const picked = $derived(EVAL_MODES.filter((m) => modes[m]));
 	const storeItems = $derived(stores.value.state === 'ok' ? storeTree(stores.value.data.items) : []);
 	const storeName = (id: string | null) => {
-		if (!id) return 'Whole tree';
+		if (!id) return t('knowledge.eval.whole_tree');
 		const s = stores.value.state === 'ok' ? stores.value.data.items.find((x) => x.id === id) : undefined;
 		return s?.name ?? id.slice(0, 8);
 	};
@@ -200,11 +205,11 @@
 			progress = null;
 			pollErr =
 				step.kind === 'gone'
-					? { message: 'This run no longer exists.', retry: null }
+					? { message: t('knowledge.eval.poll_gone'), retry: null }
 					: step.kind === 'auth'
 						? { message: step.message, retry: null }
 						: {
-								message: `Lost track of this run after ${failures} failed reads: ${step.message}`,
+								message: t('knowledge.eval.poll_lost', { count: failures, message: step.message }),
 								retry: id,
 							};
 			if (step.kind === 'gone') runs.refresh();
@@ -220,8 +225,9 @@
 			return;
 		}
 		watching = null;
-		if (r.status === 'failed') toast(`Eval failed: ${r.error ?? 'strata_rag gave no reason'}`, 'err');
-		else toast(`Eval finished: ${r.verdict}.`);
+		if (r.status === 'failed')
+			toast(t('knowledge.eval.failed_toast', { message: r.error ?? t('knowledge.eval.no_reason') }), 'err');
+		else toast(t('knowledge.eval.finished_toast', { verdict: String(r.verdict) }));
 		runs.refresh();
 	}
 
@@ -247,7 +253,7 @@
 			runPages = [...runPages, ...p.items];
 			runsNext = p.next;
 		} catch (e) {
-			toast(`Could not load more runs: ${(e as Error).message}`, 'err');
+			toast(t('knowledge.eval.load_more_error', { message: (e as Error).message }), 'err');
 		}
 		loadingMore = false;
 	}
@@ -307,134 +313,145 @@
 
 <header class="page-head">
 	<div>
-		<h1>RAG eval</h1>
-		<p>
-			Golden questions for this tenant's knowledge, scored by strata_rag as recall@1/5/10 per search mode.
-			Every run is kept, so a change to sources, stores or routing can be compared with the run before it.
-		</p>
+		<h1>{t('knowledge.eval.title')}</h1>
+		<p>{t('knowledge.eval.intro')}</p>
 	</div>
 	<div class="actions"><Freshness resource={questions} /></div>
 </header>
 
 <Card
-	title="Questions"
+	title={t('knowledge.eval.questions')}
 	sub={questions.value.state === 'ok' || questions.value.state === 'empty'
-		? `${qItems.length} of ${EVAL_MAX_QUESTIONS}`
+		? t('knowledge.eval.questions_sub', { count: qItems.length, max: EVAL_MAX_QUESTIONS })
 		: undefined}
 >
 	{#snippet actions()}
 		<button class="btn sm primary" type="button" disabled={!canWrite} title={why} onclick={openNew}>
-			Add question
+			{t('knowledge.eval.add_question')}
 		</button>
 	{/snippet}
 	{#if formOpen}
 		<form
 			class="form-grid q-form"
-			aria-label={editing ? 'Edit question' : 'New question'}
+			aria-label={editing ? t('knowledge.eval.edit_question') : t('knowledge.eval.new_question')}
 			onsubmit={(e) => {
 				e.preventDefault();
 				save();
 			}}
 		>
 			<label class="field wide">
-				<span class="label">Question</span><input
+				<span class="label">{t('common.question')}</span><input
 					class="input"
 					bind:value={form.query}
-					placeholder="How long does a refund take?"
+					placeholder={t('knowledge.eval.ph_question')}
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Expected document</span><input
+				<span class="label">{t('knowledge.eval.expected_document')}</span><input
 					class="input"
 					bind:value={form.expected_document}
-					placeholder="Title, source or file name"
+					placeholder={t('knowledge.eval.ph_document')}
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Expected text</span><input
+				<span class="label">{t('knowledge.eval.expected_text')}</span><input
 					class="input"
 					bind:value={form.expected_text}
-					placeholder="Words the passage contains"
+					placeholder={t('knowledge.eval.ph_text')}
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Expected leaf store</span><input
+				<span class="label">{t('knowledge.eval.expected_leaf')}</span><input
 					class="input"
 					bind:value={form.expected_leaf}
-					placeholder="Leaf name, path a/b or id (optional)"
+					placeholder={t('knowledge.eval.ph_leaf')}
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Document ids</span><textarea
+				<span class="label">{t('knowledge.eval.document_ids')}</span><textarea
 					class="input"
 					rows="2"
 					bind:value={form.expected_document_ids}></textarea>
 			</label>
 			<label class="field">
-				<span class="label">Chunk ids</span><textarea
+				<span class="label">{t('knowledge.eval.chunk_ids')}</span><textarea
 					class="input"
 					rows="2"
 					bind:value={form.expected_chunk_ids}></textarea>
 			</label>
-			<p class="muted wide">
-				A result counts as a hit when it matches any expectation. The leaf store only scores routing.
-			</p>
-			{#if formErr}<div class="callout err wide" role="alert">{formErr}</div>{/if}
+			<p class="muted wide">{t('knowledge.eval.hit_help')}</p>
+			{#if formErr}<div class="callout err wide" role="alert" dir="auto">{formErr}</div>{/if}
 			<div class="row wide">
 				<button class="btn primary" type="submit" disabled={!!problem || saving} title={problem ?? ''}>
-					{saving ? 'Saving…' : editing ? 'Save question' : 'Add question'}
+					{saving
+						? t('knowledge.eval.saving')
+						: editing
+							? t('knowledge.eval.save_question')
+							: t('knowledge.eval.add_question')}
 				</button>
-				<button class="btn" type="button" onclick={() => (formOpen = false)}>Cancel</button>
+				<button class="btn" type="button" onclick={() => (formOpen = false)}>{t('common.cancel')}</button>
 				{#if problem}<span class="muted">{problem}</span>{/if}
 			</div>
 		</form>
 	{/if}
 	{#if confirmDel}
-		<div class="callout err" role="alertdialog" aria-label="Delete question">
-			<strong>Delete “{confirmDel.query}”?</strong>
-			<span>It is no longer scored. Runs that already scored it keep it.</span>
+		<div class="callout err" role="alertdialog" aria-label={t('knowledge.eval.delete_aria')}>
+			<strong dir="auto">{t('knowledge.eval.delete_confirm', { query: confirmDel.query })}</strong>
+			<span>{t('knowledge.eval.delete_body')}</span>
 			<span>
-				<button class="btn sm" type="button" onclick={() => remove(confirmDel!)}>Delete question</button>
-				<button class="btn sm" type="button" onclick={() => (confirmDel = null)}>Keep it</button>
+				<button class="btn sm" type="button" onclick={() => remove(confirmDel!)}>
+					{t('knowledge.eval.delete_button')}
+				</button>
+				<button class="btn sm" type="button" onclick={() => (confirmDel = null)}>
+					{t('common.keep_it')}
+				</button>
 			</span>
 		</div>
 	{/if}
 	{#if questions.value.state === 'unavailable'}
 		<Unavailable reason={questions.value.reason} retry={questions.retry} />
 	{:else if questions.value.state === 'empty'}
-		<div class="empty">No questions yet. Add one, or import a CSV.</div>
+		<div class="empty">{t('knowledge.eval.empty')}</div>
 	{:else if questions.value.state === 'loading'}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else}
 		<div class="tbl-wrap">
-			<table class="tbl stack-phone" aria-label="Eval questions">
-				<thead><tr><th>Question</th><th>A hit is</th><th>Leaf</th><th></th></tr></thead>
+			<table class="tbl stack-phone" aria-label={t('knowledge.eval.questions_table')}>
+				<thead>
+					<tr>
+						<th>{t('common.question')}</th><th>{t('knowledge.eval.col_hit')}</th><th>
+							{t('knowledge.eval.col_leaf')}
+						</th><th></th>
+					</tr>
+				</thead>
 				<tbody>
 					{#each qItems as q (q.id)}
 						<tr>
-							<td data-label="Question">{q.query}</td>
-							<td class="muted" data-label="A hit is">{expectations(q).join(' or ')}</td>
-							<td class="mono" data-label="Leaf">{q.expected_leaf ?? '—'}</td>
+							<td data-label={t('common.question')} dir="auto">{q.query}</td>
+							<td class="muted" data-label={t('knowledge.eval.col_hit')} dir="auto">
+								{expectations(q).join(t('knowledge.eval.join_or'))}
+							</td>
+							<td class="mono" data-label={t('knowledge.eval.col_leaf')}>{q.expected_leaf ?? '—'}</td>
 							<td class="r nowrap" data-label="">
 								<button
 									class="btn sm"
 									type="button"
 									disabled={!canWrite}
 									title={why}
-									aria-label="Edit {q.query}"
+									aria-label={t('knowledge.eval.edit_aria', { query: q.query })}
 									onclick={() => openEdit(q)}
 								>
-									Edit
+									{t('common.edit')}
 								</button>
 								<button
 									class="btn sm"
 									type="button"
 									disabled={!canWrite}
 									title={why}
-									aria-label="Delete {q.query}"
+									aria-label={t('knowledge.eval.delete_aria_query', { query: q.query })}
 									onclick={() => (confirmDel = q)}
 								>
-									Delete
+									{t('common.delete')}
 								</button>
 							</td>
 						</tr>
@@ -451,7 +468,7 @@
 		}}
 	>
 		<label class="field">
-			<span class="label">Import CSV</span><input
+			<span class="label">{t('knowledge.eval.import_label')}</span><input
 				class="input"
 				type="file"
 				accept=".csv,text/csv,text/plain"
@@ -460,20 +477,17 @@
 			/>
 		</label>
 		<button class="btn" type="submit" disabled={!canWrite || !file || importing} title={why}>
-			{importing ? 'Importing…' : 'Import'}
+			{importing ? t('knowledge.eval.importing') : t('common.import')}
 		</button>
-		<span class="muted">
-			Header row with <code>query</code> and any of <code>expected_document</code>,
-			<code>expected_text</code>, <code>expected_document_ids</code>, <code>expected_chunk_ids</code>,
-			<code>expected_leaf</code>; ids separated by <code>;</code>. All rows or none.
-		</span>
+		<!-- prettier-ignore -->
+		<span class="muted">{t('knowledge.eval.import_lead')}<code>query</code>{t('knowledge.eval.import_any_of')}<code>expected_document</code>, <code>expected_text</code>, <code>expected_document_ids</code>, <code>expected_chunk_ids</code>, <code>expected_leaf</code>{t('knowledge.eval.import_ids')}<code>;</code>{t('knowledge.eval.import_all_or_none')}</span>
 	</form>
 	{#if importErr}<div class="callout err" role="alert">
-			<strong>Nothing imported</strong><span>{importErr}</span>
+			<strong>{t('knowledge.eval.import_none')}</strong><span dir="auto">{importErr}</span>
 		</div>{/if}
 </Card>
 
-<Card title="Run eval" sub="POST /api/knowledge/eval/runs → strata_rag POST /api/eval (source tenant)">
+<Card title={t('knowledge.eval.run_card')} sub={t('knowledge.eval.run_sub')}>
 	<form
 		class="row run"
 		onsubmit={(e) => {
@@ -482,38 +496,38 @@
 		}}
 	>
 		<label class="field">
-			<span class="label">Store</span>
-			<select class="input" bind:value={rootId} aria-label="Store">
-				<option value="">Whole tree</option>
+			<span class="label">{t('common.store')}</span>
+			<select class="input" bind:value={rootId} aria-label={t('common.store')}>
+				<option value="">{t('knowledge.eval.whole_tree')}</option>
 				{#each storeItems as { node, depth } (node.id)}
 					<option value={node.id}>{'  '.repeat(depth)}{node.name} ({node.kind})</option>
 				{/each}
 			</select>
 		</label>
 		<fieldset class="modes">
-			<legend class="label">Modes</legend>
+			<legend class="label">{t('knowledge.eval.modes')}</legend>
 			{#each EVAL_MODES as m (m)}
 				<label class="check"><input type="checkbox" bind:checked={modes[m]} /> {MODE_LABEL[m]}</label>
 			{/each}
 		</fieldset>
-		<label class="field" title="How many router branches each query follows (empty = strata_rag's default)">
-			<span class="label">Branches (beam)</span><input
+		<label class="field" title={t('knowledge.eval.beam_title')}>
+			<span class="label">{t('knowledge.beam')}</span><input
 				class="input"
 				type="number"
 				min="1"
 				max="8"
-				placeholder="default"
+				placeholder={t('knowledge.eval.default')}
 				bind:value={beam}
 			/>
 		</label>
-		<label class="field" title="Passages scoring below this (0 to 1) are left out (empty = default)">
-			<span class="label">Minimum score</span><input
+		<label class="field" title={t('knowledge.eval.min_score_title')}>
+			<span class="label">{t('knowledge.min_score')}</span><input
 				class="input"
 				type="number"
 				min="0"
 				max="1"
 				step="0.05"
-				placeholder="default"
+				placeholder={t('knowledge.eval.default')}
 				bind:value={minScore}
 			/>
 		</label>
@@ -523,29 +537,33 @@
 			disabled={!canWrite || busy || picked.length === 0 || qItems.length === 0}
 			title={why ||
 				(watching
-					? 'An eval is running; one at a time per tenant'
+					? t('knowledge.eval.why_running')
 					: picked.length === 0
-						? 'Pick at least one mode'
+						? t('knowledge.eval.why_pick_mode')
 						: qItems.length === 0
-							? 'Add questions first'
+							? t('knowledge.eval.why_add_questions')
 							: '')}
 		>
-			{starting ? 'Starting…' : watching ? 'Running…' : 'Run eval'}
+			{starting
+				? t('knowledge.eval.starting')
+				: watching
+					? t('knowledge.eval.running_button')
+					: t('knowledge.eval.run_button')}
 		</button>
 	</form>
 	{#if watching}
 		<p class="muted" role="status" data-testid="run-progress">
-			Running{progress ? `: ${progressLabel(progress)}` : '…'}. strata_rag scores it in the background (laya
-			and hybrid call laya for every question), so you can leave this page and come back; the run stays in the
-			list.
+			{t('knowledge.eval.running', {
+				progress: progress ? `: ${progressLabel(progress)}` : '…',
+			})}
 		</p>
 	{/if}
 	{#if pollErr}
 		<div class="callout err" role="alert" data-testid="poll-error">
-			<span>{pollErr.message}</span>
+			<span dir="auto">{pollErr.message}</span>
 			{#if pollErr.retry}<span>
 					<button class="btn sm" type="button" onclick={() => pollErr?.retry && watch(pollErr.retry)}>
-						Retry
+						{t('common.retry')}
 					</button>
 				</span>{/if}
 		</div>
@@ -554,17 +572,17 @@
 		<div class="callout err" role="alert">
 			<strong>
 				{runErr.code === 'eval_not_ready'
-					? 'Not ready to evaluate'
+					? t('knowledge.eval.not_ready')
 					: runErr.code === 'eval_running'
-						? 'An eval is already running'
-						: 'Eval failed'}
+						? t('knowledge.eval.already_running')
+						: t('knowledge.eval.failed_title')}
 			</strong>
-			<span class="pre">{runErr.message}</span>
+			<span class="pre" dir="auto">{runErr.message}</span>
 		</div>
 	{/if}
 </Card>
 
-<Card title="Runs" sub="Newest first. Tick two to compare.">
+<Card title={t('knowledge.eval.runs_card')} sub={t('knowledge.eval.runs_sub')}>
 	{#snippet actions()}
 		<button
 			class="btn sm"
@@ -572,22 +590,24 @@
 			disabled={chosen.length !== 2 || cmp.s === 'loading'}
 			onclick={compareChosen}
 		>
-			Compare selected
+			{t('knowledge.eval.compare_selected')}
 		</button>
 	{/snippet}
 	{#if runs.value.state === 'unavailable'}
 		<Unavailable reason={runs.value.reason} retry={runs.retry} />
 	{:else if runs.value.state === 'empty'}
-		<div class="empty">No eval runs yet.</div>
+		<div class="empty">{t('knowledge.eval.runs_empty')}</div>
 	{:else if runs.value.state === 'loading'}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else}
 		<div class="tbl-wrap">
-			<table class="tbl dense stack-phone" aria-label="Eval runs">
+			<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.runs_table')}>
 				<thead>
 					<tr>
-						<th></th><th>Started</th><th>Store</th><th class="r">Questions</th><th>Verdict</th>
-						<th>Recall@1 / @5 / @10 per mode</th><th></th>
+						<th></th><th>{t('knowledge.started')}</th><th>{t('common.store')}</th><th class="r">
+							{t('knowledge.eval.questions')}
+						</th><th>{t('knowledge.eval.col_verdict')}</th>
+						<th>{t('knowledge.eval.col_recalls')}</th><th></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -596,19 +616,19 @@
 							<td data-label="">
 								<input
 									type="checkbox"
-									aria-label="Compare run {when(r.started_at)}"
+									aria-label={t('knowledge.eval.compare_run_aria', { when: when(r.started_at) })}
 									disabled={r.status !== 'completed'}
 									checked={chosen.includes(r.id)}
 									onchange={() => toggle(r.id)}
 								/>
 							</td>
-							<td class="nowrap" data-label="Started">{when(r.started_at)}</td>
-							<td data-label="Store">{storeName(r.root_id)}</td>
-							<td class="r" data-label="Questions">{r.question_count}</td>
-							<td data-label="Verdict">
+							<td class="nowrap" data-label={t('knowledge.started')}>{when(r.started_at)}</td>
+							<td data-label={t('common.store')}>{storeName(r.root_id)}</td>
+							<td class="r" data-label={t('knowledge.eval.questions')}>{r.question_count}</td>
+							<td data-label={t('knowledge.eval.col_verdict')}>
 								<Chip text={runChip(r).text} variant={runChip(r).variant} title={r.error ?? undefined} />
 							</td>
-							<td data-label="Recall@1 / @5 / @10 per mode">
+							<td data-label={t('knowledge.eval.col_recalls')}>
 								{#each r.reports ?? [] as rep (rep.mode)}
 									<span class="rec mono">
 										<b>{rep.mode}</b>
@@ -617,7 +637,9 @@
 								{/each}
 							</td>
 							<td data-label="">
-								<button class="btn sm" type="button" onclick={() => open(r)}>Open</button>
+								<button class="btn sm" type="button" onclick={() => open(r)}>
+									{t('knowledge.eval.open')}
+								</button>
 							</td>
 						</tr>
 					{/each}
@@ -626,7 +648,7 @@
 		</div>
 		{#if runsNext}
 			<button class="btn sm" type="button" disabled={loadingMore} onclick={moreRuns}>
-				{loadingMore ? 'Loading…' : 'Load more'}
+				{loadingMore ? t('common.loading') : t('knowledge.load_more')}
 			</button>
 		{/if}
 	{/if}
@@ -635,48 +657,61 @@
 {#if detail.s !== 'idle' && detail.head}
 	{@const r = detail.head}
 	<Card
-		title="Run {when(r.started_at)}"
-		sub="{storeName(r.root_id)} · {countOf(
-			r,
-		)} questions · beam {r.beam} · min score {r.min_score}{r.took_ms == null
-			? ''
-			: ` · took ${(r.took_ms / 1000).toFixed(1)} s`}"
+		title={t('knowledge.eval.run_title', { when: when(r.started_at) })}
+		sub={t('knowledge.eval.run_detail_sub', {
+			store: storeName(r.root_id),
+			count: countOf(r),
+			beam: r.beam,
+			min_score: r.min_score ?? '',
+		}) +
+			(r.took_ms == null
+				? ''
+				: t('knowledge.eval.run_detail_took', { seconds: (r.took_ms / 1000).toFixed(1) }))}
 	>
 		<div data-testid="run-detail">
 			<p><Chip text={runChip(r).text} variant={runChip(r).variant} /></p>
 			{#if r.status === 'running'}
 				<p class="muted" role="status">
-					Scoring{r.progress ? ` ${progressLabel(r.progress)}` : ''}. The results appear here when it
-					completes.
+					{r.progress
+						? t('knowledge.eval.scoring_progress', { progress: progressLabel(r.progress) })
+						: t('knowledge.eval.scoring')}
 				</p>
 			{:else if r.status === 'failed'}
 				<div class="callout err" role="alert">
-					<strong>The eval failed</strong><span class="pre">{r.error ?? 'strata_rag gave no reason.'}</span>
+					<strong>{t('knowledge.eval.failed_body_title')}</strong><span class="pre" dir="auto">
+						{r.error ?? t('knowledge.eval.no_reason_period')}
+					</span>
 				</div>
 			{/if}
 			{#if r.reports}
 				<div class="tbl-wrap">
-					<table class="tbl dense stack-phone" aria-label="Recall per mode">
+					<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.recall_table')}>
 						<thead>
 							<tr>
-								<th>Mode</th><th class="r">Recall@1</th><th class="r">Recall@5</th><th class="r">
-									Recall@10
+								<th>{t('knowledge.eval.col_mode')}</th><th class="r">
+									{t('knowledge.eval.col_recall_1')}
+								</th><th class="r">{t('knowledge.eval.col_recall_5')}</th><th class="r">
+									{t('knowledge.eval.col_recall_10')}
 								</th>
-								<th class="r">Leaf accuracy</th><th class="r">Laya consulted</th><th class="r">
-									Laya fallbacks
+								<th class="r">{t('knowledge.eval.col_leaf_accuracy')}</th><th class="r">
+									{t('knowledge.eval.col_laya_consulted')}
+								</th><th class="r">
+									{t('knowledge.eval.col_laya_fallbacks')}
 								</th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each r.reports ?? [] as rep (rep.mode)}
 								<tr>
-									<td data-label="Mode">{MODE_LABEL[rep.mode] ?? rep.mode}</td>
-									<td class="r" data-label="Recall@1">{pct(rep.recall_at_1)}</td>
-									<td class="r" data-label="Recall@5">{pct(rep.recall_at_5)}</td>
-									<td class="r" data-label="Recall@10">{pct(rep.recall_at_10)}</td>
-									<td class="r" data-label="Leaf accuracy">{pct(rep.leaf_accuracy)}</td>
-									<td class="r" data-label="Laya consulted">{rep.laya_consulted}</td>
-									<td class="r" data-label="Laya fallbacks">{rep.laya_fallbacks}</td>
+									<td data-label={t('knowledge.eval.col_mode')}>{MODE_LABEL[rep.mode] ?? rep.mode}</td>
+									<td class="r" data-label={t('knowledge.eval.col_recall_1')}>{pct(rep.recall_at_1)}</td>
+									<td class="r" data-label={t('knowledge.eval.col_recall_5')}>{pct(rep.recall_at_5)}</td>
+									<td class="r" data-label={t('knowledge.eval.col_recall_10')}>{pct(rep.recall_at_10)}</td>
+									<td class="r" data-label={t('knowledge.eval.col_leaf_accuracy')}>
+										{pct(rep.leaf_accuracy)}
+									</td>
+									<td class="r" data-label={t('knowledge.eval.col_laya_consulted')}>{rep.laya_consulted}</td>
+									<td class="r" data-label={t('knowledge.eval.col_laya_fallbacks')}>{rep.laya_fallbacks}</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -684,32 +719,32 @@
 				</div>
 			{/if}
 			{#if detail.s === 'loading'}
-				<p class="muted">Loading per-question results…</p>
+				<p class="muted">{t('knowledge.eval.loading_questions')}</p>
 			{:else if detail.s === 'err'}
 				<Unavailable reason={detail.err} retry={() => open(r)} />
 			{:else if detail.full && detail.full.status === 'completed'}
 				{@const full = detail.full}
 				<div class="tbl-wrap">
-					<table class="tbl dense stack-phone" aria-label="Per-question hits">
+					<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.per_question_table')}>
 						<thead>
 							<tr>
-								<th>Question</th>
+								<th>{t('common.question')}</th>
 								{#each r.modes as m (m)}<th class="r">{m}</th>{/each}
 							</tr>
 						</thead>
 						<tbody>
 							{#each grid(full) as row (row.index)}
 								<tr>
-									<td data-label="Question">
+									<td data-label={t('common.question')} dir="auto">
 										{row.question.query}<span class="cell-sub">
-											{expectations(row.question).join(' or ')}
+											{expectations(row.question).join(t('knowledge.eval.join_or'))}
 										</span>
 									</td>
 									{#each r.modes as m (m)}
 										{@const c = row.cells[m]}
 										<td class="r mono" class:miss={c?.rank == null} data-label={m}>
 											{rankLabel(c?.rank)}{#if c?.leaf_hit != null}<span class="cell-sub">
-													{c.leaf_hit ? 'leaf ✓' : 'leaf ✗'}
+													{c.leaf_hit ? t('knowledge.eval.leaf_hit') : t('knowledge.eval.leaf_miss')}
 												</span>{/if}
 										</td>
 									{/each}
@@ -724,41 +759,50 @@
 {/if}
 
 {#if cmp.s !== 'idle'}
-	<Card title="Compare runs">
+	<Card title={t('knowledge.eval.compare_card')}>
 		{#if cmp.s === 'loading'}
-			<p class="muted">Loading both runs…</p>
+			<p class="muted">{t('knowledge.eval.compare_loading')}</p>
 		{:else if cmp.s === 'err'}
 			<Unavailable reason={cmp.err} retry={compareChosen} />
 		{:else if comparison && cmp.a && cmp.b}
 			<div data-testid="run-compare">
 				<p class="muted">
-					A = {when(cmp.a.started_at)} ({storeName(cmp.a.root_id)}), B = {when(cmp.b.started_at)} ({storeName(
-						cmp.b.root_id,
-					)}). {comparison.better} better, {comparison.worse} worse.
+					{t('knowledge.eval.compare_summary', {
+						a: when(cmp.a.started_at),
+						a_store: storeName(cmp.a.root_id),
+						b: when(cmp.b.started_at),
+						b_store: storeName(cmp.b.root_id),
+						better: comparison.better,
+						worse: comparison.worse,
+					})}
 				</p>
 				{#if comparison.modes.length === 0}
-					<div class="empty">The two runs share no mode.</div>
+					<div class="empty">{t('knowledge.eval.compare_no_mode')}</div>
 				{:else}
 					<div class="tbl-wrap">
-						<table class="tbl dense stack-phone" aria-label="Recall change">
+						<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.recall_change_table')}>
 							<thead>
 								<tr>
-									<th>Mode</th><th class="r">@1 A → B</th><th class="r">@5 A → B</th><th class="r">
-										@10 A → B
+									<th>{t('knowledge.eval.col_mode')}</th><th class="r">{t('knowledge.eval.col_1_ab')}</th><th
+										class="r"
+									>
+										{t('knowledge.eval.col_5_ab')}
+									</th><th class="r">
+										{t('knowledge.eval.col_10_ab')}
 									</th>
 								</tr>
 							</thead>
 							<tbody>
 								{#each comparison.recall as d (d.mode)}
 									<tr>
-										<td data-label="Mode">{MODE_LABEL[d.mode]}</td>
-										<td class="r" data-label="@1 A → B">
+										<td data-label={t('knowledge.eval.col_mode')}>{MODE_LABEL[d.mode]}</td>
+										<td class="r" data-label={t('knowledge.eval.col_1_ab')}>
 											{pct(d.a.recall_at_1)} → {pct(d.b.recall_at_1)} <b>{delta(d.d1)}</b>
 										</td>
-										<td class="r" data-label="@5 A → B">
+										<td class="r" data-label={t('knowledge.eval.col_5_ab')}>
 											{pct(d.a.recall_at_5)} → {pct(d.b.recall_at_5)} <b>{delta(d.d5)}</b>
 										</td>
-										<td class="r" data-label="@10 A → B">
+										<td class="r" data-label={t('knowledge.eval.col_10_ab')}>
 											{pct(d.a.recall_at_10)} → {pct(d.b.recall_at_10)} <b>{delta(d.d10)}</b>
 										</td>
 									</tr>
@@ -767,25 +811,30 @@
 						</table>
 					</div>
 					<div class="tbl-wrap">
-						<table class="tbl dense stack-phone" aria-label="Per-question change">
+						<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.question_change_table')}>
 							<thead>
 								<tr>
-									<th>Question</th>
-									{#each comparison.modes as m (m)}<th class="r">{m} A → B</th>{/each}
+									<th>{t('common.question')}</th>
+									{#each comparison.modes as m (m)}<th class="r">
+											{t('knowledge.eval.mode_arrow', { mode: m })}
+										</th>{/each}
 								</tr>
 							</thead>
 							<tbody>
 								{#each comparison.rows as row, i (i)}
 									<tr>
-										<td data-label="Question">{row.query}</td>
+										<td data-label={t('common.question')} dir="auto">{row.query}</td>
 										{#if row.only}
 											<td class="muted" colspan={comparison.modes.length} data-label="">
-												Only in run {row.only.toUpperCase()}
+												{t('knowledge.eval.only_in_run', { run: row.only.toUpperCase() })}
 											</td>
 										{:else}
 											{#each comparison.modes as m (m)}
 												{@const c = row.cells[m]}
-												<td class="r mono {c?.change ?? ''}" data-label={`${m} A → B`}>
+												<td
+													class="r mono {c?.change ?? ''}"
+													data-label={t('knowledge.eval.mode_arrow', { mode: m })}
+												>
 													{rankLabel(c?.a)} → {rankLabel(c?.b)}
 												</td>
 											{/each}

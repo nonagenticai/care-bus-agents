@@ -29,6 +29,7 @@
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import { nextSort, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	const STATUSES = [
 		'queued',
@@ -80,7 +81,7 @@
 		if (before) void setQuery({ before: '', previous: '' });
 	}
 	const canWrite = $derived(session.can('tenant_admin'));
-	const why = $derived(canWrite ? '' : 'Needs the tenant_admin role');
+	const why = $derived(canWrite ? '' : t('knowledge.needs_admin'));
 	let open = $state(false);
 	let confirmCancel = $state(false);
 	let confirmDelete = $state(false);
@@ -167,21 +168,21 @@
 		!cur
 			? ''
 			: cur.status === 'cancelling'
-				? 'Cancelling: the step in flight finishes first'
+				? t('knowledge.jobs.cancel_why_cancelling')
 				: cur.status === 'deleting'
-					? 'Being deleted'
+					? t('knowledge.jobs.cancel_why_deleting')
 					: cancellable
 						? ''
-						: 'The job has ended',
+						: t('knowledge.jobs.cancel_why_ended'),
 	);
 	const deleteWhy = $derived(
 		!cur || deletable
 			? ''
 			: bgDeleting === cur.id
-				? 'Being deleted in the background'
+				? t('knowledge.jobs.delete_why_background')
 				: ended(cur)
-					? 'Its page jobs are still running: cancel it first'
-					: 'Only an ended job can be deleted: cancel it first',
+					? t('knowledge.jobs.delete_why_pages')
+					: t('knowledge.jobs.delete_why_ended'),
 	);
 	// strata_ingest's error is `{class, code, message, provider}`: show `code: message`.
 	const errText = (e: unknown) => {
@@ -215,10 +216,10 @@
 			},
 			() =>
 				kind === 'retry'
-					? 'Job queued again.'
+					? t('knowledge.jobs.job_queued')
 					: box.v?.status === 'cancelling'
-						? 'Cancelling: the step in flight finishes first.'
-						: 'Job cancelled.',
+						? t('knowledge.jobs.cancelling_toast')
+						: t('knowledge.jobs.job_cancelled'),
 		);
 		if (ok && box.v) {
 			cur = box.v;
@@ -240,11 +241,13 @@
 			},
 			() =>
 				later
-					? 'Deleting… strata_ingest finishes it in the background.'
-					: kept
-						? `Job deleted. Its ${kept} document${kept === 1 ? '' : 's'} stay${kept === 1 ? 's' : ''} in the knowledge store.`
-						: 'Job deleted.',
-			'Delete did not finish',
+					? t('knowledge.jobs.deleting_toast')
+					: kept === 1
+						? t('knowledge.jobs.deleted_docs_one', { count: kept })
+						: kept
+							? t('knowledge.jobs.deleted_docs_many', { count: kept })
+							: t('knowledge.jobs.job_deleted'),
+			t('knowledge.jobs.delete_not_finished'),
 		);
 		refusal = out.kind === 'ok' ? null : deleteRefusal(out.error);
 		refusedParent = out.kind === 'ok' ? null : refusalParent(out.error);
@@ -287,7 +290,7 @@
 				return;
 			}
 			bgDeleting = null;
-			toast(`The delete stopped: the job is ${j.status}.`, 'err');
+			toast(t('knowledge.jobs.delete_stopped', { status: j.status }), 'err');
 		} catch (e) {
 			if (!alive || bgDeleting !== id) return;
 			delFailures += 1;
@@ -298,16 +301,14 @@
 			}
 			bgDeleting = null;
 			if (step.kind === 'gone') {
-				toast('Job deleted.');
+				toast(t('knowledge.jobs.job_deleted'));
 				if (cur?.id === id) {
 					open = false;
 					cur = null;
 				}
 			} else
 				toast(
-					step.kind === 'auth'
-						? step.message
-						: `Lost track of the delete: ${step.message}. Refresh to see where it is.`,
+					step.kind === 'auth' ? step.message : t('knowledge.jobs.delete_lost', { message: step.message }),
 					'err',
 				);
 		}
@@ -325,38 +326,41 @@
 			refusedParent = null;
 			confirmDelete = true;
 		} catch (e) {
-			toast(`Could not open the parent crawl: ${(e as Error).message}`, 'err');
+			toast(t('knowledge.jobs.open_parent_error', { message: (e as Error).message }), 'err');
 		}
 	}
 </script>
 
 <header class="page-head">
 	<div>
-		<h1>Ingest jobs</h1>
-		<p>What strata_ingest did with each source: steps, providers, models and cost.</p>
+		<h1>{t('knowledge.jobs.title')}</h1>
+		<p>{t('knowledge.jobs.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={fresh} />
-		<a class="btn" href={jobPath(app.job, '/knowledge')}>Sources</a>
+		<a class="btn" href={jobPath(app.job, '/knowledge')}>{t('knowledge.sources.title')}</a>
 	</div>
 </header>
 
 {#if stores.value.state === 'unavailable'}
-	<Unavailable reason={`Stores: ${stores.value.reason}`} retry={() => stores.refresh()} />
+	<Unavailable
+		reason={t('knowledge.sources.unavailable', { reason: stores.value.reason })}
+		retry={() => stores.refresh()}
+	/>
 {/if}
 
 <div class="row">
 	<label class="field">
-		<span class="label">Status</span>
+		<span class="label">{t('common.status')}</span>
 		<select class="input" value={status} onchange={(e) => ((status = e.currentTarget.value), refilter())}>
-			<option value="">All</option>
+			<option value="">{t('common.all')}</option>
 			{#each STATUSES as s}<option value={s}>{s}</option>{/each}
 		</select>
 	</label>
 	<label class="field">
-		<span class="label">Store</span>
+		<span class="label">{t('common.store')}</span>
 		<select class="input" value={store} onchange={(e) => ((store = e.currentTarget.value), refilter())}>
-			<option value="">All</option>
+			<option value="">{t('common.all')}</option>
 			{#if stores.value.state === 'ok'}
 				{#each stores.value.data.items.filter((s) => s.kind === 'leaf') as s}<option value={s.id}>
 						{s.name}
@@ -367,24 +371,30 @@
 </div>
 
 {#if jobs.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if jobs.value.state === 'unavailable'}
 	<Unavailable reason={jobs.value.reason} retry={() => jobs.refresh()} />
 {:else if jobs.value.state === 'empty'}
-	<div class="empty">No ingest jobs match.</div>
+	<div class="empty">{t('knowledge.jobs.empty')}</div>
 	{#if before}<Pagination escape next={null} count={0} busy={jobs.refreshing} />{/if}
 {:else}
 	{#if jobs.value.data.next && !before}
-		<p class="muted" role="status">Showing the newest {LIMIT} jobs.</p>
+		<p class="muted" role="status">{t('knowledge.jobs.newest', { count: LIMIT })}</p>
 	{/if}
 	{#if polling}
-		<p class="muted" role="status">Jobs in progress: this list refreshes every {POLL_MS / 1000} seconds.</p>
+		<p class="muted" role="status">
+			{t('knowledge.jobs.polling', { seconds: POLL_MS / 1000 })}
+		</p>
 	{/if}
-	<FilterInput bind:value={filter} label="Search ingest jobs" placeholder="Search job, source or status" />
+	<FilterInput
+		bind:value={filter}
+		label={t('knowledge.jobs.search_label')}
+		placeholder={t('knowledge.jobs.search_placeholder')}
+	/>
 	{#if (search || filter) && rows.length === 0}
 		<div class="empty">
-			No ingest jobs match “{filter}”.
-			<button class="btn" onclick={() => (filter = '')}>Clear search</button>
+			{t('knowledge.jobs.no_match', { search: filter })}
+			<button class="btn" onclick={() => (filter = '')}>{t('knowledge.clear_search')}</button>
 		</div>
 	{:else}
 		<Card cls="flush">
@@ -392,20 +402,20 @@
 				<table class="tbl clickable stack-phone">
 					<thead>
 						<tr>
-							<SortTh key="created" label="Created" {sort} onSort={toggleSort} />
+							<SortTh key="created" label={t('knowledge.jobs.col_created')} {sort} onSort={toggleSort} />
 							<!-- No store arrow: strata_ingest holds only the store id, so a server order
 							     would contradict the store name this page shows. -->
-							<th>Store</th>
-							<SortTh key="source" label="Source" {sort} onSort={toggleSort} />
-							<SortTh key="status" label="Status" {sort} onSort={toggleSort} />
-							<SortTh key="steps" label="Steps" cls="r" {sort} onSort={toggleSort} />
-							<SortTh key="cost" label="Cost" cls="r" {sort} onSort={toggleSort} />
+							<th>{t('common.store')}</th>
+							<SortTh key="source" label={t('knowledge.jobs.col_source')} {sort} onSort={toggleSort} />
+							<SortTh key="status" label={t('common.status')} {sort} onSort={toggleSort} />
+							<SortTh key="steps" label={t('knowledge.jobs.col_steps')} cls="r" {sort} onSort={toggleSort} />
+							<SortTh key="cost" label={t('knowledge.jobs.col_cost')} cls="r" {sort} onSort={toggleSort} />
 						</tr>
 					</thead>
 					<tbody>
 						{#each rows as j}
 							<tr>
-								<td data-label="Created">
+								<td data-label={t('knowledge.jobs.col_created')}>
 									<button
 										type="button"
 										class="table-action"
@@ -421,11 +431,13 @@
 										{when(j.created_at)}
 									</button>
 								</td>
-								<td class="mono" data-label="Store">{storeName(j.store_id)}</td>
-								<td class="mono" data-label="Source">{jobSourceLabel(j)}</td>
-								<td data-label="Status"><Status word={j.status} /></td>
-								<td class="r" data-label="Steps">{j.steps.length}</td>
-								<td class="r" data-label="Cost">{euros(jobCost(j))}</td>
+								<td class="mono" data-label={t('common.store')}>{storeName(j.store_id)}</td>
+								<td class="mono" data-label={t('knowledge.jobs.col_source')} dir="auto">
+									{jobSourceLabel(j)}
+								</td>
+								<td data-label={t('common.status')}><Status word={j.status} /></td>
+								<td class="r" data-label={t('knowledge.jobs.col_steps')}>{j.steps.length}</td>
+								<td class="r" data-label={t('knowledge.jobs.col_cost')}>{euros(jobCost(j))}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -439,28 +451,34 @@
 <Drawer bind:open title={cur ? jobSourceLabel(cur) : ''} wide>
 	{#if cur}
 		<p class="muted">
-			<Status word={cur.status} /> · {cur.document_ids.length} documents · total {euros(jobCost(cur))}
+			<Status word={cur.status} />{t('knowledge.jobs.drawer_summary', {
+				count: cur.document_ids.length,
+				cost: euros(jobCost(cur)),
+			})}
 		</p>
-		{#if pages}<p class="cell-sub">Page jobs: {childrenSummary(pages)}</p>{/if}
-		{#if cur.error}<p class="cell-sub">{errText(cur.error)}</p>{/if}
+		{#if pages}<p class="cell-sub">
+				{t('knowledge.jobs.page_jobs', { summary: childrenSummary(pages) })}
+			</p>{/if}
+		{#if cur.error}<p class="cell-sub" dir="auto">{errText(cur.error)}</p>{/if}
 		{#if parentId}
-			<p class="cell-sub" data-testid="page-job">
-				A page job of crawl <span class="mono">{parentId.slice(0, 8)}</span>: it is deleted with its parent.
+			<p class="cell-sub" data-testid="page-job" dir="auto">
+				{t('knowledge.jobs.page_job_lead')}<span class="mono">{parentId.slice(0, 8)}</span>{t(
+					'knowledge.jobs.page_job_tail',
+				)}
 			</p>
 		{/if}
 		{#if cur.status === 'deleting' && bgDeleting === cur.id}
 			<div class="callout gap" role="status">
-				<strong>Deleting…</strong>
+				<strong>{t('knowledge.jobs.deleting_title')}</strong>
 				<span>
-					strata_ingest is finishing the delete in the background. The job disappears when it is done.
+					{t('knowledge.jobs.deleting_body')}
 				</span>
 			</div>
 		{:else if cur.status === 'deleting'}
 			<div class="callout gap" role="status">
-				<strong>Partly deleted — retry to finish</strong>
+				<strong>{t('knowledge.jobs.partly_title')}</strong>
 				<span>
-					A delete of this job did not finish (storage could not remove a file). Some of its files are already
-					gone, so it can no longer run or be retried: Retry delete to finish it.
+					{t('knowledge.jobs.partly_body')}
 				</span>
 			</div>
 		{/if}
@@ -468,62 +486,74 @@
 			<table class="tbl dense stack-phone">
 				<thead>
 					<tr>
-						<th>Step</th><th>Provider</th><th>Model</th><th>Status</th><th class="r">Attempt</th><th
+						<th>{t('knowledge.jobs.col_step')}</th><th>{t('knowledge.jobs.col_provider')}</th><th>
+							{t('common.model')}
+						</th><th>{t('common.status')}</th><th class="r">{t('knowledge.jobs.col_attempt')}</th><th
 							class="r"
 						>
-							Cost
+							{t('knowledge.jobs.col_cost')}
 						</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each cur.steps as st}
 						<tr>
-							<td data-label="Step">{st.kind}<span class="cell-sub mono">{st.key}</span></td>
-							<td data-label="Provider">{st.provider ?? '—'}</td>
-							<td class="mono" data-label="Model">{st.model ?? '—'}</td>
-							<td data-label="Status">
-								<Status word={st.status} />{#if st.error}<span class="cell-sub">
+							<td data-label={t('knowledge.jobs.col_step')}>
+								{st.kind}<span class="cell-sub mono">{st.key}</span>
+							</td>
+							<td data-label={t('knowledge.jobs.col_provider')}>{st.provider ?? '—'}</td>
+							<td class="mono" data-label={t('common.model')}>{st.model ?? '—'}</td>
+							<td data-label={t('common.status')}>
+								<Status word={st.status} />{#if st.error}<span class="cell-sub" dir="auto">
 										{errText(st.error)}
 									</span>{/if}
 							</td>
-							<td class="r" data-label="Attempt">{st.attempt}</td>
-							<td class="r" data-label="Cost">{euros(st.cost_micros)}</td>
+							<td class="r" data-label={t('knowledge.jobs.col_attempt')}>{st.attempt}</td>
+							<td class="r" data-label={t('knowledge.jobs.col_cost')}>{euros(st.cost_micros)}</td>
 						</tr>
 					{/each}
 				</tbody>
 			</table>
 		</div>
 		{#if confirmCancel}
-			<div class="callout err" role="alertdialog" aria-label="Cancel job">
-				<strong>Cancel this job?</strong>
+			<div class="callout err" role="alertdialog" aria-label={t('knowledge.jobs.cancel_aria')}>
+				<strong>{t('knowledge.jobs.cancel_title')}</strong>
 				<span>
-					Work already done stays; the unfinished steps are not run. A step in flight finishes first (the job
-					shows cancelling until then).
+					{t('knowledge.jobs.cancel_body')}
 				</span>
 				<span>
-					<button class="btn sm" type="button" onclick={() => act('cancel')}>Confirm cancel</button>
-					<button class="btn sm" type="button" onclick={() => (confirmCancel = false)}>Keep running</button>
+					<button class="btn sm" type="button" onclick={() => act('cancel')}>
+						{t('knowledge.jobs.confirm_cancel')}
+					</button>
+					<button class="btn sm" type="button" onclick={() => (confirmCancel = false)}>
+						{t('knowledge.jobs.keep_running')}
+					</button>
 				</span>
 			</div>
 		{/if}
 		{#if confirmDelete}
-			<div class="callout err" role="alertdialog" aria-label="Delete job">
-				<strong>Delete this job?</strong>
+			<div class="callout err" role="alertdialog" aria-label={t('knowledge.jobs.delete_aria')}>
+				<strong>{t('knowledge.jobs.delete_title')}</strong>
 				<span>
-					Its record and staged files in strata_ingest are removed{cur.child_job_ids?.length
-						? `, with its ${cur.child_job_ids.length} page jobs`
-						: ''}. The {cur.document_ids.length} document{cur.document_ids.length === 1 ? '' : 's'} it delivered
-					stay in the knowledge store: delete them under Stores if they should go too.
+					{t('knowledge.jobs.delete_body_lead')}{cur.child_job_ids?.length
+						? t('knowledge.jobs.delete_body_page_jobs', { count: cur.child_job_ids.length })
+						: ''}{cur.document_ids.length === 1
+						? t('knowledge.jobs.delete_body_docs_one', { count: cur.document_ids.length })
+						: t('knowledge.jobs.delete_body_docs_many', { count: cur.document_ids.length })}
 				</span>
-				{#if refusal}<span role="alert" data-testid="delete-refusal">Not deleted: {refusal}</span>{/if}
+				{#if refusal}<span role="alert" data-testid="delete-refusal" dir="auto">
+						{t('knowledge.jobs.not_deleted', { reason: refusal })}
+					</span>{/if}
 				{#if refusedParent}<span>
 						<button class="btn sm" type="button" onclick={() => refusedParent && openParent(refusedParent)}>
-							Open the parent crawl
+							{t('knowledge.jobs.open_parent')}
 						</button>
 					</span>{/if}
 				<span>
-					<button class="btn sm" type="button" onclick={remove}>Delete job</button>
-					<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>Keep it</button>
+					<button class="btn sm" type="button" onclick={remove}>{t('knowledge.jobs.delete_job')}</button>
+					<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>
+						{t('common.keep_it')}
+					</button>
 				</span>
 			</div>
 		{/if}
@@ -532,10 +562,10 @@
 				class="btn"
 				type="button"
 				disabled={!canWrite || cur.status !== 'failed'}
-				title={why || (cur.status !== 'failed' ? 'Only a failed job can be retried' : '')}
+				title={why || (cur.status !== 'failed' ? t('knowledge.jobs.retry_only_failed') : '')}
 				onclick={() => act('retry')}
 			>
-				Retry
+				{t('common.retry')}
 			</button>
 			<button
 				class="btn"
@@ -544,17 +574,17 @@
 				title={why || cancelWhy}
 				onclick={() => ((confirmCancel = true), (confirmDelete = false))}
 			>
-				Cancel job
+				{t('knowledge.jobs.cancel_aria')}
 			</button>
 			{#if parentId}
 				<button
 					class="btn"
 					type="button"
 					disabled={!canWrite}
-					title={why || 'A page job is deleted only with its crawl: open the parent to delete it'}
+					title={why || t('knowledge.jobs.page_job_delete_title')}
 					onclick={() => parentId && openParent(parentId)}
 				>
-					Delete the parent crawl
+					{t('knowledge.jobs.delete_parent')}
 				</button>
 			{:else}
 				<button
@@ -569,7 +599,9 @@
 						(refusedParent = null)
 					)}
 				>
-					{cur.status === 'deleting' && bgDeleting !== cur.id ? 'Retry delete' : 'Delete job'}
+					{cur.status === 'deleting' && bgDeleting !== cur.id
+						? t('knowledge.jobs.retry_delete')
+						: t('knowledge.jobs.delete_job')}
 				</button>
 			{/if}
 		</div>

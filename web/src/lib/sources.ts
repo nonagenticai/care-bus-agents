@@ -1,4 +1,6 @@
 import { ApiError } from './api/client';
+import { t } from './i18n/locale.svelte';
+import type { AdminKey } from './i18n/messages';
 import type {
 	ChildrenSummary,
 	IngestJob,
@@ -19,19 +21,20 @@ import type {
 	UnsavedSourceTest,
 } from './api/types';
 
-export const SOURCE_TYPES: [SourceType, string, string][] = [
-	['website', 'Website', 'Pages fetched from public URLs'],
-	['api', 'API', 'Records from a REST endpoint, mapped to the ontology'],
-	['file', 'File', 'Documents you upload with each re-sync'],
-	['datatable', 'Datatable', 'A CSV or XLSX table, mapped to the ontology'],
+/** Display labels are catalog keys; translate them at render (`t(label)`). */
+export const SOURCE_TYPES: [SourceType, AdminKey, AdminKey][] = [
+	['website', 'knowledge.source.type.website', 'knowledge.source.type.website_hint'],
+	['api', 'knowledge.source.type.api', 'knowledge.source.type.api_hint'],
+	['file', 'knowledge.source.type.file', 'knowledge.source.type.file_hint'],
+	['datatable', 'knowledge.source.type.datatable', 'knowledge.source.type.datatable_hint'],
 ];
 
 /** How a website source finds its pages (`config.mode`; a config without one is `urls`). */
 export type WebsiteMode = 'urls' | 'crawl' | 'sitemap';
-export const WEBSITE_MODES: [WebsiteMode, string, string][] = [
-	['urls', 'Listed pages', 'Fetch the URLs you list, one per line'],
-	['crawl', 'Crawl', 'Start at one page and follow its links'],
-	['sitemap', 'Sitemap', 'Read the pages a sitemap.xml lists'],
+export const WEBSITE_MODES: [WebsiteMode, AdminKey, AdminKey][] = [
+	['urls', 'knowledge.source.mode.urls', 'knowledge.source.mode.urls_hint'],
+	['crawl', 'knowledge.source.mode.crawl', 'knowledge.source.mode.crawl_hint'],
+	['sitemap', 'knowledge.source.mode.sitemap', 'knowledge.source.mode.sitemap_hint'],
 ];
 
 /** api and datatable carry a mapping and credentials (strata_ingest's extended contract). */
@@ -185,32 +188,27 @@ function websiteErrors(d: SourceDraft): string[] {
 	const e: string[] = [];
 	if (d.mode === 'urls') {
 		const n = listOf(d.urls).length;
-		if (n === 0) e.push('Add at least one URL, one per line.');
-		if (n > 50) e.push('A website source takes at most 50 URLs.');
+		if (n === 0) e.push(t('knowledge.source.err.urls_empty'));
+		if (n > 50) e.push(t('knowledge.source.err.urls_many'));
 		return e;
 	}
 	if (!/^https?:\/\/\S+$/.test(d.url.trim()))
-		e.push(
-			d.mode === 'crawl'
-				? 'The start page must start with http:// or https://.'
-				: 'The sitemap URL must start with http:// or https://.',
-		);
-	const tooMany = (t: string) => listOf(t).length > 50;
+		e.push(d.mode === 'crawl' ? t('knowledge.source.err.start_url') : t('knowledge.source.err.sitemap_url'));
+	const tooMany = (text: string) => listOf(text).length > 50;
 	if (d.mode === 'crawl') {
-		if (!between(d.maxDepth, 1, 5)) e.push('Link depth is a whole number from 1 to 5.');
-		if (!between(d.maxPages, 1, 200)) e.push('Max pages is a whole number from 1 to 200.');
+		if (!between(d.maxDepth, 1, 5)) e.push(t('knowledge.source.err.depth'));
+		if (!between(d.maxPages, 1, 200)) e.push(t('knowledge.source.err.max_pages'));
 		const hosts = listOf(d.allowedDomains);
-		if (tooMany(d.allowedDomains) || !hosts.every(hostOk))
-			e.push('Allowed domains are up to 50 host names, one per line, such as help.example.nl.');
-		if (d.linkQuery.trim().length > 500) e.push('The link query is at most 500 characters.');
+		if (tooMany(d.allowedDomains) || !hosts.every(hostOk)) e.push(t('knowledge.source.err.domains'));
+		if (d.linkQuery.trim().length > 500) e.push(t('knowledge.source.err.link_query'));
 	} else {
-		if (!between(d.maxUrls, 1, 1000)) e.push('Max URLs is a whole number from 1 to 1000.');
-		for (const [label, t] of [
-			['Include', d.include],
-			['Exclude', d.exclude],
+		if (!between(d.maxUrls, 1, 1000)) e.push(t('knowledge.source.err.max_urls'));
+		for (const [label, text] of [
+			[t('knowledge.source.include_word'), d.include],
+			[t('knowledge.source.exclude_word'), d.exclude],
 		] as const)
-			if (tooMany(t) || listOf(t).some((x) => x.length > 200))
-				e.push(`${label} takes up to 50 URL fragments of at most 200 characters.`);
+			if (tooMany(text) || listOf(text).some((x) => x.length > 200))
+				e.push(t('knowledge.source.err.fragments', { label }));
 	}
 	return e;
 }
@@ -233,27 +231,29 @@ export const headerNameOk = (h: string) =>
 	!FORBIDDEN_HEADERS.includes(h.toLowerCase());
 
 export function deleteMessage(r: SourceDeleted): string {
-	const n = (c: number) => `${c} document${c === 1 ? '' : 's'}`;
+	const n = (c: number) =>
+		c === 1
+			? t('knowledge.source.documents_one', { count: c })
+			: t('knowledge.source.documents_many', { count: c });
 	return r.purged
-		? `Source deleted with its ${n(r.documents_deleted)}.`
-		: `Source deleted. ${n(r.documents_kept)} kept in strata_rag.`;
+		? t('knowledge.source.deleted_with', { documents: n(r.documents_deleted) })
+		: t('knowledge.source.deleted_kept', { documents: n(r.documents_kept) });
 }
 
 export function draftErrors(d: SourceDraft): string[] {
 	const e: string[] = [];
-	if (!d.name.trim()) e.push('Give the source a name.');
-	if (!d.targetStoreId) e.push(STORE_MISSING);
+	if (!d.name.trim()) e.push(t('knowledge.source.err.name'));
+	if (!d.targetStoreId) e.push(t('knowledge.source.err.store'));
 	if (d.type === 'website') e.push(...websiteErrors(d));
-	if (structured(d.type) && !/^https?:\/\/\S+$/.test(d.url.trim()))
-		e.push('The URL must start with http:// or https://.');
+	if (structured(d.type) && !/^https?:\/\/\S+$/.test(d.url.trim())) e.push(t('knowledge.source.err.url'));
 	if (structured(d.type) && d.authType === 'header' && !headerNameOk(d.headerName.trim()))
-		e.push('Name a valid header, for example X-Api-Key (not Host or Cookie).');
+		e.push(t('knowledge.source.err.header'));
 	if (d.schedule.trim() && d.schedule.trim().split(/\s+/).length !== 5)
-		e.push('A schedule has five cron fields, for example 0 3 * * *.');
+		e.push(t('knowledge.source.err.schedule'));
 	const fields = d.mapping.map((m) => m.source_field.trim()).filter(Boolean);
-	if (new Set(fields).size !== fields.length) e.push('Each source field can be mapped once.');
+	if (new Set(fields).size !== fields.length) e.push(t('knowledge.source.err.dup_fields'));
 	if (d.mapping.some((m) => m.source_field.trim() && !m.entity))
-		e.push('Pick an ontology attribute for every mapped field.');
+		e.push(t('knowledge.source.err.mapped_field'));
 	return e;
 }
 
@@ -266,7 +266,7 @@ export function attributeOptions(
 			e.attributes.map((a) => ({
 				entity: e.name,
 				attribute: a.name,
-				label: `${e.name}.${a.name}${a.pii ? ' (PII)' : ''}`,
+				label: `${e.name}.${a.name}${a.pii ? t('knowledge.attribute_pii') : ''}`,
 			})),
 		);
 }
@@ -314,24 +314,36 @@ export function jobSourceLabel(job: IngestJob): string {
 	return typeof s.kind === 'string' ? s.kind : '—';
 }
 
-export const RUN_LABELS: Record<RunStatus, string> = {
-	running: 'Running',
-	completed: 'Completed',
-	failed: 'Failed',
-	unsupported: 'Not supported by strata_ingest yet',
+/** Display labels are catalog keys; translate them at render (`runLabel`). */
+export const RUN_LABELS: Record<RunStatus, AdminKey> = {
+	running: 'knowledge.run.running',
+	completed: 'knowledge.run.completed',
+	failed: 'knowledge.run.failed',
+	unsupported: 'knowledge.run.unsupported',
 };
+
+/** The label for a run kind, translated now; an unknown kind passes through as before (no label). */
+export const runLabel = (status: RunStatus): string | undefined =>
+	RUN_LABELS[status] ? t(RUN_LABELS[status]) : undefined;
 
 /** The toast after a re-sync, from the run the server returned: a refused request must not read as "started". */
 export function resyncToast(r: Pick<SourceRun, 'status' | 'error'>): string {
 	switch (r.status) {
 		case 'running':
-			return 'Re-sync started.';
+			return t('knowledge.source.resync_started');
 		case 'completed':
-			return 'Re-sync completed.';
+			return t('knowledge.source.resync_completed');
 		case 'unsupported':
-			return r.error ? `${RUN_LABELS.unsupported}: ${r.error}` : `${RUN_LABELS.unsupported}.`;
+			return r.error
+				? t('knowledge.source.resync_unsupported', {
+						label: t(RUN_LABELS.unsupported),
+						message: r.error,
+					})
+				: t('knowledge.source.resync_unsupported_plain', { label: t(RUN_LABELS.unsupported) });
 		default:
-			return r.error ? `Re-sync failed: ${r.error}` : 'Re-sync failed.';
+			return r.error
+				? t('knowledge.source.resync_failed', { message: r.error })
+				: t('knowledge.source.resync_failed_plain');
 	}
 }
 
@@ -341,21 +353,25 @@ export function childrenSummary(c: ChildrenSummary | null | undefined): string {
 	const parts = Object.entries(c.by_status)
 		.filter(([, n]) => n > 0)
 		.map(([st, n]) => `${n} ${st}`);
-	const head = `${c.total} page${c.total === 1 ? '' : 's'}`;
+	const head =
+		c.total === 1
+			? t('knowledge.summary.pages_one', { count: c.total })
+			: t('knowledge.summary.pages_many', { count: c.total });
 	return parts.length ? `${head}: ${parts.join(' · ')}` : head;
 }
 
 export function replaceSummary(r: ReplaceReport | null): string {
 	if (!r) return '';
-	const parts = [`Replaced ${r.deleted} older document${r.deleted === 1 ? '' : 's'}`];
-	if (r.kept_shared) parts.push(`${r.kept_shared} unchanged kept`);
-	if (r.already_gone) parts.push(`${r.already_gone} already gone`);
-	if (r.failed.length)
-		parts.push(`${r.failed.length} could not be deleted (retried on the next completed run)`);
+	const parts = [
+		r.deleted === 1
+			? t('knowledge.summary.replaced_one', { count: r.deleted })
+			: t('knowledge.summary.replaced_many', { count: r.deleted }),
+	];
+	if (r.kept_shared) parts.push(t('knowledge.summary.kept', { count: r.kept_shared }));
+	if (r.already_gone) parts.push(t('knowledge.summary.gone', { count: r.already_gone }));
+	if (r.failed.length) parts.push(t('knowledge.summary.failed', { count: r.failed.length }));
 	return parts.join(' · ');
 }
-
-export const STORE_MISSING = 'Pick the store the documents go into.';
 
 export type TestPlan =
 	/** An unsaved draft: POST /api/sources/test with the connection settings only; nothing is stored. */
@@ -384,10 +400,9 @@ const originOf = (u: string) => {
 /** What blocks a test: only the connection settings matter (no name or target store is needed). */
 export function connectionErrors(d: SourceDraft, opts: { secretInSettings?: boolean } = {}): string[] {
 	const e: string[] = [];
-	if (!/^https?:\/\/\S+$/.test(d.url.trim())) e.push('The URL must start with http:// or https://.');
-	if (d.authType === 'header' && !headerNameOk(d.headerName.trim()))
-		e.push('Name a valid header, for example X-Api-Key (not Host or Cookie).');
-	if (opts.secretInSettings) e.push('Move the key out of the URL or header name into Credentials.');
+	if (!/^https?:\/\/\S+$/.test(d.url.trim())) e.push(t('knowledge.source.err.url'));
+	if (d.authType === 'header' && !headerNameOk(d.headerName.trim())) e.push(t('knowledge.source.err.header'));
+	if (opts.secretInSettings) e.push(t('knowledge.source.err.secret_in_settings'));
 	return e;
 }
 
@@ -409,7 +424,7 @@ export function testPlan(
 		return {
 			kind: 'unsaved',
 			body: { type: 'api', config, ...(typed ? { credentials: typed } : {}) },
-			note: 'Tests the settings above. Nothing is saved.',
+			note: t('knowledge.source.test_note_unsaved'),
 		};
 	const body: SourceTestOverride = {};
 	const stored = connectionOf(draftOf(saved));
@@ -420,16 +435,14 @@ export function testPlan(
 	if (keepsStored && body.config && originOf(config.url) !== originOf(stored.url))
 		return {
 			kind: 'blocked',
-			reasons: [
-				'Enter the secret again to test a different host; the stored one is only sent to the saved host.',
-			],
+			reasons: [t('knowledge.source.test_other_host')],
 		};
 	const edited = Object.keys(body).length > 0;
 	return {
 		kind: 'saved',
 		id: saved.id,
 		body: edited ? body : null,
-		note: edited ? 'Tests your edits without saving them.' : '',
+		note: edited ? t('knowledge.source.test_note_edited') : '',
 	};
 }
 
@@ -442,11 +455,11 @@ export function draftDirty(d: SourceDraft, saved: Source): boolean {
 /** A failed test request as one line for the inline error (403/0 are the role and reachability cases). */
 export function testErrorText(e: unknown): string {
 	const x = (e ?? {}) as { status?: number; code?: string; message?: string };
-	if (x.status === 403) return 'You need the tenant_admin role to test a source.';
-	if (x.status === 0) return 'carebus-api is unreachable. Nothing was tested.';
+	if (x.status === 403) return t('knowledge.source.test_err_role');
+	if (x.status === 0) return t('knowledge.source.test_err_unreachable');
 	if (x.code === 'address_refused')
-		return `The address is refused (private, loopback or internal hosts are blocked): ${x.message ?? ''}`.trim();
-	return x.message || 'The test failed.';
+		return t('knowledge.source.test_err_address_refused', { message: x.message ?? '' }).trim();
+	return x.message || t('knowledge.source.test_err_failed');
 }
 
 /**
@@ -493,14 +506,16 @@ export function deleteRefusal(e: unknown): string | null {
 	if (e.code === 'owned_by_active_run') {
 		const run = typeof e.details.run_id === 'string' ? e.details.run_id : null;
 		return run
-			? `A source run (${run.slice(0, 8)}) still follows this job. It can be deleted when run ${run.slice(0, 8)} completes.`
-			: 'A source run still follows this job. It can be deleted when that run completes.';
+			? t('knowledge.jobs.refusal_run_named', { run: run.slice(0, 8) })
+			: t('knowledge.jobs.refusal_run');
 	}
 	if (e.code === 'child_of_parent_job') {
 		const parent = refusalParent(e);
-		return `This is a page job of crawl ${parent ? parent.slice(0, 8) : 'job'}: it is deleted only with its parent. Delete the parent crawl, which removes its page jobs with it.`;
+		return parent
+			? t('knowledge.jobs.refusal_parent', { parent: parent.slice(0, 8) })
+			: t('knowledge.jobs.refusal_parent_unknown');
 	}
-	return `${e.message} (${e.code})`;
+	return t('knowledge.jobs.refusal_other', { message: e.message, code: e.code });
 }
 
 /** The parent job a `child_of_parent_job` refusal names, or null. */

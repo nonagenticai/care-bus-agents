@@ -6,7 +6,8 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
-	import { RUN_LABELS, SOURCE_TYPES } from '$lib/sources';
+	import { SOURCE_TYPES, runLabel } from '$lib/sources';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { OntologyEntity, Paged, Source, StoreNode } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
@@ -53,7 +54,10 @@
 	const storeItems = $derived(stores.value.state === 'ok' ? stores.value.data.items : []);
 	const entityItems = $derived(entities.value.state === 'ok' ? entities.value.data.items : []);
 	const storeName = (id: string) => storeItems.find((s) => s.id === id)?.name ?? id.slice(0, 8);
-	const typeLabel = (t: string) => SOURCE_TYPES.find(([k]) => k === t)?.[1] ?? t;
+	const typeLabel = (type: string) => {
+		const key = SOURCE_TYPES.find(([k]) => k === type)?.[1];
+		return key ? t(key) : type;
+	};
 	function toggleSort(key: string) {
 		sort = nextSort(sort, key);
 		// A cursor belongs to the old order: drop it so the sorted list starts at its first page.
@@ -77,82 +81,88 @@
 
 <header class="page-head">
 	<div>
-		<h1>Sources</h1>
-		<p>
-			Where customer knowledge comes from. Supported sources sync through the ingest service; completed
-			indexing makes documents available in a knowledge store.
-		</p>
+		<h1>{t('knowledge.sources.title')}</h1>
+		<p>{t('knowledge.sources.intro')}</p>
 	</div>
 	<div class="actions">
-		<a class="btn" href="/admin/knowledge/stores">Stores</a>
-		<a class="btn" href="/admin/knowledge/jobs">Ingest jobs</a>
+		<a class="btn" href="/admin/knowledge/stores">{t('knowledge.stores.label')}</a>
+		<a class="btn" href="/admin/knowledge/jobs">{t('knowledge.jobs.title')}</a>
 		<button
 			class="btn primary"
 			type="button"
 			disabled={!canWrite}
-			title={canWrite ? '' : 'Needs the tenant_admin role'}
+			title={canWrite ? '' : t('knowledge.needs_admin')}
 			onclick={() => edit(null)}
 		>
-			Add source
+			{t('knowledge.sources.add')}
 		</button>
 	</div>
 </header>
 <Freshness resource={list} />
 
 {#if stores.value.state === 'unavailable'}
-	<Unavailable reason={`Stores: ${stores.value.reason}`} retry={() => stores.refresh()} />
+	<Unavailable
+		reason={t('knowledge.sources.unavailable', { reason: stores.value.reason })}
+		retry={() => stores.refresh()}
+	/>
 {/if}
 {#if list.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if list.value.state === 'unavailable'}
 	<Unavailable reason={list.value.reason} retry={() => list.refresh()} />
 {:else if list.value.state === 'empty'}
 	{#if search}
 		<div class="empty">
-			No sources match this filter.
-			<button class="btn" type="button" onclick={clearSearch}>Clear search</button>
+			{t('knowledge.sources.empty_filtered')}
+			<button class="btn" type="button" onclick={clearSearch}>{t('knowledge.clear_search')}</button>
 		</div>
 	{:else}
-		<div class="empty">No sources yet. Add a website, API, file or datatable source.</div>
+		<div class="empty">{t('knowledge.sources.empty')}</div>
 	{/if}
 {:else}
 	{#if list.value.data.next}
-		<p class="muted" role="status">More sources are available using Older results below.</p>
+		<p class="muted" role="status">{t('knowledge.sources.more')}</p>
 	{/if}
-	<FilterInput bind:value={filter} label="Search sources" placeholder="Search name or type" />
+	<FilterInput
+		bind:value={filter}
+		label={t('knowledge.sources.search_label')}
+		placeholder={t('knowledge.sources.search_placeholder')}
+	/>
 	<Card cls="flush">
 		<div class="tbl-wrap">
 			<table class="tbl clickable stack-phone">
 				<thead>
 					<tr>
-						<SortTh key="name" label="Name" {sort} onSort={toggleSort} />
-						<SortTh key="type" label="Type" {sort} onSort={toggleSort} />
-						<th>Target store</th>
-						<th>Last run</th>
-						<SortTh key="documents" label="Documents" cls="r" {sort} onSort={toggleSort} />
-						<SortTh key="enabled" label="Enabled" {sort} onSort={toggleSort} />
+						<SortTh key="name" label={t('common.name')} {sort} onSort={toggleSort} />
+						<SortTh key="type" label={t('common.type')} {sort} onSort={toggleSort} />
+						<th>{t('knowledge.target_store')}</th>
+						<th>{t('knowledge.sources.col_last_run')}</th>
+						<SortTh key="documents" label={t('knowledge.documents')} cls="r" {sort} onSort={toggleSort} />
+						<SortTh key="enabled" label={t('common.enabled')} {sort} onSort={toggleSort} />
 					</tr>
 				</thead>
 				<tbody>
 					{#each rows as s}
 						<tr>
-							<td data-label="Name">
-								<button type="button" class="table-action" onclick={() => edit(s)}>{s.name}</button>
+							<td data-label={t('common.name')}>
+								<button type="button" class="table-action" onclick={() => edit(s)} dir="auto">
+									{s.name}
+								</button>
 							</td>
-							<td data-label="Type">{typeLabel(s.type)}</td>
-							<td class="mono" data-label="Target store">{storeName(s.target_store_id)}</td>
-							<td data-label="Last run">
+							<td data-label={t('common.type')}>{typeLabel(s.type)}</td>
+							<td class="mono" data-label={t('knowledge.target_store')}>{storeName(s.target_store_id)}</td>
+							<td data-label={t('knowledge.sources.col_last_run')}>
 								{#if s.last_run}
-									<Status word={s.last_run.status} label={RUN_LABELS[s.last_run.status]} />
-									{#if s.last_run.error}<span class="cell-sub">{s.last_run.error}</span>{/if}
+									<Status word={s.last_run.status} label={runLabel(s.last_run.status)} />
+									{#if s.last_run.error}<span class="cell-sub" dir="auto">{s.last_run.error}</span>{/if}
 								{:else}
-									<span class="muted">Not synced yet</span>
+									<span class="muted">{t('knowledge.sources.not_synced')}</span>
 								{/if}
 							</td>
-							<td class="r" data-label="Documents">
+							<td class="r" data-label={t('knowledge.documents')}>
 								{s.last_run ? fmt.n(s.last_run.document_count) : '—'}
 							</td>
-							<td data-label="Enabled">{s.enabled ? 'Yes' : 'No'}</td>
+							<td data-label={t('common.enabled')}>{s.enabled ? t('common.yes') : t('common.no')}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -164,7 +174,7 @@
 {#if list.value.state === 'ok' || list.value.state === 'empty'}
 	<Pagination next={list.value.data.next} count={list.value.data.items.length} busy={list.refreshing} />
 {/if}
-<Drawer bind:open title={current?.name ?? 'Add source'} wide dirty={editorDirty}>
+<Drawer bind:open title={current?.name ?? t('knowledge.sources.add')} wide dirty={editorDirty}>
 	<SourceEditor
 		bind:dirty={editorDirty}
 		source={current}
