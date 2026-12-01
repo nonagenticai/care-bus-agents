@@ -71,4 +71,14 @@ export const enShell = {
 	'nav.onboarding': 'Onboarding',
 	'nav.users': 'Users',
 	'nav.tenant': 'Tenant settings',
+
+	// Freshness (the shared refresh control).
+	'shell.freshness.refresh': 'Refresh',
+	'shell.freshness.refreshing': 'Refreshing…',
+	'shell.freshness.updated': 'Last updated {time}',
+	'shell.freshness.not_yet': 'Not refreshed yet',
+
+	// Citation formatting (format.ts: pages / citation). The ` · ` joins stay punctuation.
+	'shell.format.page': 'p. {page}',
+	'shell.format.pages': 'p. {start}–{end}',
 } as const;

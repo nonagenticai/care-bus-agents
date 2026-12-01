@@ -11,13 +11,30 @@ import type {
 	EvalRunQuestion,
 	EvalRunSummary,
 } from './api/types';
+import { t } from './i18n/locale.svelte';
+import type { AdminKey } from './i18n/messages';
+
+/**
+ * A translator: the live locale's `t`, so a call site renders the tenant's language. The unit tests
+ * run with the locale at its English default, so the pinned English output is unchanged.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
 
 export const EVAL_MODES: readonly EvalMode[] = ['embed', 'laya', 'hybrid', 'flat'];
+/** Read at render, so the live locale applies (the page renders `MODE_LABEL[mode]` directly). */
 export const MODE_LABEL: Record<EvalMode, string> = {
-	embed: 'Embedding',
-	laya: 'Laya routing',
-	hybrid: 'Hybrid',
-	flat: 'Flat (no routing)',
+	get embed() {
+		return t('knowledge.eval.mode.embed');
+	},
+	get laya() {
+		return t('knowledge.eval.mode.laya');
+	},
+	get hybrid() {
+		return t('knowledge.eval.mode.hybrid');
+	},
+	get flat() {
+		return t('knowledge.eval.mode.flat');
+	},
 };
 /** strata_rag's cap on a tenant's questions. */
 export const EVAL_MAX_QUESTIONS = 200;
@@ -70,32 +87,50 @@ export function inputOf(f: QuestionForm): Required<EvalQuestionInput> {
 }
 
 /** Why the form cannot be saved yet, or null. strata_rag checks the same (and more) and has the last word. */
-export function formProblem(f: QuestionForm): string | null {
+export function formProblem(f: QuestionForm, tr: Translate = t): string | null {
 	const i = inputOf(f);
-	if (!i.query) return 'Write the question.';
+	if (!i.query) return tr('knowledge.eval.form.question_required');
 	if (
 		!i.expected_document &&
 		!i.expected_text &&
 		i.expected_document_ids.length === 0 &&
 		i.expected_chunk_ids.length === 0
 	)
-		return 'Give at least one expectation: a document, a text, document ids or chunk ids.';
+		return tr('knowledge.eval.form.expectation_required');
 	return null;
 }
 
 /** What counts as a hit, in words (any one of these). */
-export function expectations(q: EvalRunQuestion): string[] {
+export function expectations(q: EvalRunQuestion, tr: Translate = t): string[] {
 	const out: string[] = [];
-	if (q.expected_document) out.push(`document “${q.expected_document}”`);
-	if (q.expected_text) out.push(`text “${q.expected_text}”`);
-	const n = (k: number, what: string) => `${k} ${what}${k === 1 ? '' : 's'}`;
-	if (q.expected_document_ids.length) out.push(n(q.expected_document_ids.length, 'document id'));
-	if (q.expected_chunk_ids.length) out.push(n(q.expected_chunk_ids.length, 'chunk id'));
+	if (q.expected_document) out.push(tr('knowledge.eval.expectation.document', { name: q.expected_document }));
+	if (q.expected_text) out.push(tr('knowledge.eval.expectation.text', { text: q.expected_text }));
+	const ids = (count: number, one: AdminKey, many: AdminKey) => tr(count === 1 ? one : many, { count });
+	if (q.expected_document_ids.length)
+		out.push(
+			ids(
+				q.expected_document_ids.length,
+				'knowledge.eval.expectation.document_id_one',
+				'knowledge.eval.expectation.document_id_many',
+			),
+		);
+	if (q.expected_chunk_ids.length)
+		out.push(
+			ids(
+				q.expected_chunk_ids.length,
+				'knowledge.eval.expectation.chunk_id_one',
+				'knowledge.eval.expectation.chunk_id_many',
+			),
+		);
 	return out;
 }
 
-export const rankLabel = (rank: number | null | undefined) =>
-	rank == null ? 'miss' : rank === 1 ? 'hit #1' : `#${rank}`;
+export const rankLabel = (rank: number | null | undefined, tr: Translate = t) =>
+	rank == null
+		? tr('knowledge.eval.rank.miss')
+		: rank === 1
+			? tr('knowledge.eval.rank.hit', { rank })
+			: tr('knowledge.eval.rank.position', { rank });
 export const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`);
 
 export function reportOf(run: EvalRun, mode: EvalMode): EvalModeReport | undefined {
@@ -106,21 +141,30 @@ export function reportOf(run: EvalRun, mode: EvalMode): EvalModeReport | undefin
 export const EVAL_POLL_MS = 2000;
 
 /** `12 / 40 searches`, or '' when the run reports no progress. */
-export function progressLabel(p: EvalProgress | null | undefined): string {
-	return p ? `${p.done} / ${p.total} searches` : '';
+export function progressLabel(p: EvalProgress | null | undefined, tr: Translate = t): string {
+	return p ? tr('knowledge.eval.progress', { done: p.done, total: p.total }) : '';
 }
 
 /** The run's state as one chip: running (with progress), failed, or its verdict. */
-export function runChip(r: Pick<EvalRunSummary, 'status' | 'verdict'> & { progress?: EvalProgress | null }): {
+export function runChip(
+	r: Pick<EvalRunSummary, 'status' | 'verdict'> & { progress?: EvalProgress | null },
+	tr: Translate = t,
+): {
 	text: string;
 	variant: 'work' | 'ok' | 'err' | 'muted';
 } {
 	if (r.status === 'running')
 		return {
-			text: r.progress ? `running ${r.progress.done}/${r.progress.total}` : 'running',
+			text: r.progress
+				? tr('knowledge.eval.chip.running_progress', {
+						done: r.progress.done,
+						total: r.progress.total,
+					})
+				: tr('knowledge.eval.chip.running'),
 			variant: 'work',
 		};
-	if (r.status === 'failed') return { text: 'failed', variant: 'err' };
+	if (r.status === 'failed') return { text: tr('knowledge.eval.chip.failed'), variant: 'err' };
+	// PASS and FAIL are strata_rag's verdict codes (data), kept as they come.
 	if (r.verdict === 'PASS') return { text: 'PASS', variant: 'ok' };
 	if (r.verdict === 'FAIL') return { text: 'FAIL', variant: 'err' };
 	return { text: r.status, variant: 'muted' };
@@ -231,8 +275,8 @@ export function compare(a: EvalRun, b: EvalRun): Comparison {
 }
 
 /** `+12 pts` / `−5 pts` / `±0`: a recall change in percentage points. */
-export function delta(d: number): string {
+export function delta(d: number, tr: Translate = t): string {
 	const pts = Math.round(d * 100);
-	if (pts === 0) return '±0';
-	return pts > 0 ? `+${pts} pts` : `−${-pts} pts`;
+	if (pts === 0) return tr('knowledge.eval.delta.same');
+	return pts > 0 ? tr('knowledge.eval.delta.up', { pts }) : tr('knowledge.eval.delta.down', { pts: -pts });
 }

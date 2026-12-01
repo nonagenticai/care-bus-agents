@@ -1,4 +1,13 @@
 // Number formatters for the care-bus UI.
+import { t } from './i18n/locale.svelte';
+import type { AdminKey } from './i18n/messages';
+
+/**
+ * A translator: the live locale's `t`, so an existing call site renders the tenant's language. The
+ * unit tests run with the locale at its English default, so the pinned English output is unchanged.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+
 export const fmt = {
 	n: (v: number | null | undefined) => (v == null ? '—' : Number(v).toLocaleString('en-GB')),
 	pct: (v: number | null | undefined, d = 1) => (v == null ? '—' : (v * 100).toFixed(d) + '%'),
@@ -10,22 +19,27 @@ export const fmt = {
 };
 
 /** `p. 2`, `p. 2–3`, or `''` when the chunk has no pages. */
-export function pages(start: number | null, end: number | null): string {
+export function pages(start: number | null, end: number | null, tr: Translate = t): string {
 	if (start == null) return '';
-	return end == null || end === start ? `p. ${start}` : `p. ${start}–${end}`;
+	return end == null || end === start
+		? tr('shell.format.page', { page: start })
+		: tr('shell.format.pages', { start, end });
 }
 
 /**
  * A search hit's citation: `Title · p. 2–3`; the source label stands in for a missing title. With neither (strata's
  * `source` may be empty) only the pages remain, never a dangling ` · `.
  */
-export function citation(hit: {
-	title: string | null;
-	source: string;
-	page_start: number | null;
-	page_end: number | null;
-}): string {
-	const p = pages(hit.page_start, hit.page_end);
+export function citation(
+	hit: {
+		title: string | null;
+		source: string;
+		page_start: number | null;
+		page_end: number | null;
+	},
+	tr: Translate = t,
+): string {
+	const p = pages(hit.page_start, hit.page_end, tr);
 	const name = hit.title?.trim() || hit.source.trim();
 	return [name, p].filter(Boolean).join(' · ');
 }

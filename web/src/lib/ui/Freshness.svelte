@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { t } from '$lib/i18n/locale.svelte';
+
 	let {
 		resource,
 	}: { resource: { refreshing: boolean; updatedAt: Date | null; refresh: () => Promise<void> } } = $props();
@@ -6,8 +8,10 @@
 
 <div class="row">
 	<button class="btn sm" disabled={resource.refreshing} onclick={() => resource.refresh()}>
-		{resource.refreshing ? 'Refreshing…' : 'Refresh'}
+		{resource.refreshing ? t('shell.freshness.refreshing') : t('shell.freshness.refresh')}
 	</button><span class="muted" role="status">
-		{resource.updatedAt ? `Last updated ${resource.updatedAt.toLocaleTimeString()}` : 'Not refreshed yet'}
+		{resource.updatedAt
+			? t('shell.freshness.updated', { time: resource.updatedAt.toLocaleTimeString() })
+			: t('shell.freshness.not_yet')}
 	</span>
 </div>
