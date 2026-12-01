@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	type S = { key: string; label: string; cls: string; values: number[] };
 	let {
 		labels,
@@ -51,9 +52,9 @@
 
 <div class="chart">
 	<svg viewBox="0 0 {W} {height}" role="img" aria-label={ariaLabel}>
-		{#each geo.ticks as t}
-			<line class="grid" x1={L} x2={W - R} y1={geo.y(t)} y2={geo.y(t)} />
-			<text class="ax" x={L - 6} y={geo.y(t) + 4} text-anchor="end">{fmt.k(t)}</text>
+		{#each geo.ticks as tick}
+			<line class="grid" x1={L} x2={W - R} y1={geo.y(tick)} y2={geo.y(tick)} />
+			<text class="ax" x={L - 6} y={geo.y(tick) + 4} text-anchor="end">{fmt.k(tick)}</text>
 		{/each}
 		{#each labels as l, i}
 			{#if i % geo.step === 0 || i === geo.n - 1}<text
@@ -76,17 +77,19 @@
 		{/each}
 	</svg>
 	<div class="legend">
-		{#each series as s}<span><i class="sw {s.cls}"></i>{s.label}</span>{/each}
+		{#each series as s}<span dir="auto"><i class="sw {s.cls}"></i>{s.label}</span>{/each}
 	</div>
 </div>
 
 <details>
-	<summary>{ariaLabel ? `View data: ${ariaLabel}` : 'View chart data'}</summary>
+	<summary>
+		{ariaLabel ? t('ui.line_chart.view_data', { label: ariaLabel }) : t('ui.line_chart.view_data_generic')}
+	</summary>
 	<div class="tbl-wrap">
 		<table class="tbl dense">
 			<caption>{ariaLabel}</caption><thead>
 				<tr>
-					<th>Period</th>{#each series as s}<th>{s.label}</th>{/each}
+					<th>{t('ui.line_chart.period')}</th>{#each series as s}<th dir="auto">{s.label}</th>{/each}
 				</tr>
 			</thead><tbody>
 				{#each labels as l, i}<tr>

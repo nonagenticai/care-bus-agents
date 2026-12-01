@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { setQuery } from '$lib/query';
 	let {
 		next,
@@ -31,22 +32,22 @@
 	}
 </script>
 
-<nav class="row pagination" aria-label="Results pages">
+<nav class="row pagination" aria-label={t('ui.pagination.results_pages')}>
 	{#if escape}
 		{#if before}
 			<button class="btn" disabled={busy} onclick={() => setQuery({ before: '', previous: '' }, paging)}>
-				Newest results
+				{t('ui.pagination.newest')}
 			</button>
 		{/if}
 	{:else}
-		<button class="btn" disabled={!before || busy} onclick={newer}>Newer results</button>
+		<button class="btn" disabled={!before || busy} onclick={newer}>{t('ui.pagination.newer')}</button>
 		<span role="status">
-			{count} results on this page{next ? ' · More results available' : ' · End of results'}
+			{next ? t('ui.pagination.results_more', { count }) : t('ui.pagination.results_end', { count })}
 		</span>
-		<button class="btn" disabled={!next || busy} onclick={older}>Older results</button>
+		<button class="btn" disabled={!next || busy} onclick={older}>{t('ui.pagination.older')}</button>
 		{#if before}
 			<button class="btn" disabled={busy} onclick={() => setQuery({ before: '', previous: '' }, paging)}>
-				Newest results
+				{t('ui.pagination.newest')}
 			</button>
 		{/if}
 	{/if}

@@ -21,9 +21,11 @@
 </script>
 
 <script lang="ts">
+	import { t } from '$lib/i18n/locale.svelte';
+
 	let { value, cap = JSON_CAP }: { value: unknown; cap?: number } = $props();
 	let showAll = $state(false);
-	let copied = $state('');
+	let copied = $state<'' | 'copied' | 'failed'>('');
 
 	const text = $derived(JSON.stringify(value, null, 2) ?? String(value));
 	const truncated = $derived(!showAll && text.length > cap);
@@ -33,9 +35,9 @@
 	async function copy() {
 		try {
 			await navigator.clipboard.writeText(text);
-			copied = 'Copied';
+			copied = 'copied';
 		} catch {
-			copied = 'Copy failed';
+			copied = 'failed';
 		}
 		setTimeout(() => (copied = ''), 1600);
 	}
@@ -43,15 +45,24 @@
 
 <div class="json-view">
 	<div class="json-tools">
-		<span role="status">{copied}</span>
-		<button class="btn sm" type="button" onclick={copy}>Copy</button>
+		<span role="status">
+			{copied === 'copied' ? t('common.copied') : copied === 'failed' ? t('ui.json.copy_failed') : ''}
+		</span>
+		<button class="btn sm" type="button" onclick={copy}>{t('common.copy')}</button>
 	</div>
-	<pre class="code json">{#each tokens as tok}{#if tok.c}<span class={tok.c}>{tok.t}</span
+	<pre class="code json" dir="auto">{#each tokens as tok}{#if tok.c}<span class={tok.c}>{tok.t}</span
 				>{:else}{tok.t}{/if}{/each}{#if truncated}…{/if}</pre>
 	{#if truncated}
 		<div class="json-tools">
-			<span>Showing {cap.toLocaleString('en')} of {text.length.toLocaleString('en')} characters</span>
-			<button class="btn sm" type="button" onclick={() => (showAll = true)}>Show all</button>
+			<span>
+				{t('ui.json.showing', {
+					shown: cap.toLocaleString('en'),
+					total: text.length.toLocaleString('en'),
+				})}
+			</span>
+			<button class="btn sm" type="button" onclick={() => (showAll = true)}>
+				{t('ui.json.show_all')}
+			</button>
 		</div>
 	{/if}
 </div>

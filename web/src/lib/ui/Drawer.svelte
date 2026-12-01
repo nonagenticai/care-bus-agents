@@ -46,6 +46,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { tick } from 'svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Icon from './Icon.svelte';
 	let {
 		open = $bindable(false),
@@ -159,19 +160,23 @@
 	>
 		<div class="drawer-head">
 			<div>
-				<h2 class="drawer-title" id={titleId}>{title}</h2>
+				<h2 class="drawer-title" id={titleId} dir="auto">{title}</h2>
 				<div class="drawer-sub">{@render sub?.()}</div>
 			</div>
-			<button class="icon-btn" type="button" aria-label="Close details" onclick={requestClose}>
+			<button class="icon-btn" type="button" aria-label={t('ui.drawer.close')} onclick={requestClose}>
 				<Icon name="x" />
 			</button>
 		</div>
 		{#if confirming}
-			<div class="drawer-confirm" role="alertdialog" aria-label="Discard changes?">
-				<strong>Discard changes?</strong>
+			<div class="drawer-confirm" role="alertdialog" aria-label={t('ui.drawer.discard_question')}>
+				<strong>{t('ui.drawer.discard_question')}</strong>
 				<span class="row">
-					<button class="btn sm" type="button" bind:this={keepBtn} onclick={keepEditing}>Keep editing</button>
-					<button class="btn sm danger" type="button" onclick={discard}>Discard</button>
+					<button class="btn sm" type="button" bind:this={keepBtn} onclick={keepEditing}>
+						{t('ui.drawer.keep_editing')}
+					</button>
+					<button class="btn sm danger" type="button" onclick={discard}>
+						{t('ui.drawer.discard')}
+					</button>
 				</span>
 			</div>
 		{/if}
