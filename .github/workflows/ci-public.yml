@@ -48,7 +48,7 @@ jobs:
           set -euo pipefail
           version=1.10.1
           sha=c174b42d7aa60caf58c0c3e555c0e4bed01fe6b0d99a412bce777b5af4ce913e
-          curl -fsSL -o "$RUNNER_TEMP/betterleaks.tgz" \
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/betterleaks.tgz" \
             "https://github.com/betterleaks/betterleaks/releases/download/v${version}/betterleaks_${version}_linux_x64.tar.gz"
           echo "${sha}  $RUNNER_TEMP/betterleaks.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/betterleaks.tgz" -C "$RUNNER_TEMP" betterleaks
@@ -119,7 +119,7 @@ jobs:
       - name: cargo nextest (0.9.150 pinned, sha256-verified)
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/nextest.tgz" \
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/nextest.tgz" \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
           echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $RUNNER_TEMP/nextest.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nextest.tgz" -C "$RUNNER_TEMP" cargo-nextest
@@ -132,7 +132,7 @@ jobs:
       - name: cargo audit 0.22.2 (pinned, sha256-verified)
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/audit.tgz" \
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/audit.tgz" \
             "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.22.2/cargo-audit-x86_64-unknown-linux-musl-v0.22.2.tgz"
           echo "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428  $RUNNER_TEMP/audit.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/audit.tgz" -C "$RUNNER_TEMP"
@@ -202,7 +202,7 @@ jobs:
       - name: cargo nextest (0.9.150 pinned, sha256-verified)
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/nextest.tgz" \
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/nextest.tgz" \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
           echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $RUNNER_TEMP/nextest.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nextest.tgz" -C "$RUNNER_TEMP" cargo-nextest
@@ -257,7 +257,7 @@ jobs:
       - name: cargo nextest (0.9.150 pinned, sha256-verified)
         run: |
           set -euo pipefail
-          curl -fsSL -o "$RUNNER_TEMP/nextest.tgz" \
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$RUNNER_TEMP/nextest.tgz" \
             "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.150/cargo-nextest-0.9.150-x86_64-unknown-linux-gnu.tar.gz"
           echo "b0959bc64232974224cf9fb22c915845398c0e8668fa7831eb5b43fb1eef781f  $RUNNER_TEMP/nextest.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nextest.tgz" -C "$RUNNER_TEMP" cargo-nextest
