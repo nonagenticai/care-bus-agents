@@ -3,9 +3,10 @@
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
 	import { Resource } from '$lib/load.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
-		CHECKING_TEXT,
+		checkingText,
 		classifyWriteError,
 		compareProvider,
 		compareRemoved,
@@ -16,7 +17,7 @@
 	} from '$lib/write-outcome';
 	import ReconcileStatus from '$lib/ui/ReconcileStatus.svelte';
 	import {
-		PROBE_CAVEAT,
+		PROBE_CAVEAT_KEY,
 		TEMPERATURE_RANGE,
 		draftFor,
 		errorField,
@@ -25,6 +26,7 @@
 		sourceLabel,
 		toProviderInput,
 		validateDraft,
+		type CapabilityRule,
 		type ProviderCapability,
 		type ProviderDraft,
 		type ProviderView,
@@ -61,14 +63,19 @@
 	let pending: { capability: string; compare: (v: ProviderView | null) => Comparison } | null = null;
 
 	const rule = $derived(cap ? ruleFor(cap.capability, cap.owner) : null);
-	const errors = $derived(cap && draft ? validateDraft(cap, draft) : {});
+	const errors = $derived(cap && draft ? validateDraft(cap, draft, t) : {});
 	const failField = $derived(failure ? errorField(failure.code) : null);
 	const fieldMsg = (f: keyof ProviderDraft) =>
 		failField === f ? failure!.message : touched ? (errors[f] ?? '') : '';
 	/** aria wiring for a field with a message, so it is announced with the input. */
 	const faultAttrs = (f: keyof ProviderDraft) =>
 		fieldMsg(f) ? { 'aria-invalid': 'true' as const, 'aria-describedby': `pv-err-${f}` } : {};
-	const labelOf = (c: ProviderCapability) => ruleFor(c.capability, c.owner).label;
+	/** The capability's name: the catalog's, else its raw value (a capability the page has no rule for). */
+	const labelOf = (c: ProviderCapability) => {
+		const r = ruleFor(c.capability, c.owner);
+		return r.labelKey ? t(r.labelKey) : c.capability;
+	};
+	const purposeOf = (r: CapabilityRule) => t(r.purposeKey, r.purposeVars);
 
 	function edit(c: ProviderCapability) {
 		if (!c.available) return;
@@ -106,14 +113,14 @@
 		} catch (e) {
 			if (classifyWriteError(e) === 'uncertain') {
 				// No answer came back: re-read and compare instead of guessing. Never resubmits.
-				toast(CHECKING_TEXT, 'err');
+				toast(checkingText(), 'err');
 				pending = { capability, compare };
 				busy = false;
 				await verify();
 				return;
 			}
 			if (e instanceof ApiError && e.status === 403)
-				failure = { code: 'forbidden', message: 'Needs the tenant_admin role.' };
+				failure = { code: 'forbidden', message: t('admin.providers.failure.forbidden') };
 			else if (e instanceof ApiError) failure = { code: e.code, message: e.message };
 			else failure = { code: 'error', message: (e as Error).message };
 		} finally {
@@ -156,7 +163,7 @@
 		const input = toProviderInput(c, draft);
 		run(
 			() => api().saveProviderSlot(c.capability, input),
-			`Registered the ${labelOf(c)} provider.`,
+			t('admin.providers.registered', { provider: labelOf(c) }),
 			(v) => compareProvider(input, v),
 		);
 	}
@@ -164,18 +171,18 @@
 	function remove() {
 		if (!cap) return;
 		const c = cap;
-		run(() => api().removeProviderSlot(c.capability), `Removed the ${labelOf(c)} provider.`, compareRemoved);
+		run(
+			() => api().removeProviderSlot(c.capability),
+			t('admin.providers.removed', { provider: labelOf(c) }),
+			compareRemoved,
+		);
 	}
 </script>
 
 <header class="page-head">
 	<div>
-		<h1>Providers</h1>
-		<p>
-			The tenant's own model providers: the LLMs care-bus calls itself (request qualification and Laya gates),
-			and the knowledge and ingestion capabilities served by strata_rag and strata_ingest. Tokens and keys are
-			write-only: once saved they are never shown again.
-		</p>
+		<h1>{t('admin.providers.title')}</h1>
+		<p>{t('admin.providers.intro')}</p>
 	</div>
 </header>
 
@@ -183,28 +190,27 @@
 
 <header class="page-head">
 	<div>
-		<h2>Knowledge and ingestion</h2>
-		<p>
-			Each capability is served by the service that uses it: strata_rag for embeddings, reranking and chat,
-			strata_ingest for OCR, vision and transcription. Without a registration the deployment default applies.
-		</p>
+		<h2>{t('admin.providers.slots.title')}</h2>
+		<p>{t('admin.providers.slots.intro')}</p>
 	</div>
 </header>
 <Freshness resource={providers} />
 
 {#if providers.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if providers.value.state === 'unavailable'}
 	<Unavailable reason={providers.value.reason} retry={() => providers.refresh()} />
 {:else if providers.value.state === 'empty'}
-	<div class="empty">No provider capabilities are reported.</div>
+	<div class="empty">{t('admin.providers.empty')}</div>
 {:else if data}
 	{#each data.services.filter((s) => s.status !== 'ok') as s}
 		<Callout
 			kind="err"
-			title={`${s.name} ${s.status === 'unconfigured' ? 'is not configured' : 'is unavailable'}`}
+			title={s.status === 'unconfigured'
+				? t('admin.providers.service.unconfigured', { service: s.name })
+				: t('admin.providers.service.unavailable', { service: s.name })}
 		>
-			Its providers cannot be read or changed right now. This is not the same as no provider being registered.
+			{t('admin.providers.service.body')}
 		</Callout>
 	{/each}
 	<Card cls="flush">
@@ -212,30 +218,44 @@
 			<table class="tbl clickable stack-phone">
 				<thead>
 					<tr>
-						<th>Capability</th><th>Service</th><th>Source</th><th>Model</th><th>Endpoint</th><th>Key</th><th>
-							Updated
-						</th>
+						<th>{t('admin.providers.col.capability')}</th>
+						<th>{t('admin.providers.col.service')}</th>
+						<th>{t('admin.providers.col.source')}</th>
+						<th>{t('admin.providers.col.model')}</th>
+						<th>{t('admin.providers.col.endpoint')}</th>
+						<th>{t('admin.providers.col.key')}</th>
+						<th>{t('admin.providers.col.updated')}</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each data.capabilities as c (c.capability)}
-						{@const st = sourceLabel(c)}
+						{@const st = sourceLabel(c, t)}
 						<tr>
-							<td data-label="Capability">
+							<td data-label={t('admin.providers.col.capability')}>
 								<button class="table-action" onclick={() => edit(c)}>{labelOf(c)}</button>
 							</td>
-							<td class="mono" data-label="Service">{c.owner}</td>
-							<td data-label="Source"><Status word={st.word} label={st.label} /></td>
-							<td class="mono" data-label="Model">
+							<td class="mono" data-label={t('admin.providers.col.service')} dir="auto">{c.owner}</td>
+							<td data-label={t('admin.providers.col.source')}>
+								<Status word={st.word} label={st.label} />
+							</td>
+							<td class="mono" data-label={t('admin.providers.col.model')} dir="auto">
 								{#if c.provider}{c.provider.dialect} · {c.provider.model}{#if c.provider.dims != null}
 										· {c.provider.dims}d{/if}
 								{:else if c.default}{c.default.dialect} · {c.default.model}{#if c.default.dims != null}
 										· {c.default.dims}d{/if}
 								{:else}—{/if}
 							</td>
-							<td class="mono" data-label="Endpoint">{c.provider?.base_url ?? '—'}</td>
-							<td data-label="Key">{c.provider ? (c.provider.has_api_key ? 'Stored' : 'None') : '—'}</td>
-							<td data-label="Updated">
+							<td class="mono" data-label={t('admin.providers.col.endpoint')} dir="auto">
+								{c.provider?.base_url ?? '—'}
+							</td>
+							<td data-label={t('admin.providers.col.key')}>
+								{c.provider
+									? c.provider.has_api_key
+										? t('admin.providers.key.stored')
+										: t('admin.providers.key.none')
+									: '—'}
+							</td>
+							<td data-label={t('admin.providers.col.updated')}>
 								{c.provider?.updated_at ? c.provider.updated_at.slice(0, 16).replace('T', ' ') : '—'}
 							</td>
 						</tr>
@@ -244,25 +264,30 @@
 			</table>
 		</div>
 	</Card>
-	<p class="muted">{PROBE_CAVEAT}</p>
+	<p class="muted">{t(PROBE_CAVEAT_KEY)}</p>
 {/if}
 
 <Drawer bind:open title={cap ? labelOf(cap) : ''} wide {dirty}>
 	{#if cap && draft && rule}
-		<p class="muted">{rule.purpose}</p>
+		<p class="muted">{purposeOf(rule)}</p>
 		{#if cap.source === 'default' && cap.default}
-			<Callout kind="info" title="Using the deployment default">
-				{cap.default.dialect} · {cap.default.model}. Registering a provider replaces it for this tenant.
+			<Callout kind="info" title={t('admin.providers.default.using')}>
+				{t('admin.providers.default.using_body', {
+					dialect: cap.default.dialect,
+					model: cap.default.model,
+				})}
 			</Callout>
 		{/if}
-		<Callout kind="info" title="Before saving">{PROBE_CAVEAT}</Callout>
+		<Callout kind="info" title={t('admin.providers.before_saving')}>{t(PROBE_CAVEAT_KEY)}</Callout>
 		{#if !canWrite}
-			<Callout kind="info" title="Read only">Changing providers needs the tenant_admin role.</Callout>
+			<Callout kind="info" title={t('admin.providers.read_only')}>
+				{t('admin.providers.read_only_body')}
+			</Callout>
 		{/if}
 		<fieldset class="pv-fields" disabled={!canWrite || busy}>
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Base URL</span><input
+					<span class="label">{t('common.base_url')}</span><input
 						class="input mono"
 						bind:value={draft.base_url}
 						{...faultAttrs('base_url')}
@@ -274,7 +299,7 @@
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Dialect</span>
+					<span class="label">{t('admin.providers.field.dialect')}</span>
 					<select class="input" bind:value={draft.dialect} {...faultAttrs('dialect')}>
 						{#each rule.dialects as d}<option>{d}</option>{/each}
 					</select>{#if fieldMsg('dialect')}<span class="field-err" id="pv-err-dialect">
@@ -282,22 +307,22 @@
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Model</span><input
+					<span class="label">{t('common.model')}</span><input
 						class="input mono"
 						bind:value={draft.model}
 						{...faultAttrs('model')}
 					/>{#if fieldMsg('model')}<span class="field-err" id="pv-err-model">{fieldMsg('model')}</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Model id (optional)</span><input
+					<span class="label">{t('admin.providers.field.model_id')}</span><input
 						class="input mono"
 						bind:value={draft.model_id}
-						placeholder="stored and shown only"
+						placeholder={t('admin.providers.placeholder.model_id')}
 					/>
 				</label>
 				{#if rule.dims !== null}
 					<label class="field">
-						<span class="label">Dimensions</span><input
+						<span class="label">{t('admin.providers.field.dimensions')}</span><input
 							class="input"
 							type="number"
 							bind:value={draft.dims}
@@ -306,7 +331,7 @@
 					</label>
 				{/if}
 				<label class="field">
-					<span class="label">Regions</span><input
+					<span class="label">{t('admin.providers.field.regions')}</span><input
 						class="input"
 						bind:value={draft.regions}
 						{...faultAttrs('regions')}
@@ -316,7 +341,9 @@
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Timeout (ms, at most {rule.maxTimeoutMs})</span><input
+					<span class="label">
+						{t('admin.providers.field.timeout', { max: rule.maxTimeoutMs })}
+					</span><input
 						class="input"
 						type="number"
 						min="1"
@@ -328,7 +355,9 @@
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Concurrency (1 to {rule.maxConcurrency})</span><input
+					<span class="label">
+						{t('admin.providers.field.concurrency', { max: rule.maxConcurrency })}
+					</span><input
 						class="input"
 						type="number"
 						min="1"
@@ -341,7 +370,7 @@
 				</label>
 				{#if rule.chatSettings}
 					<label class="field">
-						<span class="label">Thinking</span>
+						<span class="label">{t('admin.providers.field.thinking')}</span>
 						<span>
 							<input
 								type="checkbox"
@@ -349,15 +378,18 @@
 								onchange={(e) => draft && (draft.thinking = e.currentTarget.checked)}
 							/>
 							{draft.thinking === null
-								? 'Not sent (provider default)'
+								? t('admin.providers.thinking.unset')
 								: draft.thinking
-									? 'On: the model reasons before answering'
-									: 'Off'}
+									? t('admin.providers.thinking.on')
+									: t('admin.providers.thinking.off')}
 						</span>
 					</label>
 					<label class="field">
 						<span class="label">
-							Temperature (optional, {TEMPERATURE_RANGE.min} to {TEMPERATURE_RANGE.max})
+							{t('admin.providers.field.temperature', {
+								min: TEMPERATURE_RANGE.min,
+								max: TEMPERATURE_RANGE.max,
+							})}
 						</span><input
 							class="input"
 							type="number"
@@ -366,26 +398,28 @@
 							max={TEMPERATURE_RANGE.max}
 							bind:value={draft.temperature}
 							{...faultAttrs('temperature')}
-							placeholder="provider default"
+							placeholder={t('admin.providers.placeholder.provider_default')}
 						/>{#if fieldMsg('temperature')}<span class="field-err" id="pv-err-temperature">
 								{fieldMsg('temperature')}
 							</span>{/if}
 					</label>
 				{/if}
 				<label class="field">
-					<span class="label">Zero data retention</span>
+					<span class="label">{t('admin.providers.field.zdr')}</span>
 					<span>
-						<input type="checkbox" bind:checked={draft.zdr} {...faultAttrs('zdr')} /> The provider keeps no request
-						data
+						<input type="checkbox" bind:checked={draft.zdr} {...faultAttrs('zdr')} />
+						{t('admin.providers.zdr.body')}
 					</span>{#if fieldMsg('zdr')}<span class="field-err" id="pv-err-zdr">{fieldMsg('zdr')}</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">API key</span><input
+					<span class="label">{t('admin.providers.field.api_key')}</span><input
 						class="input mono"
 						type="password"
 						bind:value={draft.api_key}
 						{...faultAttrs('api_key')}
-						placeholder={keyRequired(cap, draft) ? 'required' : 'stored; leave blank to keep it'}
+						placeholder={keyRequired(cap, draft)
+							? t('admin.providers.placeholder.key_required')
+							: t('admin.providers.placeholder.key_stored')}
 						autocomplete="new-password"
 						spellcheck="false"
 					/>{#if fieldMsg('api_key')}<span class="field-err" id="pv-err-api_key">
@@ -395,20 +429,29 @@
 			</div>
 		</fieldset>
 		{#if failure && !failField}
-			<Callout kind="err" title="Not saved">{failure.message} ({failure.code})</Callout>
+			<Callout kind="err" title={t('common.not_saved')}>
+				<span dir="auto">{failure.message}</span> ({failure.code})
+			</Callout>
 		{/if}
 		<ReconcileStatus result={check} retry={verify} />
 		{#if confirmRemove}
-			<div class="callout err" role="alertdialog" aria-label="Remove provider">
-				<strong>Remove the {labelOf(cap)} provider?</strong>
+			<div class="callout err" role="alertdialog" aria-label={t('admin.providers.remove_aria')}>
+				<strong>{t('admin.providers.confirm.remove', { provider: labelOf(cap) })}</strong>
 				<span>
-					{cap.owner} forgets the registration and its key. {cap.default
-						? 'The deployment default applies again.'
-						: 'Nothing serves this capability until a provider is registered.'}
+					{t('admin.providers.confirm.remove_body', {
+						owner: cap.owner,
+						fallback: cap.default
+							? t('admin.providers.confirm.default_applies')
+							: t('admin.providers.confirm.nothing_serves'),
+					})}
 				</span>
 				<div class="actions">
-					<button class="btn" type="button" onclick={() => (confirmRemove = false)}>Keep</button>
-					<button class="btn danger" type="button" disabled={busy} onclick={remove}>Remove</button>
+					<button class="btn" type="button" onclick={() => (confirmRemove = false)}>
+						{t('admin.providers.keep')}
+					</button>
+					<button class="btn danger" type="button" disabled={busy} onclick={remove}>
+						{t('common.remove')}
+					</button>
 				</div>
 			</div>
 		{/if}
@@ -418,20 +461,20 @@
 					class="btn"
 					type="button"
 					disabled={!canWrite || busy}
-					title={canWrite ? '' : 'Needs the tenant_admin role'}
+					title={canWrite ? '' : t('admin.providers.needs_admin')}
 					onclick={() => (confirmRemove = true)}
 				>
-					Remove registration
+					{t('admin.providers.remove_registration')}
 				</button>
 			{/if}
 			<button
 				class="btn primary"
 				type="button"
 				disabled={!canWrite || busy}
-				title={canWrite ? '' : 'Needs the tenant_admin role'}
+				title={canWrite ? '' : t('admin.providers.needs_admin')}
 				onclick={save}
 			>
-				{busy ? 'Testing and saving…' : 'Save'}
+				{busy ? t('admin.providers.saving_testing') : t('common.save')}
 			</button>
 		</div>
 	{/if}

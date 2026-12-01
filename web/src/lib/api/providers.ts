@@ -11,7 +11,16 @@
 //
 // Types mirror crates/carebus-api src/routes/providers.rs; the fixtures in src/lib/api/fixtures/providers/ are
 // checked against LLM_SHAPES and PROVIDER_SHAPES (tests/unit/providers.test.ts).
+import { tIn } from '$lib/i18n/messages';
+import type { AdminKey } from '$lib/i18n/messages';
 import { keyMap } from './shapes';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 // ---- LLM providers ----------------------------------------------------------------------------------------------
 
@@ -149,78 +158,92 @@ export const LLM_SHAPES = {
  * without one), `off` = nothing runs, `{ use }` = that other use's binding serves it.
  */
 export type UseFallback =
-	| { kind: 'platform'; who: string; noDefault: { summary: string; notice: string } }
-	| { kind: 'off'; summary: string; notice: string }
+	| {
+			kind: 'platform';
+			whoKey: AdminKey;
+			noDefault: { summaryKey: AdminKey; noticeKey: AdminKey };
+	  }
+	| { kind: 'off'; summaryKey: AdminKey; noticeKey: AdminKey }
 	| { kind: 'use'; use: LlmUse };
 
 export interface UseRule {
+	/** English label, kept for callers that render without the locale (tests read these). */
 	label: string;
+	/** The catalog key of the label; the UI renders this. */
+	labelKey: AdminKey;
 	/** The only provider kind it takes (carebus-api refuses any other). */
 	kind: LlmKind;
-	purpose: string;
+	purposeKey: AdminKey;
 	/** The provider form's "Use for" checkbox. */
-	useFor: string;
+	useForKey: AdminKey;
 	/** The uses form's "no provider" option. */
-	none: string;
+	noneKey: AdminKey;
 	fallback: UseFallback;
 }
 
 /** What each use is for, the provider kind it needs, and what runs while it is unbound. */
 export const USE_RULES: Record<LlmUse, UseRule> = {
 	qualify: {
-		label: 'Qualify',
+		label: english('admin.providers.use.qualify.label'),
+		labelKey: 'admin.providers.use.qualify.label',
 		kind: 'openai',
-		purpose: 'Reads each customer message and decides the request type before it goes on the bus.',
-		useFor: 'Use for chat qualification (qualify)',
-		none: 'None (platform default)',
+		purposeKey: 'admin.providers.use.qualify.purpose',
+		useForKey: 'admin.providers.use.qualify.use_for',
+		noneKey: 'admin.providers.use.qualify.none',
 		fallback: {
 			kind: 'platform',
-			who: 'chat uses',
+			whoKey: 'admin.providers.use.qualify.who',
 			noDefault: {
-				summary: 'No LLM — keyword rules',
-				notice: 'requests are qualified by keyword rules, no LLM',
+				summaryKey: 'admin.providers.use.qualify.no_default.summary',
+				noticeKey: 'admin.providers.use.qualify.no_default.notice',
 			},
 		},
 	},
 	gates: {
-		label: 'Laya gates',
+		label: english('admin.providers.use.gates.label'),
+		labelKey: 'admin.providers.use.gates.label',
 		kind: 'laya',
-		purpose: 'Answers the gate questions at request, tool and response points (Laya System-1).',
-		useFor: 'Use for Laya gates (gates)',
-		none: 'None (gates off)',
+		purposeKey: 'admin.providers.use.gates.purpose',
+		useForKey: 'admin.providers.use.gates.use_for',
+		noneKey: 'admin.providers.use.gates.none',
 		fallback: {
 			kind: 'off',
-			summary: 'Laya gates off',
-			notice: 'Laya gates are off, no gate question runs',
+			summaryKey: 'admin.providers.use.gates.summary',
+			noticeKey: 'admin.providers.use.gates.notice',
 		},
 	},
 	research: {
-		label: 'Research (plan/read/act)',
+		label: english('admin.providers.use.research.label'),
+		labelKey: 'admin.providers.use.research.label',
 		kind: 'openai',
-		purpose: 'Drives a research run: plans, calls the search and source tools, and reads what they return.',
-		useFor: 'Use for research runs (research)',
-		none: 'None (platform default)',
+		purposeKey: 'admin.providers.use.research.purpose',
+		useForKey: 'admin.providers.use.research.use_for',
+		noneKey: 'admin.providers.use.research.none',
 		fallback: {
 			kind: 'platform',
-			who: 'research runs use',
+			whoKey: 'admin.providers.use.research.who',
 			noDefault: {
-				summary: 'No LLM — research runs fail',
-				notice: 'no platform default is configured, research runs cannot start',
+				summaryKey: 'admin.providers.use.research.no_default.summary',
+				noticeKey: 'admin.providers.use.research.no_default.notice',
 			},
 		},
 	},
 	research_write: {
-		label: 'Research memo writer',
+		label: english('admin.providers.use.research_write.label'),
+		labelKey: 'admin.providers.use.research_write.label',
 		kind: 'openai',
-		purpose:
-			'Writes the final memo of a research run from its findings. Citations are checked by code, not a model.',
-		useFor: 'Use for research memos (research_write)',
-		none: 'None (same as Research)',
+		purposeKey: 'admin.providers.use.research_write.purpose',
+		useForKey: 'admin.providers.use.research_write.use_for',
+		noneKey: 'admin.providers.use.research_write.none',
 		fallback: { kind: 'use', use: 'research' },
 	},
 };
 
-export const KIND_LABELS: Record<LlmKind, string> = { openai: 'OpenAI-compatible', laya: 'Laya' };
+/** The catalog key of each provider kind; the UI translates it at render. */
+export const KIND_LABELS: Record<LlmKind, AdminKey> = {
+	openai: 'admin.providers.kind.openai',
+	laya: 'admin.providers.kind.laya',
+};
 
 /** The binding for `use`; an absent row reads as unbound. */
 export function bindingOf(d: LlmProviders, use: LlmUse): LlmUseBinding {
@@ -237,14 +260,18 @@ export function usesOf(d: LlmProviders, id: string): LlmUse[] {
 	return d.uses.filter((u) => u.provider_id === id).map((u) => u.use);
 }
 
-const platformText = (pd: PlatformDefault) =>
-	`${pd.model ?? '(no model named)'} @ ${pd.base_url ?? '(no base URL)'}`;
+const platformText = (pd: PlatformDefault, tr: Translate) =>
+	`${pd.model ?? tr('admin.providers.platform.no_model')} @ ${pd.base_url ?? tr('admin.providers.platform.no_url')}`;
 
 /**
  * One line on what serves a use right now. An unbound use says its fallback (USE_RULES): the platform default when
  * the deployment configures one, nothing (gates), or the use it falls back to (research_write → research).
  */
-export function useSummary(d: LlmProviders, use: LlmUse): { word: 'ok' | 'idle' | 'warn'; text: string } {
+export function useSummary(
+	d: LlmProviders,
+	use: LlmUse,
+	tr: Translate = english,
+): { word: 'ok' | 'idle' | 'warn'; text: string } {
 	const b = bindingOf(d, use);
 	const p = b.provider_id ? d.providers.find((x) => x.id === b.provider_id) : undefined;
 	if (b.provider_id)
@@ -253,17 +280,24 @@ export function useSummary(d: LlmProviders, use: LlmUse): { word: 'ok' | 'idle' 
 			text: `${p?.name ?? b.provider_id}${b.model ? ` · ${b.model}` : ''}`,
 		};
 	const fb = USE_RULES[use].fallback;
-	if (fb.kind === 'off') return { word: 'warn', text: fb.summary };
+	if (fb.kind === 'off') return { word: 'warn', text: tr(fb.summaryKey) };
 	if (fb.kind === 'use') {
-		const other = useSummary(d, fb.use);
+		const other = useSummary(d, fb.use, tr);
 		return {
 			word: other.word === 'ok' ? 'idle' : other.word,
-			text: `Same as ${USE_RULES[fb.use].label}: ${other.text}`,
+			text: tr('admin.providers.use.same_as', {
+				use: tr(USE_RULES[fb.use].labelKey),
+				text: other.text,
+			}),
 		};
 	}
 	const pd = d.platform_default;
-	if (pd.configured) return { word: 'idle', text: `Platform default: ${platformText(pd)}` };
-	return { word: 'warn', text: fb.noDefault.summary };
+	if (pd.configured)
+		return {
+			word: 'idle',
+			text: tr('admin.providers.use.platform_default', { model: platformText(pd, tr) }),
+		};
+	return { word: 'warn', text: tr(fb.noDefault.summaryKey) };
 }
 
 /** The add/edit form. `token` starts blank: a stored token is never shown. `clearToken` sends `""`. */
@@ -372,9 +406,8 @@ function publicV6(segs: number[]): boolean {
 }
 
 /** netguard `check_url`'s host rule on a parsed hostname: '' when allowed, else the problem. */
-function hostProblem(hostname: string): string {
-	const PRIVATE =
-		'Use a public host: private, loopback, link-local and tailnet (CGNAT) addresses are refused.';
+function hostProblem(hostname: string, tr: Translate): string {
+	const PRIVATE = tr('admin.providers.url.private');
 	if (hostname.startsWith('[')) {
 		const segs = v6Segments(hostname.slice(1, -1));
 		return segs && publicV6(segs) ? '' : PRIVATE;
@@ -384,8 +417,7 @@ function hostProblem(hostname: string): string {
 		const [a = 0, b = 0, c = 0, d = 0] = m.slice(1).map(Number);
 		return publicV4(a, b, c, d) ? '' : PRIVATE;
 	}
-	if (internalHostname(hostname))
-		return 'Use a public host name: localhost, dotless and *.internal, *.svc, *.cluster.local, *.local, *.lan names are refused.';
+	if (internalHostname(hostname)) return tr('admin.providers.url.internal');
 	return '';
 }
 
@@ -394,22 +426,22 @@ function hostProblem(hostname: string): string {
  * rule as crate::netguard: no non-public literal IP, no localhost, dotless or internal name). Returns the problem,
  * or '' when the URL is acceptable. The server also checks what the name resolves to; that it cannot see here.
  */
-export function baseUrlProblem(raw: string): string {
+export function baseUrlProblem(raw: string, tr: Translate = english): string {
 	const s = raw.trim();
-	if (!s) return 'Enter the base URL.';
-	if (/\s/u.test(s)) return 'No spaces in the URL.';
+	if (!s) return tr('admin.providers.url.enter');
+	if (/\s/u.test(s)) return tr('admin.providers.url.spaces');
 	let u: URL;
 	try {
 		u = new URL(s);
 	} catch {
-		return 'Not a URL; it starts with http:// or https://.';
+		return tr('admin.providers.url.not_url');
 	}
-	if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'Use an http or https URL.';
-	if (!u.hostname) return 'The URL needs a host.';
-	if (u.username || u.password || s.includes('@')) return 'No user or password in the URL; use the token.';
-	if (u.search || s.includes('?')) return 'No query string.';
-	if (u.hash || s.includes('#')) return 'No fragment.';
-	return hostProblem(u.hostname);
+	if (u.protocol !== 'http:' && u.protocol !== 'https:') return tr('admin.providers.url.scheme');
+	if (!u.hostname) return tr('admin.providers.url.host');
+	if (u.username || u.password || s.includes('@')) return tr('admin.providers.url.userinfo');
+	if (u.search || s.includes('?')) return tr('admin.providers.url.query');
+	if (u.hash || s.includes('#')) return tr('admin.providers.url.fragment');
+	return hostProblem(u.hostname, tr);
 }
 
 /**
@@ -417,39 +449,39 @@ export function baseUrlProblem(raw: string): string {
  * fragment. Unlike [`baseUrlProblem`] it does NOT require a public host — the platform default is
  * deployment configuration and legitimately points at the in-cluster inference gateway.
  */
-export function platformUrlProblem(raw: string): string {
+export function platformUrlProblem(raw: string, tr: Translate = english): string {
 	const s = raw.trim();
-	if (!s) return 'Enter the base URL.';
-	if (/\s/u.test(s)) return 'No spaces in the URL.';
+	if (!s) return tr('admin.providers.url.enter');
+	if (/\s/u.test(s)) return tr('admin.providers.url.spaces');
 	let u: URL;
 	try {
 		u = new URL(s);
 	} catch {
-		return 'Not a URL; it starts with http:// or https://.';
+		return tr('admin.providers.url.not_url');
 	}
-	if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'Use an http or https URL.';
-	if (!u.hostname) return 'The URL needs a host.';
-	if (u.username || u.password || s.includes('@')) return 'No user or password in the URL.';
-	if (u.search || s.includes('?')) return 'No query string.';
-	if (u.hash || s.includes('#')) return 'No fragment.';
+	if (u.protocol !== 'http:' && u.protocol !== 'https:') return tr('admin.providers.url.scheme');
+	if (!u.hostname) return tr('admin.providers.url.host');
+	if (u.username || u.password || s.includes('@')) return tr('admin.providers.url.userinfo_plain');
+	if (u.search || s.includes('?')) return tr('admin.providers.url.query');
+	if (u.hash || s.includes('#')) return tr('admin.providers.url.fragment');
 	return '';
 }
 
 export type LlmField = 'name' | 'kind' | 'base_url' | 'models';
 
 /** Field → message; empty = nothing found. The server stays the authority. */
-export function validateLlmDraft(d: LlmDraft): Partial<Record<LlmField, string>> {
+export function validateLlmDraft(d: LlmDraft, tr: Translate = english): Partial<Record<LlmField, string>> {
 	const e: Partial<Record<LlmField, string>> = {};
-	if (!d.name.trim()) e.name = 'Enter a name.';
-	if (!LLM_KINDS.includes(d.kind)) e.kind = 'Use openai or laya.';
-	const url = baseUrlProblem(d.base_url);
+	if (!d.name.trim()) e.name = tr('admin.providers.llm.err.name');
+	if (!LLM_KINDS.includes(d.kind)) e.kind = tr('admin.providers.llm.err.kind');
+	const url = baseUrlProblem(d.base_url, tr);
 	if (url) e.base_url = url;
 	const models = draftModels(d);
 	const unique = new Set(models);
-	if (models.length === 0) e.models = 'Name at least one model.';
-	else if (models.length > 100) e.models = 'At most 100 models.';
-	else if (models.some((m) => m.length > 200)) e.models = 'Each model is at most 200 characters.';
-	else if (unique.size !== models.length) e.models = 'Models must not repeat.';
+	if (models.length === 0) e.models = tr('admin.providers.llm.err.models.none');
+	else if (models.length > 100) e.models = tr('admin.providers.llm.err.models.many');
+	else if (models.some((m) => m.length > 200)) e.models = tr('admin.providers.llm.err.models.long');
+	else if (unique.size !== models.length) e.models = tr('admin.providers.llm.err.models.dup');
 	return e;
 }
 
@@ -476,8 +508,10 @@ export function modelChoices(tested: LlmProviderTest | undefined, current: strin
 }
 
 /** "ok · HTTP 200 · 84 ms" for a test result. */
-export function testLine(t: LlmProviderTest): string {
-	return `${t.ok ? 'ok' : 'failed'} · ${t.status == null ? 'no answer' : `HTTP ${t.status}`} · ${t.latency_ms} ms`;
+export function testLine(t: LlmProviderTest, tr: Translate = english): string {
+	return `${t.ok ? tr('admin.providers.test.ok') : tr('admin.providers.test.failed')} · ${
+		t.status == null ? tr('admin.providers.test.no_answer') : `HTTP ${t.status}`
+	} · ${t.latency_ms} ms`;
 }
 
 // ---- in-form test and "Use for" --------------------------------------------------------------------------------
@@ -505,10 +539,8 @@ export function toTestInput(d: LlmDraft, editingId: string | null): LlmProviderT
 }
 
 /** The form's Test error as one line for the user; `null` = not one this form explains itself. */
-export function draftTestProblem(code: string): string | null {
-	return code === 'token_required_for_new_base_url'
-		? 'Enter the token again for a new URL: the stored token is never sent to another host.'
-		: null;
+export function draftTestProblem(code: string, tr: Translate = english): string | null {
+	return code === 'token_required_for_new_base_url' ? tr('admin.providers.llm.err.base_url_retry') : null;
 }
 
 /** The uses a provider of `kind` can serve (qualify, research, research_write ← openai; gates ← laya). */
@@ -577,17 +609,26 @@ export function formModelChoices(
  * What an unbound use means, said loudly: `null` when bound. A platform fallback names the default it runs on (or
  * what happens without one); unbound gates means no gate question runs; research_write names the use it borrows.
  */
-export function unboundNotice(d: LlmProviders, use: LlmUse): string | null {
+export function unboundNotice(d: LlmProviders, use: LlmUse, tr: Translate = english): string | null {
 	if (bindingOf(d, use).provider_id) return null;
 	const fb = USE_RULES[use].fallback;
-	if (fb.kind === 'off') return `${use}: not bound — ${fb.notice}`;
+	if (fb.kind === 'off') return tr('admin.providers.unbound.off', { use, notice: tr(fb.noticeKey) });
 	if (fb.kind === 'use') {
-		const other = useSummary(d, fb.use);
-		return `${use}: not bound — the ${fb.use} binding writes the memo (${other.text})`;
+		const other = useSummary(d, fb.use, tr);
+		return tr('admin.providers.unbound.other_use', {
+			use,
+			other: fb.use,
+			text: other.text,
+		});
 	}
 	const pd = d.platform_default;
-	if (pd.configured) return `${use}: not bound — ${fb.who} the platform default (${platformText(pd)})`;
-	return `${use}: not bound — ${fb.noDefault.notice}`;
+	if (pd.configured)
+		return tr('admin.providers.unbound.platform', {
+			use,
+			who: tr(fb.whoKey),
+			model: platformText(pd, tr),
+		});
+	return tr('admin.providers.unbound.none', { use, notice: tr(fb.noDefault.noticeKey) });
 }
 
 // ---- slots (strata_rag / strata_ingest) -------------------------------------------------------------------------
@@ -705,9 +746,12 @@ export const PROVIDER_VALUES = {
 // ---- per-capability rules ---------------------------------------------------------------------------------------
 
 export interface CapabilityRule {
-	label: string;
-	/** What it is used for, one line. */
-	purpose: string;
+	/** The catalog key of the capability's name; null for a capability the page has no rule for. */
+	labelKey: AdminKey | null;
+	/** The catalog key of its one-line purpose. */
+	purposeKey: AdminKey;
+	/** Filled into the purpose; `{owner}` for a capability the page has no rule for. */
+	purposeVars?: Record<string, string>;
 	/** Dialects the owner implements for it. */
 	dialects: string[];
 	/** Upper bound for `timeout_ms`. */
@@ -732,8 +776,8 @@ export const TEMPERATURE_RANGE = { min: 0, max: 2 } as const;
  */
 export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 	embed: {
-		label: 'Embeddings',
-		purpose: 'Turns text into vectors for knowledge search (strata_rag).',
+		labelKey: 'admin.providers.cap.embed.label',
+		purposeKey: 'admin.providers.cap.embed.purpose',
 		dialects: ['openai'],
 		maxTimeoutMs: 30_000,
 		maxConcurrency: 256,
@@ -743,8 +787,8 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 		chatSettings: false,
 	},
 	rerank: {
-		label: 'Reranking',
-		purpose: 'Orders search hits by relevance (strata_rag).',
+		labelKey: 'admin.providers.cap.rerank.label',
+		purposeKey: 'admin.providers.cap.rerank.purpose',
 		dialects: ['cohere'],
 		maxTimeoutMs: 15_000,
 		maxConcurrency: 256,
@@ -754,8 +798,8 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 		chatSettings: false,
 	},
 	chat: {
-		label: 'Chat',
-		purpose: 'Writes answers and expands search queries (strata_rag).',
+		labelKey: 'admin.providers.cap.chat.label',
+		purposeKey: 'admin.providers.cap.chat.purpose',
 		dialects: ['openai'],
 		maxTimeoutMs: 60_000,
 		maxConcurrency: 256,
@@ -765,8 +809,8 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 		chatSettings: true,
 	},
 	ocr: {
-		label: 'OCR',
-		purpose: 'Reads scanned pages during ingestion (strata_ingest).',
+		labelKey: 'admin.providers.cap.ocr.label',
+		purposeKey: 'admin.providers.cap.ocr.purpose',
 		dialects: ['mistral'],
 		maxTimeoutMs: 300_000,
 		maxConcurrency: 64,
@@ -776,8 +820,8 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 		chatSettings: false,
 	},
 	vision: {
-		label: 'Vision',
-		purpose: 'Captions images during ingestion (strata_ingest).',
+		labelKey: 'admin.providers.cap.vision.label',
+		purposeKey: 'admin.providers.cap.vision.purpose',
 		dialects: ['openai'],
 		maxTimeoutMs: 110_000,
 		maxConcurrency: 64,
@@ -787,8 +831,8 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 		chatSettings: false,
 	},
 	transcribe: {
-		label: 'Transcription',
-		purpose: 'Transcribes audio and video during ingestion (strata_ingest).',
+		labelKey: 'admin.providers.cap.transcribe.label',
+		purposeKey: 'admin.providers.cap.transcribe.purpose',
 		dialects: ['openai'],
 		maxTimeoutMs: 300_000,
 		maxConcurrency: 64,
@@ -803,8 +847,9 @@ export const CAPABILITY_RULES: Record<string, CapabilityRule> = {
 export function ruleFor(capability: string, owner: ProviderOwner): CapabilityRule {
 	return (
 		CAPABILITY_RULES[capability] ?? {
-			label: capability,
-			purpose: `Offered by ${owner}.`,
+			labelKey: null,
+			purposeKey: 'admin.providers.cap.unknown.purpose',
+			purposeVars: { owner },
 			dialects: ['openai'],
 			maxTimeoutMs: owner === 'strata_rag' ? 30_000 : 300_000,
 			maxConcurrency: owner === 'strata_rag' ? 256 : 64,
@@ -816,8 +861,8 @@ export function ruleFor(capability: string, owner: ProviderOwner): CapabilityRul
 	);
 }
 
-export const PROBE_CAVEAT =
-	'The provider must be reachable over public https; registration makes a live test call.';
+/** The catalog key of the probe caveat, said wherever a provider is saved. */
+export const PROBE_CAVEAT_KEY: AdminKey = 'admin.providers.probe_caveat';
 
 // ---- form -------------------------------------------------------------------------------------------------------
 
@@ -893,28 +938,37 @@ const parseRegions = (s: string) =>
 		.filter(Boolean);
 
 /** Fails fast on what the owner would refuse anyway. Field name → message; empty = nothing found. */
-export function validateDraft(c: ProviderCapability, d: ProviderDraft): Record<string, string> {
+export function validateDraft(
+	c: ProviderCapability,
+	d: ProviderDraft,
+	tr: Translate = english,
+): Record<string, string> {
 	const r = ruleFor(c.capability, c.owner);
 	const e: Record<string, string> = {};
 	const url = d.base_url.trim();
-	if (!url) e.base_url = 'Enter the provider base URL.';
-	else if (!/^https:\/\/[^\s/?#]+[^\s?#]*$/u.test(url))
-		e.base_url = 'Must be an https URL without query, fragment or spaces.';
-	if (!d.model.trim()) e.model = 'Enter the model name.';
-	if (!r.dialects.includes(d.dialect)) e.dialect = `Use ${r.dialects.join(' or ')}.`;
-	if (r.dims !== null && d.dims !== r.dims) e.dims = `Must be ${r.dims}.`;
-	if (parseRegions(d.regions).length === 0) e.regions = 'Name at least one region, for example eu.';
+	if (!url) e.base_url = tr('admin.providers.err.base_url');
+	else if (!/^https:\/\/[^\s/?#]+[^\s?#]*$/u.test(url)) e.base_url = tr('admin.providers.err.base_url_https');
+	if (!d.model.trim()) e.model = tr('admin.providers.err.model');
+	if (!r.dialects.includes(d.dialect))
+		e.dialect = tr('admin.providers.err.dialect', {
+			dialects: r.dialects.join(tr('admin.providers.err.or')),
+		});
+	if (r.dims !== null && d.dims !== r.dims) e.dims = tr('admin.providers.err.dims', { dims: r.dims });
+	if (parseRegions(d.regions).length === 0) e.regions = tr('admin.providers.err.regions');
 	if (!Number.isInteger(d.timeout_ms) || d.timeout_ms < 1 || d.timeout_ms > r.maxTimeoutMs)
-		e.timeout_ms = `1 to ${r.maxTimeoutMs} ms.`;
+		e.timeout_ms = tr('admin.providers.err.timeout', { max: r.maxTimeoutMs });
 	if (!Number.isInteger(d.concurrency) || d.concurrency < 1 || d.concurrency > r.maxConcurrency)
-		e.concurrency = `1 to ${r.maxConcurrency}.`;
+		e.concurrency = tr('admin.providers.err.concurrency', { max: r.maxConcurrency });
 	const t = setTemperature(d.temperature);
 	if (r.chatSettings && t !== null && (t < TEMPERATURE_RANGE.min || t > TEMPERATURE_RANGE.max))
-		e.temperature = `${TEMPERATURE_RANGE.min} to ${TEMPERATURE_RANGE.max}.`;
+		e.temperature = tr('admin.providers.err.temperature', {
+			min: TEMPERATURE_RANGE.min,
+			max: TEMPERATURE_RANGE.max,
+		});
 	if (keyRequired(c, d) && !d.api_key.trim())
 		e.api_key = c.provider?.has_api_key
-			? 'A new base URL needs its own key; the stored key is never sent to another host.'
-			: 'Enter the API key.';
+			? tr('admin.providers.err.api_key_new_url')
+			: tr('admin.providers.err.api_key');
 	return e;
 }
 
@@ -965,14 +1019,18 @@ export function errorField(code: string): keyof ProviderDraft | null {
 }
 
 /** Table cell for the source column. */
-export function sourceLabel(c: ProviderCapability): { word: string; label: string } {
-	if (!c.available) return { word: 'unavailable', label: `${c.owner} unavailable` };
+export function sourceLabel(c: ProviderCapability, tr: Translate = english): { word: string; label: string } {
+	if (!c.available)
+		return {
+			word: 'unavailable',
+			label: tr('admin.providers.source.unavailable', { owner: c.owner }),
+		};
 	switch (c.source) {
 		case 'tenant':
-			return { word: 'ok', label: 'Tenant provider' };
+			return { word: 'ok', label: tr('admin.providers.source.tenant') };
 		case 'default':
-			return { word: 'idle', label: 'Deployment default' };
+			return { word: 'idle', label: tr('admin.providers.source.default') };
 		default:
-			return { word: 'warn', label: 'Not configured' };
+			return { word: 'warn', label: tr('admin.providers.source.none') };
 	}
 }

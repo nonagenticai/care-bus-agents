@@ -5,6 +5,7 @@
 	import { api } from '$lib/app.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		MATTER_NAME_MAX,
@@ -72,7 +73,7 @@
 	let touched = $state(false);
 	let creating = $state(false);
 	let failure = $state('');
-	const errors = $derived(validateMatterDraft(draft));
+	const errors = $derived(validateMatterDraft(draft, t));
 	const msg = (f: keyof MatterDraft) => (touched ? (errors[f] ?? '') : '');
 
 	async function create(e: Event) {
@@ -83,7 +84,7 @@
 		failure = '';
 		try {
 			const m = await api().createLegalMatter(toMatterInput(draft));
-			toast('Matter created; you are its lead.');
+			toast(t('jobs_content.matters.created'));
 			draft = emptyMatterDraft();
 			touched = false;
 			changed(m.id, m);
@@ -92,7 +93,10 @@
 		} catch (err) {
 			failure =
 				err instanceof ApiError
-					? `${matterProblem(err.code) ?? err.message} (${err.code})`
+					? t('jobs_content.matters.create_failed', {
+							message: matterProblem(err.code, t) ?? err.message,
+							code: err.code,
+						})
 					: err instanceof Error
 						? err.message
 						: String(err);
@@ -112,90 +116,113 @@
 
 <header class="page-head">
 	<div>
-		<h1>Legal matters</h1>
-		<p>
-			A matter walls off legal research: its runs, claims and citations are visible to its members only. A
-			tenant admin manages membership but does not read a matter's research unless a lead adds them.
-		</p>
+		<h1>{t('jobs_content.matters.title')}</h1>
+		<p>{t('jobs_content.matters.intro')}</p>
 	</div>
 </header>
 
-<Card title="New matter" sub="You become the matter's lead and can add colleagues and knowledge stores.">
+<Card title={t('jobs_content.matters.new')} sub={t('jobs_content.matters.new_sub')}>
 	{#if !canWrite}
-		<Callout kind="info" title="Read only">Creating a matter needs a role in this tenant.</Callout>
+		<Callout kind="info" title={t('jobs_content.matters.read_only')}>
+			{t('jobs_content.matters.read_only_body')}
+		</Callout>
 	{/if}
-	<form onsubmit={create} aria-label="New legal matter">
+	<form onsubmit={create} aria-label={t('jobs_content.matters.form_aria')}>
 		<fieldset class="lm-form" disabled={!canWrite || creating}>
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Name</span>
+					<span class="label">{t('common.name')}</span>
 					<input
 						class="input"
 						bind:value={draft.name}
 						maxlength={MATTER_NAME_MAX}
 						autocomplete="off"
+						dir="auto"
 						aria-invalid={msg('name') ? 'true' : undefined}
 					/>
 					{#if msg('name')}<span class="field-err">{msg('name')}</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Reference</span>
+					<span class="label">{t('jobs_content.matters.reference')}</span>
 					<input
 						class="input"
 						bind:value={draft.reference}
 						maxlength={MATTER_REFERENCE_MAX}
-						placeholder="e.g. I C 12/26"
+						placeholder={t('jobs_content.matters.reference_placeholder')}
 						autocomplete="off"
+						dir="auto"
 						aria-invalid={msg('reference') ? 'true' : undefined}
 					/>
 					{#if msg('reference')}<span class="field-err">{msg('reference')}</span>{/if}
 				</label>
 			</div>
 		</fieldset>
-		{#if failure}<Callout kind="err" title="Not created">{failure}</Callout>{/if}
+		{#if failure}<Callout kind="err" title={t('jobs_content.matters.not_created')}>
+				<span dir="auto">{failure}</span>
+			</Callout>{/if}
 		<div class="actions">
 			<button class="btn primary" type="submit" disabled={!canWrite || creating}>
-				{creating ? 'Creating…' : 'Create matter'}
+				{creating ? t('jobs_content.matters.creating') : t('jobs_content.matters.create')}
 			</button>
 		</div>
 	</form>
 </Card>
 
-<Card title="Matters" cls="flush">
+<Card title={t('jobs_content.matters.list')} cls="flush">
 	{#snippet actions()}
-		<label class="toggle"><input type="checkbox" bind:checked={mine} /> Mine only</label>
-		<label class="toggle"><input type="checkbox" bind:checked={openOnly} /> Open only</label>
+		<label class="toggle">
+			<input type="checkbox" bind:checked={mine} />
+			{t('jobs_content.matters.mine_only')}
+		</label>
+		<label class="toggle">
+			<input type="checkbox" bind:checked={openOnly} />
+			{t('jobs_content.matters.open_only')}
+		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted lm-pad">Loading…</p>
+		<p class="muted lm-pad">{t('common.loading')}</p>
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadMatters} />
 	{:else if rows.length === 0}
-		<div class="empty">{mine || openOnly ? 'No matters match.' : 'No legal matters yet.'}</div>
+		<div class="empty">
+			{mine || openOnly ? t('jobs_content.matters.empty_filtered') : t('jobs_content.matters.empty')}
+		</div>
 	{:else}
 		<div class="tbl-wrap">
-			<table class="tbl stack-phone" aria-label="Legal matters">
+			<table class="tbl stack-phone" aria-label={t('jobs_content.matters.table')}>
 				<thead>
 					<tr>
-						<th>Matter</th><th>Reference</th><th>Your role</th><th class="r">Members</th><th class="r">
-							Stores
-						</th><th>Created</th><th>State</th>
+						<th>{t('jobs_content.matters.col.matter')}</th><th>
+							{t('jobs_content.matters.col.reference')}
+						</th><th>{t('jobs_content.matters.col.role')}</th><th class="r">
+							{t('jobs_content.matters.col.members')}
+						</th><th class="r">{t('jobs_content.matters.col.stores')}</th><th>
+							{t('jobs_content.matters.col.created')}
+						</th><th>{t('jobs_content.matters.col.state')}</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each rows as r (r.id)}
 						<tr>
-							<td data-label="Matter">
-								<button class="table-action" type="button" onclick={() => show(r.id)}>{r.name}</button>
+							<td data-label={t('jobs_content.matters.col.matter')}>
+								<button class="table-action" type="button" dir="auto" onclick={() => show(r.id)}>
+									{r.name}
+								</button>
 							</td>
-							<td data-label="Reference">{r.reference ?? '—'}</td>
-							<td data-label="Your role">
-								{r.my_role ? MATTER_ROLE_LABEL[r.my_role] : isAdmin ? 'Admin (no access to runs)' : '—'}
+							<td data-label={t('jobs_content.matters.col.reference')} dir="auto">{r.reference ?? '—'}</td>
+							<td data-label={t('jobs_content.matters.col.role')}>
+								{r.my_role
+									? t(MATTER_ROLE_LABEL[r.my_role])
+									: isAdmin
+										? t('jobs_content.matters.admin_no_access')
+										: '—'}
 							</td>
-							<td class="r" data-label="Members">{r.member_count}</td>
-							<td class="r" data-label="Stores">{r.store_count}</td>
-							<td data-label="Created">{when(r.created_at)}</td>
-							<td data-label="State">{r.closed_at ? 'Closed' : 'Open'}</td>
+							<td class="r" data-label={t('jobs_content.matters.col.members')}>{r.member_count}</td>
+							<td class="r" data-label={t('jobs_content.matters.col.stores')}>{r.store_count}</td>
+							<td data-label={t('jobs_content.matters.col.created')}>{when(r.created_at)}</td>
+							<td data-label={t('jobs_content.matters.col.state')}>
+								{r.closed_at ? t('jobs_content.matters.state.closed') : t('jobs_content.matters.state.open')}
+							</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -204,7 +231,7 @@
 	{/if}
 </Card>
 
-<Drawer bind:open title="Legal matter" wide>
+<Drawer bind:open title={t('jobs_content.matters.drawer_title')} wide>
 	{#if open && detailId}
 		<MatterDetail id={detailId} {isAdmin} onchange={changed} />
 	{/if}

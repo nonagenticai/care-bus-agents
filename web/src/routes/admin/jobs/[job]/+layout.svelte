@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { app, selectJob } from '$lib/app.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import JobList from '$lib/ui/JobList.svelte';
 
 	let { children } = $props();
@@ -16,8 +17,8 @@
 {#if !known}
 	<header class="page-head">
 		<div>
-			<h1>Unknown job</h1>
-			<p>This tenant has no job “{job}”. Choose one of its jobs.</p>
+			<h1>{t('jobs.layout.unknown_job')}</h1>
+			<p dir="auto">{t('jobs.layout.no_job', { job })}</p>
 		</div>
 	</header>
 	<JobList />

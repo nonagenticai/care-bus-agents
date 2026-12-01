@@ -3,6 +3,8 @@
 	import { api } from '$lib/app.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import type { AgentKind, AgentView, Paged } from '$lib/api/types';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
@@ -15,17 +17,17 @@
 	agents.refresh();
 	let sel = $state<AgentView | null>(null);
 	let open = $state(false);
-	const GROUPS: [AgentKind, string][] = [
-		['front', 'Front'],
-		['coordination', 'Coordination'],
-		['worker', 'Workers · one per tool'],
-		['bridge', 'Bridge to MCP tools'],
+	const GROUPS: [AgentKind, AdminKey][] = [
+		['front', 'jobs.agents.group.front'],
+		['coordination', 'jobs.agents.group.coordination'],
+		['worker', 'jobs.agents.group.worker'],
+		['bridge', 'jobs.agents.group.bridge'],
 	];
-	const KIND: Record<AgentKind, string> = {
-		front: 'Front (talks to the customer)',
-		coordination: 'Coordination (runs the procedure)',
-		worker: 'Worker (calls one tool)',
-		bridge: 'Bridge (calls MCP tools)',
+	const KIND: Record<AgentKind, AdminKey> = {
+		front: 'jobs.agents.kind.front',
+		coordination: 'jobs.agents.kind.coordination',
+		worker: 'jobs.agents.kind.worker',
+		bridge: 'jobs.agents.kind.bridge',
 	};
 	const busVariant = (s: string) =>
 		s.startsWith('bus:customer')
@@ -36,16 +38,17 @@
 					? 'tool'
 					: 'muted';
 	// AgentView.status: idle = no consumer in its group yet; warn = lag > 20 or pending > 10 (plan 05 routes::agents)
-	const LABEL = { idle: 'No consumers', ok: 'Healthy', warn: 'Behind' } as const;
+	const LABEL: Record<AgentView['status'], AdminKey> = {
+		idle: 'jobs.agents.status.idle',
+		ok: 'jobs.agents.status.ok',
+		warn: 'jobs.agents.status.warn',
+	};
 </script>
 
 <header class="page-head">
 	<div>
-		<h1>Agents</h1>
-		<p>
-			Each agent is a small service that reads its streams through a consumer group, does one job and
-			publishes the result. Consumers, pending messages and lag are read live from Redis.
-		</p>
+		<h1>{t('jobs.agents.title')}</h1>
+		<p>{t('jobs.agents.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={agents} />
@@ -53,16 +56,16 @@
 </header>
 
 {#if agents.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if agents.value.state === 'unavailable'}
 	<Unavailable reason={agents.value.reason} retry={() => agents.refresh()} />
 {:else if agents.value.state === 'empty'}
-	<div class="empty">No agents yet. Start the agent services, then press Refresh.</div>
+	<div class="empty">{t('jobs.agents.empty')}</div>
 {:else}
-	{#each GROUPS as [kind, label]}
+	{#each GROUPS as [kind, labelKey]}
 		{@const list = agents.value.data.items.filter((a) => a.kind === kind)}
 		{#if list.length}
-			<Card title="{label} · {list.length}">
+			<Card title="{t(labelKey)} · {list.length}">
 				<div class="grid g3">
 					{#each list as a}
 						<button
@@ -75,15 +78,15 @@
 						>
 							<div class="split">
 								<b>{a.name}</b>
-								<Status word={a.status} label={LABEL[a.status]} />
+								<Status word={a.status} label={t(LABEL[a.status])} />
 							</div>
 							<div class="chips">
 								{#each a.model_routes as r}<Chip text={r} variant="accent" />{/each}
-								{#if a.model_routes.length === 0}<Chip text="no model" />{/if}
+								{#if a.model_routes.length === 0}<Chip text={t('jobs.agents.no_model')} />{/if}
 							</div>
 							{#if a.streams.length}
 								<span class="ag-io">
-									<span class="label">Reads</span><span class="chips">
+									<span class="label">{t('jobs.agents.reads')}</span><span class="chips">
 										{#each a.streams as st}<Chip
 												text={streamLabel(st)}
 												title={st}
@@ -93,9 +96,12 @@
 								</span>
 							{/if}
 							<span class="muted">
-								{a.consumers} consumer{a.consumers === 1 ? '' : 's'} ·
+								{a.consumers === 1
+									? t('jobs.agents.consumers_one')
+									: t('jobs.agents.consumers_many', { count: a.consumers })} ·
 								<b class:warn-num={a.status === 'warn'}>{a.pending}</b>
-								pending · lag <b class:warn-num={a.status === 'warn'}>{a.lag}</b>
+								{t('jobs.agents.pending_word')} · {t('jobs.agents.lag_word')}
+								<b class:warn-num={a.status === 'warn'}>{a.lag}</b>
 							</span>
 						</button>
 					{/each}
@@ -109,31 +115,31 @@
 	{#if sel}
 		<KeyValues
 			pairs={[
-				['Id', sel.id],
-				['Kind', KIND[sel.kind]],
-				['Consumer group', sel.group],
-				['Tool', sel.tool ?? '—'],
-				['Consumers', String(sel.consumers)],
-				['Pending', `${sel.pending} (delivered, not yet acknowledged)`],
-				['Lag', `${sel.lag} (published, not yet delivered)`],
+				[t('jobs.agents.id'), sel.id],
+				[t('jobs.agents.kind_label'), t(KIND[sel.kind])],
+				[t('jobs.agents.consumer_group'), sel.group],
+				[t('jobs.agents.tool'), sel.tool ?? '—'],
+				[t('jobs.agents.consumers_label'), String(sel.consumers)],
+				[t('jobs.agents.pending_label'), t('jobs.agents.pending_value', { count: sel.pending })],
+				[t('jobs.agents.lag_label'), t('jobs.agents.lag_value', { count: sel.lag })],
 			]}
 		/>
-		<h3>Streams it reads</h3>
+		<h3>{t('jobs.agents.streams_reads')}</h3>
 		{#if sel.streams.length === 0}
-			<div class="empty">Its group exists on no stream yet.</div>
+			<div class="empty">{t('jobs.agents.no_streams')}</div>
 		{:else}
 			<div class="chips">
 				{#each sel.streams as st}<Chip text={streamLabel(st)} title={st} variant={busVariant(st)} />{/each}
 			</div>
 		{/if}
-		<h3>Model routes</h3>
+		<h3>{t('jobs.agents.model_routes')}</h3>
 		{#if sel.model_routes.length === 0}
-			<p class="muted">None. This agent is deterministic.</p>
+			<p class="muted">{t('jobs.agents.no_model_routes')}</p>
 		{:else}
 			<div class="chips">
 				{#each sel.model_routes as r}<Chip text={r} variant="accent" />{/each}
 			</div>
-			<a class="btn" href="/admin/providers">Edit LLM providers</a>
+			<a class="btn" href="/admin/providers">{t('jobs.agents.edit_providers')}</a>
 		{/if}
 	{/if}
 </Drawer>

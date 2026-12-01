@@ -6,6 +6,14 @@ import type {
 	ReleaseConflict,
 	StoreNode,
 } from './api/types';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /**
  * Base vs tenant, side by side (W3 plan 14). Each overlay object is listed twice by carebus-api: `?layer=base` (the
@@ -69,23 +77,25 @@ export function keyTextOf(object: SideObject, key: Record<string, unknown>): str
 }
 
 /** A value as the page prints it; an unset value reads "not set", never "null". */
-export function fmtValue(v: unknown): string {
-	if (v === null || v === undefined || v === '') return 'not set';
+export function fmtValue(v: unknown, tr: Translate = english): string {
+	if (v === null || v === undefined || v === '') return tr('jobs_content.refinements.value.not_set');
 	if (typeof v === 'string') return v;
 	if (Array.isArray(v))
-		return v.length ? v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ') : 'none';
+		return v.length
+			? v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ')
+			: tr('jobs_content.refinements.value.none');
 	if (typeof v === 'object') return JSON.stringify(v);
 	return String(v);
 }
 
 /** The configuration fields whose base and tenant values differ, in the base item's field order. */
-export function diffFields(base: Item, tenant: Item): FieldDiff[] {
+export function diffFields(base: Item, tenant: Item, tr: Translate = english): FieldDiff[] {
 	const fields = [...new Set([...Object.keys(base), ...Object.keys(tenant)])].filter(
 		(f) => !IGNORED_FIELDS.has(f),
 	);
 	return fields
 		.filter((f) => JSON.stringify(base[f] ?? null) !== JSON.stringify(tenant[f] ?? null))
-		.map((f) => ({ field: f, base: fmtValue(base[f]), tenant: fmtValue(tenant[f]) }));
+		.map((f) => ({ field: f, base: fmtValue(base[f], tr), tenant: fmtValue(tenant[f], tr) }));
 }
 
 /** Pairs the base and tenant lists by natural key; rows sorted by key. Open conflicts attach to their row. */
@@ -94,6 +104,7 @@ export function sideBySide<T extends Item>(
 	base: T[],
 	tenant: T[],
 	openConflicts: ReleaseConflict[] = [],
+	tr: Translate = english,
 ): SideRow<T>[] {
 	const b = new Map(base.map((i) => [keyTextOf(object, i), i]));
 	const t = new Map(tenant.map((i) => [keyTextOf(object, i), i]));
@@ -112,7 +123,7 @@ export function sideBySide<T extends Item>(
 			base: bi,
 			tenant: ti,
 			state,
-			diff: state === 'override' && bi && ti ? diffFields(bi, ti) : [],
+			diff: state === 'override' && bi && ti ? diffFields(bi, ti, tr) : [],
 			conflict,
 		};
 	});
@@ -136,18 +147,20 @@ export function actionsFor(row: Pick<SideRow, 'state' | 'conflict'>, canWrite: b
 	}
 }
 
-export const ACTION_LABEL: Record<RefinementOp, string> = {
-	revert: 'Revert to base',
-	rebase: 'Keep mine',
-	hide: 'Hide',
-	unhide: 'Unhide',
+/** The catalog keys of the row actions; the table translates them with `t` at render. */
+export const ACTION_LABEL: Record<RefinementOp, AdminKey> = {
+	revert: 'jobs_content.refinements.action.revert',
+	rebase: 'jobs_content.refinements.action.rebase',
+	hide: 'jobs_content.refinements.action.hide',
+	unhide: 'jobs_content.refinements.action.unhide',
 };
 
-export const STATE_LABEL: Record<RowState, string> = {
-	base: 'From the release',
-	override: 'Refined',
-	extension: 'Added by you',
-	tombstone: 'Hidden',
+/** The catalog keys of the row states; the table translates them with `t` at render. */
+export const STATE_LABEL: Record<RowState, AdminKey> = {
+	base: 'jobs_content.refinements.state.base',
+	override: 'jobs_content.refinements.state.override',
+	extension: 'jobs_content.refinements.state.extension',
+	tombstone: 'jobs_content.refinements.state.tombstone',
 };
 
 /**
@@ -157,17 +170,18 @@ export const STATE_LABEL: Record<RowState, string> = {
  */
 export const SPACE_EDITABLE = ['label', 'required', 'entities'] as const;
 export const SPACE_ROUTING = ['key', 'area', 'request_type', 'procedure'] as const;
+/** The catalog keys of the space fields; the editor translates them with `t` at render. */
 export const SPACE_FIELD_LABEL: Record<
 	(typeof SPACE_EDITABLE)[number] | (typeof SPACE_ROUTING)[number],
-	string
+	AdminKey
 > = {
-	label: 'Label',
-	required: 'Required fields',
-	entities: 'Entities',
-	key: 'Key',
-	area: 'Area',
-	request_type: 'Request type',
-	procedure: 'Procedure',
+	label: 'jobs_content.refinements.space.field.label',
+	required: 'jobs_content.refinements.space.field.required',
+	entities: 'jobs_content.refinements.space.field.entities',
+	key: 'jobs_content.refinements.space.field.key',
+	area: 'jobs_content.refinements.space.field.area',
+	request_type: 'jobs_content.refinements.space.field.request_type',
+	procedure: 'jobs_content.refinements.space.field.procedure',
 };
 const SLOT_RE = /^[a-z][a-z0-9_]{0,63}$/;
 export const SPACE_LABEL_MAX = 120;
@@ -189,15 +203,16 @@ export function parseList(text: string): string[] {
 }
 
 /** Client-side checks mirroring the server's 400s (the server stays the authority). */
-export function spaceFormErrors(d: SpaceDraft): string[] {
+export function spaceFormErrors(d: SpaceDraft, tr: Translate = english): string[] {
 	const e: string[] = [];
 	const label = d.label.trim();
-	if (!label) e.push('Label is required.');
-	else if ([...label].length > SPACE_LABEL_MAX) e.push(`Label is at most ${SPACE_LABEL_MAX} characters.`);
+	if (!label) e.push(tr('jobs_content.refinements.err.label_required'));
+	else if ([...label].length > SPACE_LABEL_MAX)
+		e.push(tr('jobs_content.refinements.err.label_long', { max: SPACE_LABEL_MAX }));
 	const req = parseList(d.required);
 	const bad = req.filter((f) => !SLOT_RE.test(f));
-	if (bad.length) e.push(`Required fields are snake_case names (not ${bad.join(', ')}).`);
-	if (new Set(req).size !== req.length) e.push('Each required field once.');
+	if (bad.length) e.push(tr('jobs_content.refinements.space.err.required_snake', { bad: bad.join(', ') }));
+	if (new Set(req).size !== req.length) e.push(tr('jobs_content.refinements.space.err.required_dup'));
 	return e;
 }
 
@@ -246,10 +261,11 @@ export function storePatch(current: StoreValues, d: StoreDraft): KnowledgeStoreI
 }
 
 /** Client-side checks mirroring the server's 400s (the server stays the authority). */
-export function storeFormErrors(d: StoreDraft): string[] {
+export function storeFormErrors(d: StoreDraft, tr: Translate = english): string[] {
 	const e: string[] = [];
 	const label = d.label.trim();
-	if (!label) e.push('Label is required.');
-	else if ([...label].length > STORE_LABEL_MAX) e.push(`Label is at most ${STORE_LABEL_MAX} characters.`);
+	if (!label) e.push(tr('jobs_content.refinements.err.label_required'));
+	else if ([...label].length > STORE_LABEL_MAX)
+		e.push(tr('jobs_content.refinements.err.label_long', { max: STORE_LABEL_MAX }));
 	return e;
 }

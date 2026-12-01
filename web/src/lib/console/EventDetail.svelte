@@ -8,54 +8,65 @@
 	import type { BusEvent } from '$lib/api/types';
 	import { clock, links, plain, summary } from '$lib/console/bus';
 	import { laneOf } from '$lib/console/console.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 
 	let { event }: { event: BusEvent | null } = $props();
 
 	type View = 'summary' | 'payload' | 'raw';
-	const VIEWS: { id: View; label: string }[] = [
-		{ id: 'summary', label: 'Summary' },
-		{ id: 'payload', label: 'Payload' },
-		{ id: 'raw', label: 'Raw' },
+	const VIEWS: { id: View; key: AdminKey }[] = [
+		{ id: 'summary', key: 'console.event_detail.summary' },
+		{ id: 'payload', key: 'console.event_detail.payload' },
+		{ id: 'raw', key: 'console.event_detail.raw' },
 	];
 	let view = $state<View>('summary');
 	const found = $derived(event ? links(event) : []);
 </script>
 
-<aside class="evdetail" aria-label="Event detail">
+<aside class="evdetail" aria-label={t('console.event_detail.aside')}>
 	{#if !event}
-		<p class="muted">Select a row to see its payload and envelope.</p>
+		<p class="muted">{t('console.event_detail.empty')}</p>
 	{:else}
 		<header>
-			<span class="label">{laneOf(event.stream)}-bus · {event.stream}</span>
-			<h3>{event.envelope.topic}</h3>
-			<p class="mono id">{event.entry_id}</p>
+			<span class="label" dir="auto">
+				{t('console.event_detail.lane', {
+					lane: laneOf(event.stream),
+					stream: event.stream,
+				})}
+			</span>
+			<h3 dir="auto">{event.envelope.topic}</h3>
+			<p class="mono id" dir="auto">{event.entry_id}</p>
 		</header>
-		<div class="vtabs" role="tablist" aria-label="Event detail view">
+		<div class="vtabs" role="tablist" aria-label={t('console.event_detail.view')}>
 			{#each VIEWS as v (v.id)}
 				<button type="button" role="tab" aria-selected={view === v.id} onclick={() => (view = v.id)}>
-					{v.label}
+					{t(v.key)}
 				</button>
 			{/each}
 		</div>
 		<div class="body">
 			{#if view === 'summary'}
-				<p class="plain">{plain(event) || 'No plain-language summary for this topic.'}</p>
-				{#if summary(event)}<p>{summary(event)}</p>{/if}
-				<p class="muted">
-					{event.envelope.from} → {event.consumer_group ?? 'no consumer group'} · {clock(
+				<p class="plain" dir="auto">
+					{plain(event) || t('console.event_detail.no_summary')}
+				</p>
+				{#if summary(event)}<p dir="auto">{summary(event)}</p>{/if}
+				<p class="muted" dir="auto">
+					{event.envelope.from} → {event.consumer_group ?? t('console.event_detail.no_consumer_group')} · {clock(
 						event.envelope.published_at_ms,
 					)}
-					{#if event.acked === true}· acked{:else if event.acked === false}· not acked{/if}
+					{#if event.acked === true}{t('console.event_detail.acked')}{:else if event.acked === false}{t(
+							'console.event_detail.not_acked',
+						)}{/if}
 				</p>
 				{#if found.length}
 					<div class="links">
 						{#each found as l (l.kind + l.label)}
-							<a href={l.href}>{l.kind}: {l.label}</a>
+							<a href={l.href} dir="auto">{l.kind}: {l.label}</a>
 						{/each}
 					</div>
 				{:else}
-					<p class="muted">This event names no case, tool or procedure.</p>
+					<p class="muted">{t('console.event_detail.no_links')}</p>
 				{/if}
 			{:else if view === 'payload'}
 				<JsonView value={event.envelope.payload} />
@@ -69,7 +80,7 @@
 						acked: event.acked,
 					}}
 				/>
-				<h4>field “envelope”</h4>
+				<h4>{t('console.event_detail.field', { name: 'envelope' })}</h4>
 				<JsonView value={event.envelope} />
 			{/if}
 		</div>

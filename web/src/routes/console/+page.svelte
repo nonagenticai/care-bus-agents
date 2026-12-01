@@ -8,6 +8,7 @@
 	import { jobPath } from '$lib/scope';
 	import { getToken } from '$lib/auth/keycloak';
 	import { session } from '$lib/auth/session.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { AgentView } from '$lib/api/types';
 	import { Epoch, MAX_PER_LANE, busKey, direction, type Lane } from '$lib/console/console.svelte';
 	import {
@@ -21,7 +22,7 @@
 		plain,
 		summary,
 	} from '$lib/console/bus';
-	import { CONVERSATION_KEY } from '$lib/console/outbox';
+	import { CONVERSATION_KEY, type PendingStatus } from '$lib/console/outbox';
 	import { parseStarters } from '$lib/console/starters';
 	import { ChatSession } from '$lib/chat/session.svelte';
 	import type { FeedStatus } from '$lib/api/sse';
@@ -35,11 +36,12 @@
 	/** Narrow layouts (container < 700px) show one panel at a time; ignored by the CSS on wider layouts. */
 	type View = 'chat' | 'activity' | 'details';
 	let view = $state<View>('chat');
-	const VIEWS: [View, string][] = [
-		['chat', 'Chat'],
-		['activity', 'Activity'],
-		['details', 'Details'],
-	];
+	const VIEWS = [
+		{ id: 'chat', label: 'console.tab.chat' },
+		{ id: 'activity', label: 'console.tab.activity' },
+		{ id: 'details', label: 'console.tab.details' },
+	] as const;
+	const viewItems = $derived(VIEWS.map((v): [View, string] => [v.id, t(v.label)]));
 	/** Ticks the elapsed time in the activity summary. */
 	let now = $state(Date.now());
 	const nowTimer = setInterval(() => (now = Date.now()), 1000);
@@ -93,8 +95,7 @@
 			cls: '--cust',
 			flow: 'bus:customer:{area} · only fully qualified requests',
 			legend: ['request.qualified → orchestrator', 'request.resolved → interaction'],
-			empty:
-				'Nothing yet. A request appears here only once the interaction agent has every required field, and its resolution comes back here.',
+			emptyKey: 'console.bus.customer.empty',
 		},
 		{
 			id: 'worker',
@@ -102,7 +103,7 @@
 			cls: '--work',
 			flow: 'bus:worker:{area}:{tool} · bus:worker:{area}:results',
 			legend: ['work.requested → worker-{tool}', 'work.succeeded / failed → orchestrator'],
-			empty: 'Work requests from the orchestrator go down; success or failure comes back up.',
+			emptyKey: 'console.bus.worker.empty',
 		},
 		{
 			id: 'tool',
@@ -110,7 +111,7 @@
 			cls: '--tool',
 			flow: 'bus:tool:{tool} · MCP bridge → nonagenticai_mcp_server /mcp',
 			legend: ['tool.call → tool-executor', 'tool.response → worker-{tool}'],
-			empty: 'MCP tool calls go down to the bridge; tool responses come back up to the worker.',
+			emptyKey: 'console.bus.tool.empty',
 		},
 		{
 			id: 'dead',
@@ -118,7 +119,7 @@
 			cls: '--err',
 			flow: 'bus:dead · entries no consumer could process',
 			legend: ['entry moved to bus:dead', 'inspect it in Admin · Buses'],
-			empty: 'No dead letters.',
+			emptyKey: 'console.bus.dead.empty',
 		},
 	] as const;
 
@@ -128,12 +129,18 @@
 	const agentCard = $derived(store.selected ? null : (cards.find((c) => c.id === selectedAgent) ?? null));
 
 	const unknown = $derived(chat.unknown);
-	const FEED: Record<FeedStatus, string> = {
-		connecting: 'connecting…',
-		open: 'connected',
-		retrying: 'reconnecting…',
-		stopped: 'not connected',
-	};
+	const FEED = {
+		connecting: 'console.feed.connecting',
+		open: 'console.feed.open',
+		retrying: 'console.feed.retrying',
+		stopped: 'console.feed.stopped',
+	} as const satisfies Record<FeedStatus, string>;
+	const OUTBOX_STATUS = {
+		queued: 'console.outbox.queued',
+		sending: 'console.outbox.sending',
+		unknown: 'console.outbox.unknown',
+		failed: 'console.outbox.failed',
+	} as const satisfies Record<PendingStatus, string>;
 	/** Observed from bus events only: the case in view, its latest step, outcome and elapsed time. */
 	const act = $derived(activity(events, caseFilter));
 	/** The dead-letter lane is shown only once a dead letter was observed. */
@@ -233,25 +240,29 @@
 <div class="console-host">
 	<div class="console app" data-view={view}>
 		<div class="ctabs" data-pane="nav">
-			<Tabs items={VIEWS} bind:active={view} label="Console view" />
+			<Tabs items={viewItems} bind:active={view} label={t('console.tabs.label')} />
 		</div>
-		<section class="panel chat" aria-label="Customer chat" data-pane="chat">
+		<section class="panel chat" aria-label={t('console.chat.aria')} data-pane="chat">
 			<header>
-				<span class="label">Customer care · live</span>
-				<h1>Care Bus Console</h1>
+				<span class="label">{t('console.chat.kicker')}</span>
+				<h1>{t('console.chat.title')}</h1>
 				<p class="sub">
-					Chat as {demoCustomer ? 'the demo customer' : 'a customer'}. Every message the agents exchange
-					appears on the buses to the right. Live feed:
-					<span class="conn" data-s={chat.feedStatus} role="status">{FEED[chat.feedStatus]}</span>
+					{t(demoCustomer ? 'console.chat.sub_demo' : 'console.chat.sub_customer')}{' '}<span
+						class="conn"
+						data-s={chat.feedStatus}
+						role="status"
+					>
+						{t(FEED[chat.feedStatus])}
+					</span>
 				</p>
 				{#if chat.customer}
-					<div class="cust">
+					<div class="cust" dir="auto">
 						{#if chat.customer.name}<b>{chat.customer.name}</b>{/if}<span class="tag">
 							{chat.customer.id}
 						</span>{#if chat.customer.tier}<span class="tag">
 								{chat.customer.tier}
 							</span>{/if}{#if demoCustomer && chat.customer.id === demoCustomer}<span>
-								demo customer
+								{t('console.chat.demo_tag')}
 							</span>{/if}
 					</div>
 				{/if}
@@ -259,67 +270,78 @@
 			<div class="log" aria-live="polite">
 				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}`)}
 					{#if m.role === 'system'}
-						<div class="note">{m.text}</div>
+						<div class="note" dir="auto">{m.text}</div>
 					{:else}
 						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
-							{#if m.role === 'agent'}<span class="bwho">Interaction agent</span>{/if}<span class="txt">
+							{#if m.role === 'agent'}<span class="bwho">{t('console.chat.agent_name')}</span>{/if}<span
+								class="txt"
+								dir="auto"
+							>
 								{m.text}
 							</span>
 						</div>
 					{/if}
-					{#if m.case_id}<div class="note cust">{m.case_id} published to customer-bus</div>{/if}
+					{#if m.case_id}<div class="note cust">
+							{t('console.chat.case_published', { case_id: m.case_id })}
+						</div>{/if}
 				{/each}
 				{#each chat.outbox.items as p (p.id)}
 					<div class="bub user pending" class:failed={p.status === 'failed'}>
-						<span class="txt">{p.text}</span>
+						<span class="txt" dir="auto">{p.text}</span>
 						<span class="qtag">
-							{p.status === 'queued'
-								? 'queued'
-								: p.status === 'sending'
-									? 'sending'
-									: p.status === 'unknown'
-										? 'outcome unknown'
-										: 'not sent'}
+							{t(OUTBOX_STATUS[p.status])}
 						</span>
 					</div>
 				{/each}
 				{#if holding}
 					<div class="note hint">
-						The interaction agent is holding this request until it has every required field; nothing is on the
-						bus yet.
+						{t('console.chat.holding')}
 					</div>
 				{/if}
 				{#if chat.inFlight}
 					<div class="typing" role="status">
-						<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>Interaction agent is replying…
+						<span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>{t('console.chat.typing')}
 					</div>
 				{/if}
 				{#if unknown}
 					<div class="note err" role="alert">
-						Send outcome unknown: the connection failed before the server answered, so it may or may not have
-						received your message. New messages are paused until you settle this.
+						{t('console.chat.unknown_outcome')}
 						<div class="row">
-							<button class="btn sm" type="button" onclick={() => chat.retry()}>Reload conversation</button>
-							<button class="btn sm" type="button" onclick={() => chat.resendAnyway()}>Resend anyway</button>
-							<button class="btn sm" type="button" onclick={() => chat.discard()}>Discard</button>
+							<button class="btn sm" type="button" onclick={() => chat.retry()}>
+								{t('console.chat.reload_conversation')}
+							</button>
+							<button class="btn sm" type="button" onclick={() => chat.resendAnyway()}>
+								{t('console.chat.resend_anyway')}
+							</button>
+							<button class="btn sm" type="button" onclick={() => chat.discard()}>
+								{t('console.chat.discard')}
+							</button>
 						</div>
 					</div>
 				{:else if chat.failedSend}
-					<div class="note err">
-						Not sent: {chat.outbox.error ?? 'the server rejected it before the page was reloaded.'}
+					<div class="note err" dir="auto">
+						{t('console.chat.not_sent', {
+							error: chat.outbox.error ?? t('console.chat.rejected'),
+						})}
 						<div class="row">
-							<button class="btn sm" type="button" onclick={() => chat.retrySend()}>Retry message</button>
-							<button class="btn sm" type="button" onclick={() => chat.discard()}>Discard</button>
+							<button class="btn sm" type="button" onclick={() => chat.retrySend()}>
+								{t('console.chat.retry_message')}
+							</button>
+							<button class="btn sm" type="button" onclick={() => chat.discard()}>
+								{t('console.chat.discard')}
+							</button>
 						</div>
 					</div>
 				{/if}
 			</div>
 			{#if chat.error}
-				<div class="note err" role="status">
-					Conversation unavailable: {chat.error}
+				<div class="note err" role="status" dir="auto">
+					{t('console.chat.unavailable', { error: chat.error })}
 					<div class="row">
 						<button class="btn sm" type="button" onclick={() => chat.retry()}>
-							{chat.conversationId || chat.unreachable ? 'Reload conversation' : 'Start conversation'}
+							{chat.conversationId || chat.unreachable
+								? t('console.chat.reload_conversation')
+								: t('console.chat.start_conversation')}
 						</button>
 					</div>
 				</div>
@@ -342,32 +364,35 @@
 					id="msgInput"
 					bind:value={text}
 					autocomplete="off"
-					placeholder="Type as the customer…"
-					aria-label="Customer message"
+					placeholder={t('console.chat.placeholder')}
+					aria-label={t('console.chat.input_aria')}
 				/>
-				<button class="btn primary" type="submit" disabled={unknown}>Send</button>
+				<button class="btn primary" type="submit" disabled={unknown}>
+					{t('console.chat.send')}
+				</button>
 			</form>
 			<div class="controls">
-				<button class="btn" type="button" onclick={reset}>New conversation</button>
+				<button class="btn" type="button" onclick={reset}>{t('console.chat.new_conversation')}</button>
 			</div>
 			<details class="demo">
-				<summary>Demo controls <span class="tag">demo only</span></summary>
+				<summary>
+					{t('console.demo.controls')}{' '}<span class="tag">{t('console.demo.only')}</span>
+				</summary>
 				<p>
-					Fault injection for demonstrations: it changes how the demo tools behave for everyone using this
-					environment.
+					{t('console.demo.fault_intro')}
 				</p>
 				<button
 					class="btn"
 					type="button"
 					disabled={!session.canWriteDemo}
-					title={session.canWriteDemo ? '' : 'Needs the super_admin role'}
+					title={session.canWriteDemo ? '' : t('console.needs_super_admin')}
 					onclick={() =>
 						guard(
 							() => api().setFault({ tool: 'delivery_track_shipment', mode: 'timeout', count: 1 }),
-							'The next carrier call will time out.',
+							t('console.demo.carrier_timeout_set'),
 						)}
 				>
-					Next carrier call times out
+					{t('console.demo.carrier_timeout')}
 				</button>
 			</details>
 		</section>
@@ -375,62 +400,63 @@
 		<div class="main">
 			<div class="tracebar" data-pane="activity">
 				<label>
-					Case
-					<select bind:value={caseFilter} aria-label="Filter trace by case">
-						<option value="">All cases ({store.caseIds.length})</option>
+					{t('console.trace.case')}
+					<select bind:value={caseFilter} aria-label={t('console.trace.filter_aria')}>
+						<option value="">{t('console.trace.all_cases', { count: store.caseIds.length })}</option>
 						{#each store.caseIds as c (c)}<option value={c}>{c}</option>{/each}
 					</select>
 				</label>
 				<span>
-					Agent status is derived from the events seen here and consumer-group metrics, not reported by the
-					agents.
+					{t('console.trace.note')}
 				</span>
 				{#if store.trimmed > 0}
 					<span role="status">
-						Showing the last {MAX_PER_LANE} events per bus; {store.trimmed} older not shown ({#if act}<a
+						{t('console.trace.trimmed', { shown: MAX_PER_LANE, hidden: store.trimmed })}{#if act}<a
 								href={jobPath(app.job, `/cases/${encodeURIComponent(act.caseId)}`)}
 							>
-								open the case
-							</a>{:else}open the case{/if} for its full trace).
+								{t('console.trace.open_case')}
+							</a>{:else}{t('console.trace.open_case')}{/if}{t('console.trace.trimmed_tail')}
 					</span>
 				{/if}
 			</div>
-			<section class="panel activity" aria-label="Case activity" data-pane="activity">
-				<span class="label">Observed from bus events</span>
+			<section class="panel activity" aria-label={t('console.activity.aria')} data-pane="activity">
+				<span class="label">{t('console.activity.kicker')}</span>
 				{#if act}
 					<dl>
 						<div>
-							<dt>Case</dt>
+							<dt>{t('console.activity.case')}</dt>
 							<dd class="mono">
 								<a href={jobPath(app.job, `/cases/${encodeURIComponent(act.caseId)}`)}>
 									{act.caseId}
-								</a>{caseFilter ? '' : ' (latest seen)'}
+								</a>{#if !caseFilter}{' '}{t('console.activity.latest')}{/if}
 							</dd>
 						</div>
 						<div>
-							<dt>Last observed step</dt>
-							<dd>
-								{act.step || 'No events observed for this case yet.'}{#if act.stepAt !== null}
+							<dt>{t('console.activity.last_step')}</dt>
+							<dd dir="auto">
+								{act.step || t('console.activity.no_step')}{#if act.stepAt !== null}
 									<span class="time">{clock(act.stepAt)}</span>{/if}
 							</dd>
 						</div>
 						<div>
-							<dt>Outcome</dt>
-							<dd class:bad={act.bad}>{act.outcome ?? 'No resolution observed yet.'}</dd>
+							<dt>{t('console.activity.outcome')}</dt>
+							<dd class:bad={act.bad} dir="auto">{act.outcome ?? t('console.activity.no_resolution')}</dd>
 						</div>
 						<div>
-							<dt>{act.endedAt !== null ? 'Took' : 'Elapsed'}</dt>
+							<dt>{act.endedAt !== null ? t('console.activity.took') : t('console.activity.elapsed')}</dt>
 							<dd class="mono">
 								{act.startedAt === null
 									? '—'
 									: act.endedAt !== null
-										? `${elapsed(act.endedAt - act.startedAt)} (first to resolution event)`
-										: `${elapsed(now - act.startedAt)} since the first event`}
+										? t('console.activity.first_to_resolution', {
+												duration: elapsed(act.endedAt - act.startedAt),
+											})
+										: t('console.activity.since_first', { duration: elapsed(now - act.startedAt) })}
 							</dd>
 						</div>
 					</dl>
 				{:else}
-					<p>No case on the bus yet. Activity appears once a request is fully qualified.</p>
+					<p>{t('console.activity.empty')}</p>
 				{/if}
 			</section>
 			<div class="strip" data-pane="activity">
@@ -455,14 +481,15 @@
 							<span class="flow">{lane.flow}</span>
 							<span class="legend">
 								<span><b>↓</b> {lane.legend[0]}</span><span><b>↑</b> {lane.legend[1]}</span><span>
-									<span class="ack">pending</span> → <span class="ack done">acked</span>
+									<span class="ack">{t('console.bus.pending')}</span> →
+									<span class="ack done">{t('console.bus.acked')}</span>
 								</span>
 							</span>
 						</header>
 						<div class="list" bind:this={listEls[lane.id]} onscroll={() => onScroll(lane.id)}>
-							{#if store[lane.id].length === 0}<div class="empty">{lane.empty}</div>
+							{#if store[lane.id].length === 0}<div class="empty">{t(lane.emptyKey)}</div>
 							{:else if caseFilter && shown(lane.id).length === 0}<div class="empty">
-									No events for case {caseFilter} in this lane.
+									{t('console.bus.no_events', { caseId: caseFilter })}
 								</div>{/if}
 							{#each shown(lane.id) as e (busKey(e))}
 								{@const dir = direction(e.envelope.topic)}
@@ -483,7 +510,12 @@
 								>
 									<span class="r1">
 										<span class="topic">
-											<b class="dir" title={dir === 'down' ? 'forward' : 'return path'}>
+											<b
+												class="dir"
+												title={t(
+													dir === 'down' ? 'console.direction.forward' : 'console.direction.return_path',
+												)}
+											>
 												{dir === 'down' ? '↓' : '↑'}
 											</b>{#if ev}<span class="ctx">{contextOf(e.envelope.topic)}</span>{ev}{:else}{e.envelope
 													.topic}{/if}
@@ -499,17 +531,21 @@
 												class="ack"
 												class:done={ack === 'acked'}
 												title={ack === 'acked'
-													? `XACKed by ${e.consumer_group}`
-													: `In ${e.consumer_group}: not acknowledged yet`}
+													? t('console.bus.ack_acked_title', { group: e.consumer_group ?? '' })
+													: t('console.bus.ack_pending_title', {
+															group: e.consumer_group ?? '',
+														})}
 											>
-												{ack}
+												{t(ack === 'acked' ? 'console.bus.acked' : 'console.bus.pending')}
 											</span>{/if}
 									</span>
 								</button>
 							{/each}
 							{#if fresh(lane.id) > 0 && !follow[lane.id]}
 								<button type="button" class="newev" onclick={() => jump(lane.id)}>
-									{fresh(lane.id)} new event{fresh(lane.id) === 1 ? '' : 's'} ↓
+									{t(fresh(lane.id) === 1 ? 'console.bus.new_event' : 'console.bus.new_events', {
+										count: fresh(lane.id),
+									})}
 								</button>
 							{/if}
 						</div>

@@ -21,8 +21,10 @@
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
-	import { agentName, caseAnswer, caseProcedure, outcomeLabel, spaceLabels, traceRows } from '../lanes';
-	import type { BusEvent, CaseDetail, ContextSpace, Paged } from '$lib/api/types';
+	import { agentName, caseAnswer, caseProcedure, spaceLabels, traceRows } from '../lanes';
+	import type { BusEvent, CaseDetail, ContextSpace, Outcome, Paged } from '$lib/api/types';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	const job = $derived(page.params.job ?? '');
 	const id = $derived(page.params.id ?? '');
@@ -55,30 +57,50 @@
 	let focus = $state(false);
 
 	const when = (iso: string | null) => (iso ? iso.replace('T', ' ').slice(0, 19) : '—');
+	/** outcomeLabel builds its text in lanes.ts; map the raw outcome to its catalog key at render. */
+	const OUTCOME_LABEL: Record<Outcome, AdminKey> = {
+		completed: 'jobs.cases.outcome.completed',
+		not_eligible: 'jobs.cases.outcome.not_eligible',
+		failed: 'jobs.cases.outcome.failed',
+	};
+	const outcomeText = (o: Outcome | null) => {
+		if (o === null) return t('jobs.cases.outcome.open');
+		const key = OUTCOME_LABEL[o];
+		return key ? t(key) : o;
+	};
+	const LANE: Record<string, AdminKey> = {
+		customer: 'jobs.cases.lane.customer',
+		worker: 'jobs.cases.lane.worker',
+		tool: 'jobs.cases.lane.tool',
+	};
+	const laneLabel = (lane: string) => {
+		const key = LANE[lane];
+		return key ? t(key) : `${lane}-bus`;
+	};
 </script>
 
 {#if detail.value.state === 'loading' || spaces.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if detail.value.state === 'unavailable'}
 	<Unavailable reason={detail.value.reason} retry={() => detail.refresh()} />
 {:else if c}
 	<div class="case-page" class:focus>
 		<header class="case-head">
 			<div class="ident">
-				<a class="back" href={back}>← Cases</a>
+				<a class="back" href={back}>{t('jobs.cases.back')}</a>
 				<h1 class="mono">{c.case_id}</h1>
 				<div class="tags">
-					<Status word={c.outcome ?? 'open'} label={outcomeLabel(c.outcome)} />
+					<Status word={c.outcome ?? 'open'} label={outcomeText(c.outcome)} />
 					{#if proc}<span class="chip accent mono">
-							{proc.text}{proc.recorded ? '' : ' (from context space)'}
+							{proc.text}{proc.recorded ? '' : ` (${t('jobs.cases.from_context_space')})`}
 						</span>{/if}
 					<span class="chip mono">{fmt.ms(c.duration_ms)}</span>
-					<span class="chip">{labels.type(c.request_type)}</span>
+					<span class="chip" dir="auto">{labels.type(c.request_type)}</span>
 				</div>
 			</div>
 			<div class="head-actions">
 				<button class="btn sm" type="button" onclick={() => (focus = !focus)}>
-					{focus ? 'Show summary' : 'Focus trace'}
+					{focus ? t('jobs.cases.show_summary') : t('jobs.cases.focus_trace')}
 				</button>
 				<Freshness resource={detail} />
 			</div>
@@ -86,52 +108,56 @@
 
 		{#if !focus}
 			{#if c.reason}
-				<Callout kind={c.outcome === 'failed' ? 'err' : 'info'} title={outcomeLabel(c.outcome)}>
-					{c.reason}
+				<Callout kind={c.outcome === 'failed' ? 'err' : 'info'} title={outcomeText(c.outcome)}>
+					<span dir="auto">{c.reason}</span>
 				</Callout>
 			{/if}
 			<div class="bands">
 				<details class="band">
-					<summary>Summary <span class="hint">customer, timing, procedure</span></summary>
+					<summary>
+						{t('jobs.cases.summary')} <span class="hint">{t('jobs.cases.summary_hint')}</span>
+					</summary>
 					<KeyValues
 						pairs={[
-							['Request', labels.type(c.request_type)],
-							['Context space', c.context_space],
+							[t('jobs.cases.col.request'), labels.type(c.request_type)],
+							[t('jobs.cases.context_space'), c.context_space],
 							[
-								'Procedure',
+								t('jobs.cases.kv_procedure'),
 								proc?.recorded
 									? proc.text
 									: proc
-										? `${proc.text} (from context space; version not recorded)`
+										? t('jobs.cases.procedure_derived', { procedure: proc.text })
 										: '—',
 							],
-							['Area', c.area],
-							['Outcome', outcomeLabel(c.outcome)],
-							['Customer', c.customer_id],
-							['Conversation', c.conversation_id ?? '—'],
-							['Work items', `${c.work_items}${c.retries ? ` (+${c.retries} retry)` : ''}`],
-							['Total time', fmt.ms(c.duration_ms)],
-							['Started', when(c.started_at)],
-							['Resolved', when(c.resolved_at)],
+							[t('jobs.cases.col.area'), c.area],
+							[t('jobs.cases.col.outcome'), outcomeText(c.outcome)],
+							[t('jobs.cases.customer'), c.customer_id],
+							[t('jobs.cases.conversation'), c.conversation_id ?? '—'],
+							[
+								t('jobs.cases.col.work_items'),
+								`${c.work_items}${c.retries ? t('jobs.cases.retry_suffix', { count: c.retries }) : ''}`,
+							],
+							[t('jobs.cases.total_time'), fmt.ms(c.duration_ms)],
+							[t('jobs.cases.started'), when(c.started_at)],
+							[t('jobs.cases.resolved'), when(c.resolved_at)],
 						]}
 					/>
 				</details>
 				<details class="band" open={!!answer}>
 					<summary>
-						Answer
+						{t('jobs.cases.answer')}
 						{#if answer}<span class="hint">
 								{answer.cited
-									? `cited ${answer.cited} source${answer.cited === 1 ? '' : 's'}`
-									: 'no grounding'}
-							</span>{:else}<span class="hint">not recorded for this request type</span>{/if}
+									? answer.cited === 1
+										? t('jobs.cases.cited_one', { count: answer.cited })
+										: t('jobs.cases.cited_many', { count: answer.cited })
+									: t('jobs.cases.no_grounding')}
+							</span>{:else}<span class="hint">{t('jobs.cases.not_recorded')}</span>{/if}
 					</summary>
 					{#if answer}
-						<p class="answer">{answer.text}</p>
+						<p class="answer" dir="auto">{answer.text}</p>
 					{:else}
-						<p class="muted">
-							This case has no stored answer — only the request types that produce one (the website FAQ, the
-							assistant) record it in their facts.
-						</p>
+						<p class="muted">{t('jobs.cases.no_answer')}</p>
 					{/if}
 				</details>
 			</div>
@@ -141,17 +167,20 @@
 			<Card cls="flush trace-card">
 				<header class="trace-head">
 					<div>
-						<h2>Trace across the buses</h2>
+						<h2>{t('jobs.cases.trace_title')}</h2>
 						<p>
-							{rows.length}
-							{rows.length === 1 ? 'event' : 'events'} recorded against this case
+							{rows.length === 1
+								? t('jobs.cases.events_one', { count: rows.length })
+								: t('jobs.cases.events_many', { count: rows.length })}
 						</p>
 					</div>
 				</header>
 				<!-- The lane header sits outside the scroller: a sticky header inside it covered the
 				     first visible row at the resting scroll position. -->
 				<div class="seq-h">
-					<span>Time</span><span>customer-bus</span><span>worker-bus</span><span>tool-bus</span>
+					<span>{t('jobs.cases.col.time')}</span><span>{laneLabel('customer')}</span><span>
+						{laneLabel('worker')}
+					</span><span>{laneLabel('tool')}</span>
 				</div>
 				<div class="seq-wrap">
 					<div class="seq">
@@ -167,7 +196,7 @@
 								{#each ['customer', 'worker', 'tool'] as lane}
 									<span class="lane" class:has-ev={r.lane === lane}>
 										{#if r.lane === lane}
-											<span class="lane-tag">{lane}-bus</span>
+											<span class="lane-tag">{laneLabel(lane)}</span>
 											<span
 												class="ev"
 												style="--c:var(--{lane === 'customer'
@@ -178,17 +207,14 @@
 											>
 												<b>{r.ev.envelope.topic.split('.').slice(-2).join('.')}</b>
 												<span class="from">{agentName(r.ev.envelope.from)}</span>
-												{#if summary(r.ev)}<span class="mono note">{summary(r.ev)}</span>{/if}
+												{#if summary(r.ev)}<span class="mono note" dir="auto">{summary(r.ev)}</span>{/if}
 											</span>
 										{/if}
 									</span>
 								{/each}
 							</button>
 						{:else}
-							<p class="muted empty">
-								No bus events recorded for this case. The trace is rebuilt from the bus streams, so an entry
-								that has aged out of them cannot be shown here.
-							</p>
+							<p class="muted empty" dir="auto">{t('jobs.cases.empty_trace')}</p>
 						{/each}
 					</div>
 				</div>
@@ -201,14 +227,14 @@
 		{#if !focus}
 			<details class="band raw">
 				<summary>
-					Case hash <span class="hint">the raw Redis fields this case is made of</span>
+					{t('jobs.cases.case_hash')} <span class="hint">{t('jobs.cases.case_hash_hint')}</span>
 				</summary>
 				<JsonView value={d?.hash ?? {}} />
 			</details>
 		{/if}
 	</div>
 {:else}
-	<Unavailable reason="Case not found." retry={() => goto(back)} />
+	<Unavailable reason={t('jobs.cases.not_found')} retry={() => goto(back)} />
 {/if}
 
 <style>

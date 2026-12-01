@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { app, loadTenants, switchTenant } from '$lib/app.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { filterTenants } from '$lib/tenants';
 	import Chip from './Chip.svelte';
 
@@ -34,37 +35,47 @@
 
 <div class="picker" data-testid="tenant-picker">
 	<label class="field">
-		<span class="label">Find a tenant</span><input
+		<span class="label">{t('ui.tenant_picker.find')}</span><input
 			class="input"
 			type="search"
-			placeholder="Name or id"
+			placeholder={t('ui.tenant_picker.find_placeholder')}
 			autocomplete="off"
 			bind:value={q}
 		/>
 	</label>
 	{#if listError}
-		<p class="err" role="alert">The tenant list is unavailable ({listError}). Enter the tenant id below.</p>
+		<p class="err" role="alert" dir="auto">
+			{t('ui.tenant_picker.list_unavailable', { reason: listError })}
+		</p>
 	{:else if app.tenants.length === 0}
-		<p class="muted">{loaded ? 'No tenants yet.' : 'Loading tenants…'}</p>
+		<p class="muted">
+			{loaded ? t('ui.tenant_picker.no_tenants') : t('ui.tenant_picker.loading')}
+		</p>
 	{:else}
-		<ul class="list-plain tenants" aria-label="Tenants">
-			{#each shown as t (t.id)}
+		<ul class="list-plain tenants" aria-label={t('ui.tenant_picker.tenants')}>
+			{#each shown as tenant (tenant.id)}
 				<li>
 					<button
 						class="tenant"
 						type="button"
-						aria-current={t.id === app.activeTenant ? 'true' : undefined}
+						aria-current={tenant.id === app.activeTenant ? 'true' : undefined}
 						disabled={switching}
-						onclick={() => pick(t.id)}
+						onclick={() => pick(tenant.id)}
 					>
-						<b>{t.name}</b>
-						{#if t.status === 'suspended'}<Chip text="Suspended" variant="warn" />{/if}
-						{#if t.id === app.activeTenant}<Chip text="Current" variant="accent" />{/if}
-						<span class="mono muted">{t.id}</span>
+						<b dir="auto">{tenant.name}</b>
+						{#if tenant.status === 'suspended'}<Chip
+								text={t('ui.tenant_picker.suspended')}
+								variant="warn"
+							/>{/if}
+						{#if tenant.id === app.activeTenant}<Chip
+								text={t('ui.tenant_picker.current')}
+								variant="accent"
+							/>{/if}
+						<span class="mono muted" dir="auto">{tenant.id}</span>
 					</button>
 				</li>
 			{:else}
-				<li class="muted">No tenant matches “{q}”.</li>
+				<li class="muted" dir="auto">{t('ui.tenant_picker.no_match', { query: q })}</li>
 			{/each}
 		</ul>
 	{/if}
@@ -76,17 +87,19 @@
 		}}
 	>
 		<label class="field">
-			<span class="label">Or enter a tenant id</span><input
+			<span class="label">{t('ui.tenant_picker.enter_id')}</span><input
 				class="input mono"
-				placeholder="tenant uuid"
+				placeholder={t('ui.tenant_picker.id_placeholder')}
 				autocomplete="off"
 				spellcheck="false"
 				bind:value={typed}
 			/>
 		</label>
-		<button class="btn sm" type="submit" disabled={switching || !typed.trim()}>Act in tenant</button>
+		<button class="btn sm" type="submit" disabled={switching || !typed.trim()}>
+			{t('ui.tenant_picker.act')}
+		</button>
 	</form>
-	{#if error}<p class="err" role="alert">{error}</p>{/if}
+	{#if error}<p class="err" role="alert" dir="auto">{error}</p>{/if}
 </div>
 
 <style>

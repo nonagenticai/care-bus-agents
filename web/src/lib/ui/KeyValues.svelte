@@ -4,5 +4,5 @@
 
 <dl class="kvs">
 	{#each pairs as [k, v]}<dt>{k}</dt>
-		<dd>{v}</dd>{/each}
+		<dd dir="auto">{v}</dd>{/each}
 </dl>

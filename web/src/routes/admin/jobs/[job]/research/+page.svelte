@@ -8,21 +8,22 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import type { KnowledgeStoreItem, Paged } from '$lib/api/types';
 	import {
 		BUDGET_KEYS,
 		BUDGET_RULES,
-		LEGAL_BANNER,
 		PROFILES,
-		PROFILE_LABEL,
 		QUESTION_MAX,
 		RUN_STATUSES,
-		STATUS_LABEL,
 		createProblem,
 		emptyResearchDraft,
+		legalBanner,
 		offerableStores,
+		profileLabel,
 		questionSnippet,
+		statusLabel,
 		statusWord,
 		toResearchInput,
 		validateResearchDraft,
@@ -41,7 +42,6 @@
 	import { matterLabel, type LegalMatter } from '$lib/api/legal';
 	import { MATTERS_ENABLED } from '$lib/features';
 
-	const ROLE_HINT = 'Needs a role in this tenant';
 	const canWrite = $derived(session.can('tenant_user'));
 
 	// ---- the job's knowledge stores (only those bound to a strata store can be searched) ----
@@ -66,7 +66,7 @@
 	const matterName = (id: string | null) => {
 		if (!id) return '—';
 		const m = matters.find((x) => x.id === id);
-		return m ? matterLabel(m) : 'Matter';
+		return m ? matterLabel(m) : t('jobs_content.research.matter_unknown');
 	};
 	/** The chosen matter's attached store ids; null = no matter (every store is offered). */
 	let matterStores = $state<string[] | null>(null);
@@ -85,7 +85,9 @@
 			if (g === matterGen) matterStores = d.stores.map((x) => x.store_id);
 		} catch (e) {
 			if (g === matterGen)
-				failure = `The matter could not be read: ${e instanceof Error ? e.message : String(e)}`;
+				failure = t('jobs_content.research.matter_read_failed', {
+					message: e instanceof Error ? e.message : String(e),
+				});
 		}
 	}
 	const offered = $derived(offerableStores(storeChoices, matterStores));
@@ -110,7 +112,7 @@
 		failure = '';
 		try {
 			const run = await api().createResearchRun(toResearchInput(draft));
-			toast('Run queued.');
+			toast(t('jobs_content.research.queued'));
 			const keep = draft.matter_id;
 			draft = { ...emptyResearchDraft(), profile: draft.profile, matter_id: keep };
 			touched = false;
@@ -119,7 +121,10 @@
 		} catch (err) {
 			failure =
 				err instanceof ApiError
-					? `${createProblem(err.code) ?? err.message} (${err.code})`
+					? t('jobs_content.research.start_failed', {
+							message: createProblem(err.code) ?? err.message,
+							code: err.code,
+						})
 					: err instanceof Error
 						? err.message
 						: String(err);
@@ -176,7 +181,12 @@
 			rows = [...rows, ...p.items.filter((r) => !rows.some((x) => x.id === r.id))];
 			next = p.next;
 		} catch (e) {
-			toast(`More runs could not be read: ${e instanceof Error ? e.message : String(e)}`, 'err');
+			toast(
+				t('jobs_content.research.more_failed', {
+					message: e instanceof Error ? e.message : String(e),
+				}),
+				'err',
+			);
 		} finally {
 			loadingMore = false;
 		}
@@ -214,72 +224,78 @@
 
 <header class="page-head">
 	<div>
-		<h1>Research</h1>
-		<p>
-			Long-running research with cited sources. Every citation is checked against its source by code, not a
-			model.
-		</p>
+		<h1>{t('jobs_content.research.title')}</h1>
+		<p>{t('jobs_content.research.intro')}</p>
 	</div>
 </header>
 
-<Card title="New run" sub="The run is queued and worked on in the background; follow it in the list below.">
+<Card title={t('jobs_content.research.new_run')} sub={t('jobs_content.research.new_run_sub')}>
 	{#if !canWrite}
-		<Callout kind="info" title="Read only">Starting a run needs a role in this tenant.</Callout>
+		<Callout kind="info" title={t('jobs_content.research.read_only')}>
+			{t('jobs_content.research.read_only_body')}
+		</Callout>
 	{/if}
-	<form onsubmit={start} aria-label="New research run">
+	<form onsubmit={start} aria-label={t('jobs_content.research.form_aria')}>
 		<fieldset class="rs-form" disabled={!canWrite || starting}>
 			<div class="form-grid">
 				<label class="field">
-					<span class="label">Profile</span>
+					<span class="label">{t('jobs_content.research.profile')}</span>
 					<select class="input" bind:value={draft.profile}>
-						{#each PROFILES as p (p)}<option value={p}>{PROFILE_LABEL[p]}</option>{/each}
+						{#each PROFILES as p (p)}<option value={p}>{profileLabel(p)}</option>{/each}
 					</select>
 				</label>
 			</div>
 			{#if draft.profile === 'legal'}
-				<p class="muted">{LEGAL_BANNER}</p>
+				<p class="muted">{legalBanner()}</p>
 			{/if}
 			{#if MATTERS_ENABLED}
 				<label class="field">
-					<span class="label">Matter</span>
+					<span class="label">{t('jobs_content.research.matter')}</span>
 					<select
 						class="input"
 						value={draft.matter_id}
 						onchange={(e) => chooseMatter(e.currentTarget.value)}
 						aria-invalid={msg('matter_id') ? 'true' : undefined}
 					>
-						<option value="">{draft.profile === 'legal' ? 'Choose a matter…' : 'None'}</option>
+						<option value="">
+							{draft.profile === 'legal'
+								? t('jobs_content.research.matter_choose')
+								: t('jobs_content.research.matter_none')}
+						</option>
 						{#each matters as m (m.id)}<option value={m.id}>{matterLabel(m)}</option>{/each}
 					</select>
 					{#if msg('matter_id')}<span class="field-err">{msg('matter_id')}</span>{/if}
-					{#if mattersError}<span class="field-err">Your matters could not be read: {mattersError}</span>{/if}
+					{#if mattersError}<span class="field-err">
+							{t('jobs_content.research.matters_read_failed', { message: mattersError })}
+						</span>{/if}
 					{#if draft.profile === 'legal' && matters.length === 0 && !mattersError}
-						<span class="muted">You are a member of no open matter. Create one under Legal matters.</span>
+						<span class="muted">{t('jobs_content.research.no_open_matters')}</span>
 					{/if}
 				</label>
 			{/if}
 			<label class="field">
-				<span class="label">Question</span>
+				<span class="label">{t('jobs_content.research.question')}</span>
 				<textarea
 					class="input"
 					rows="5"
 					bind:value={draft.question}
 					maxlength={QUESTION_MAX}
+					dir="auto"
 					aria-invalid={msg('question') ? 'true' : undefined}
 					aria-describedby={msg('question') ? 'rs-err-question' : undefined}></textarea>
 				{#if msg('question')}<span class="field-err" id="rs-err-question">{msg('question')}</span>{/if}
 			</label>
 			<fieldset class="rs-stores">
-				<legend class="label">Knowledge stores to search</legend>
+				<legend class="label">{t('jobs_content.research.stores_legend')}</legend>
 				{#if stores.value.state === 'loading'}
-					<span class="muted">Loading stores…</span>
+					<span class="muted">{t('jobs_content.research.stores_loading')}</span>
 				{:else if stores.value.state === 'unavailable'}
 					<Unavailable reason={stores.value.reason} retry={stores.retry} />
 				{:else if offered.length === 0}
 					<span class="muted">
 						{draft.matter_id
-							? 'No store is attached to this matter; the run uses its other tools only.'
-							: 'This job has no knowledge store bound to a search index; the run uses its other tools only.'}
+							? t('jobs_content.research.stores_none_matter')
+							: t('jobs_content.research.stores_none')}
 					</span>
 				{:else}
 					{#each offered as s (s.key)}
@@ -289,20 +305,20 @@
 								checked={draft.store_ids.includes(s.strata_store_id)}
 								onchange={(e) => toggleStore(s.strata_store_id, e.currentTarget.checked)}
 							/>
-							{s.label} <span class="muted mono">{s.key}</span>
+							<span dir="auto">{s.label}</span> <span class="muted mono" dir="auto">{s.key}</span>
 						</label>
 					{/each}
 				{/if}
 				{#if msg('store_ids')}<span class="field-err">{msg('store_ids')}</span>{/if}
 			</fieldset>
 			<details class="rs-limits">
-				<summary>Limits</summary>
-				<p class="muted">Blank uses the runner's default.</p>
+				<summary>{t('jobs_content.research.limits')}</summary>
+				<p class="muted">{t('jobs_content.research.limits_hint')}</p>
 				<div class="form-grid">
 					{#each BUDGET_KEYS as k (k)}
 						{@const rule = BUDGET_RULES[k]}
 						<label class="field">
-							<span class="label">{rule.label}</span>
+							<span class="label">{t(rule.labelKey)}</span>
 							<input
 								class="input"
 								inputmode="numeric"
@@ -317,75 +333,83 @@
 				</div>
 			</details>
 		</fieldset>
-		{#if failure}<Callout kind="err" title="Not started">{failure}</Callout>{/if}
+		{#if failure}<Callout kind="err" title={t('jobs_content.research.not_started')}>
+				<span dir="auto">{failure}</span>
+			</Callout>{/if}
 		<div class="actions">
 			<button
 				class="btn primary"
 				type="submit"
 				disabled={!canWrite || starting}
-				title={canWrite ? '' : ROLE_HINT}
+				title={canWrite ? '' : t('jobs_content.research.needs_role')}
 			>
-				{starting ? 'Starting…' : 'Start run'}
+				{starting ? t('jobs_content.research.starting') : t('jobs_content.research.start')}
 			</button>
 		</div>
 	</form>
 </Card>
 
-<Card title="Runs" cls="flush">
+<Card title={t('jobs_content.research.runs')} cls="flush">
 	{#snippet actions()}
 		{#if MATTERS_ENABLED}
 			<label class="field">
-				<span class="label">Matter</span>
-				<select class="input" bind:value={matterFilter} aria-label="Matter filter">
-					<option value="">All you can see</option>
+				<span class="label">{t('jobs_content.research.matter')}</span>
+				<select class="input" bind:value={matterFilter} aria-label={t('jobs_content.research.matter_filter')}>
+					<option value="">{t('jobs_content.research.all_you_can_see')}</option>
 					{#each matters as m (m.id)}<option value={m.id}>{matterLabel(m)}</option>{/each}
 				</select>
 			</label>
 		{/if}
 		<label class="field">
-			<span class="label">Status</span>
-			<select class="input" bind:value={status} aria-label="Status filter">
-				<option value="">All</option>
-				{#each RUN_STATUSES as s (s)}<option value={s}>{STATUS_LABEL[s]}</option>{/each}
+			<span class="label">{t('common.status')}</span>
+			<select class="input" bind:value={status} aria-label={t('jobs_content.research.status_filter')}>
+				<option value="">{t('jobs_content.research.all')}</option>
+				{#each RUN_STATUSES as s (s)}<option value={s}>{statusLabel(s)}</option>{/each}
 			</select>
 		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted rs-pad">Loading…</p>
+		<p class="muted rs-pad">{t('common.loading')}</p>
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadRuns} />
 	{:else if rows.length === 0}
 		<div class="empty">
-			{status ? 'No runs with this status.' : 'No research runs yet. Start a run above.'}
+			{status ? t('jobs_content.research.empty_filtered') : t('jobs_content.research.empty')}
 		</div>
 	{:else}
 		<div class="tbl-wrap">
-			<table class="tbl stack-phone" aria-label="Research runs">
+			<table class="tbl stack-phone" aria-label={t('jobs_content.research.runs_table')}>
 				<thead>
 					<tr>
-						<th>Status</th><th>Profile</th>{#if MATTERS_ENABLED}<th>Matter</th>{/if}<th>Question</th><th
-							class="r"
-						>
-							Steps
-						</th><th class="r">Tokens</th><th>Created</th>
+						<th>{t('common.status')}</th><th>
+							{t('jobs_content.research.profile')}
+						</th>{#if MATTERS_ENABLED}<th>{t('jobs_content.research.matter')}</th>{/if}<th>
+							{t('common.question')}
+						</th><th class="r">
+							{t('jobs_content.research.col.steps')}
+						</th><th class="r">{t('jobs_content.research.col.tokens')}</th><th>
+							{t('jobs_content.research.col.created')}
+						</th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each rows as r (r.id)}
 						<tr>
-							<td data-label="Status">
-								<Status word={statusWord(r.status)} label={STATUS_LABEL[r.status] ?? r.status} />
+							<td data-label={t('common.status')}>
+								<Status word={statusWord(r.status)} label={statusLabel(r.status)} />
 							</td>
-							<td data-label="Profile">{PROFILE_LABEL[r.profile] ?? r.profile}</td>
-							{#if MATTERS_ENABLED}<td data-label="Matter">{matterName(r.matter_id)}</td>{/if}
-							<td data-label="Question">
-								<button class="table-action" type="button" onclick={() => show(r.id)}>
+							<td data-label={t('jobs_content.research.profile')}>{profileLabel(r.profile)}</td>
+							{#if MATTERS_ENABLED}<td data-label={t('jobs_content.research.matter')} dir="auto">
+									{matterName(r.matter_id)}
+								</td>{/if}
+							<td data-label={t('common.question')}>
+								<button class="table-action" type="button" dir="auto" onclick={() => show(r.id)}>
 									{questionSnippet(r.question)}
 								</button>
 							</td>
-							<td class="r" data-label="Steps">{fmt.n(r.steps_used)}</td>
-							<td class="r" data-label="Tokens">{fmt.n(r.tokens_used)}</td>
-							<td data-label="Created">{when(r.created_at)}</td>
+							<td class="r" data-label={t('jobs_content.research.col.steps')}>{fmt.n(r.steps_used)}</td>
+							<td class="r" data-label={t('jobs_content.research.col.tokens')}>{fmt.n(r.tokens_used)}</td>
+							<td data-label={t('jobs_content.research.col.created')}>{when(r.created_at)}</td>
 						</tr>
 					{/each}
 				</tbody>
@@ -394,14 +418,14 @@
 		{#if next}
 			<div class="actions rs-pad">
 				<button class="btn" type="button" disabled={loadingMore} onclick={more}>
-					{loadingMore ? 'Loading…' : 'Load more'}
+					{loadingMore ? t('common.loading') : t('jobs_content.research.load_more')}
 				</button>
 			</div>
 		{/if}
 	{/if}
 </Card>
 
-<Drawer bind:open title="Research run" wide>
+<Drawer bind:open title={t('jobs_content.research.drawer_title')} wide>
 	{#if open && detailId}
 		<RunDetail id={detailId} {canWrite} onchange={upsert} />
 	{/if}

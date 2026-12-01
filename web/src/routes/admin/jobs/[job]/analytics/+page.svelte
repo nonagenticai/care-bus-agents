@@ -7,6 +7,7 @@
 	import { jobPath } from '$lib/scope';
 	import { analyticsKpis, kpiDelta, toolBudgetMs, toSeries, type KpiView } from './series';
 	import type { Analytics } from '$lib/api/types';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Seg from '$lib/ui/Seg.svelte';
@@ -28,14 +29,14 @@
 	function openType(i: number) {
 		const v = data.value;
 		if (v.state !== 'ok') return;
-		const t = v.data.by_type[i];
-		if (t) void goto(jobPath(job, `/cases?request_type=${encodeURIComponent(t.request_type)}`));
+		const row = v.data.by_type[i];
+		if (row) void goto(jobPath(job, `/cases?request_type=${encodeURIComponent(row.request_type)}`));
 	}
 	const OUTCOMES = [
-		{ cls: 's-ok', label: 'Resolved by agents' },
-		{ cls: 's-warn', label: 'Not eligible' },
-		{ cls: 's-err', label: 'Handed to a person' },
-	];
+		{ cls: 's-ok', key: 'jobs.analytics.outcome.resolved' },
+		{ cls: 's-warn', key: 'jobs.analytics.outcome.not_eligible' },
+		{ cls: 's-err', key: 'jobs.analytics.outcome.handed' },
+	] as const;
 	$effect(() => {
 		void range;
 		data.refresh();
@@ -44,15 +45,15 @@
 
 <header class="page-head">
 	<div>
-		<h1>Analytics</h1>
-		<p>How cases end, which request types need people, and where the time goes.</p>
+		<h1>{t('jobs.analytics.title')}</h1>
+		<p>{t('jobs.analytics.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={data} />
 		<Seg
 			items={[
-				['7', '7 days'],
-				['28', '28 days'],
+				['7', t('jobs.analytics.days_7')],
+				['28', t('jobs.analytics.days_28')],
 			]}
 			bind:active={range}
 		/>
@@ -60,78 +61,83 @@
 </header>
 
 {#if data.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if data.value.state === 'unavailable'}
 	<Unavailable reason={data.value.reason} retry={() => data.refresh()} />
 {:else if data.value.state === 'empty'}
 	<div class="empty">
-		No cases in this period yet. Run a conversation in the <a href="/console">live console</a> to create one.
+		{t('jobs.analytics.empty_intro')} <a href="/console">{t('jobs.analytics.empty_console')}</a>
+		{t('jobs.analytics.empty_outro')}
 	</div>
 {:else}
 	{@const a = data.value.data}
 	<div class="kpis">
-		{#each analyticsKpis(a) as k}
+		{#each analyticsKpis(a, t) as k}
 			<Kpi
 				label={k.label}
 				value={show(k)}
 				delta={kpiDelta(k)}
 				good={k.good ?? 'up'}
 				unavailable={k.unavailable}
-				note={k.label === 'Retries' ? 'work items sent again' : ''}
+				note={k.key === 'retries' ? t('jobs.analytics.retries_note') : ''}
 			/>
 		{/each}
 	</div>
-	<Card title="Cases per day by outcome" sub="Source: case_history, grouped by start day">
+	<Card title={t('jobs.analytics.cases_chart')} sub={t('jobs.analytics.cases_chart_sub')}>
 		<LineChart
 			labels={a.days.map((d) => d.day.slice(5))}
-			series={toSeries(a)}
-			ariaLabel="Cases per day by outcome"
+			series={toSeries(a, t)}
+			ariaLabel={t('jobs.analytics.cases_chart')}
 		/>
 	</Card>
-	<Card title="Request types by outcome" sub="Finished cases in this period">
+	<Card title={t('jobs.analytics.types_chart')} sub={t('jobs.analytics.types_chart_sub')}>
 		{#if a.by_type.length === 0}
-			<div class="empty">No finished cases in this period yet.</div>
+			<div class="empty">{t('jobs.analytics.no_finished')}</div>
 		{:else}
 			<BarsH
-				items={a.by_type.map((t) => ({
-					label: t.request_type,
+				items={a.by_type.map((row) => ({
+					label: row.request_type,
 					parts: [
-						{ v: t.completed, cls: 's-ok', label: 'Resolved by agents' },
-						{ v: t.not_eligible, cls: 's-warn', label: 'Not eligible' },
-						{ v: t.failed, cls: 's-err', label: 'Handed to a person' },
+						{ v: row.completed, cls: 's-ok', label: t('jobs.analytics.outcome.resolved') },
+						{ v: row.not_eligible, cls: 's-warn', label: t('jobs.analytics.outcome.not_eligible') },
+						{ v: row.failed, cls: 's-err', label: t('jobs.analytics.outcome.handed') },
 					],
 				}))}
 				onClick={openType}
-				ariaLabel="Request types by outcome"
+				ariaLabel={t('jobs.analytics.types_chart')}
 			/>
 			<div class="legend">
-				{#each OUTCOMES as o}<span><i class="sw {o.cls}"></i>{o.label}</span>{/each}
+				{#each OUTCOMES as o}<span><i class="sw {o.cls}"></i>{t(o.key)}</span>{/each}
 			</div>
 		{/if}
 	</Card>
 	{#if a.by_type.length}
-		<Card title="Per request type" sub="Auto-resolved means the case finished without a person" cls="flush">
+		<Card title={t('jobs.analytics.per_type')} sub={t('jobs.analytics.per_type_sub')} cls="flush">
 			<div class="tbl-wrap">
 				<table class="tbl dense">
 					<thead>
 						<tr>
-							<th>Request type</th><th class="r">Cases</th><th class="r">Auto-resolved</th><th class="r">
-								Not eligible
-							</th><th class="r">Handed to a person</th><th class="r">Retries</th><th class="r">
-								Median time
-							</th>
+							<th>{t('jobs.analytics.request_type')}</th><th class="r">{t('jobs.analytics.cases')}</th><th
+								class="r"
+							>
+								{t('jobs.analytics.auto_resolved')}
+							</th><th class="r">
+								{t('jobs.analytics.outcome.not_eligible')}
+							</th><th class="r">{t('jobs.analytics.outcome.handed')}</th><th class="r">
+								{t('jobs.analytics.retries')}
+							</th><th class="r">{t('jobs.analytics.median_time')}</th>
 						</tr>
 					</thead>
 					<tbody>
-						{#each a.by_type as t}
+						{#each a.by_type as row}
 							<tr>
-								<td class="mono">{t.request_type}</td>
-								<td class="r">{fmt.n(t.cases)}</td>
-								<td class="r">{fmt.pct(t.cases ? t.completed / t.cases : null)}</td>
-								<td class="r">{fmt.n(t.not_eligible)}</td>
-								<td class="r">{fmt.n(t.failed)}</td>
-								<td class="r">{fmt.n(t.retries)}</td>
-								<td class="r">{fmt.ms(t.p50_ms)}</td>
+								<td class="mono">{row.request_type}</td>
+								<td class="r">{fmt.n(row.cases)}</td>
+								<td class="r">{fmt.pct(row.cases ? row.completed / row.cases : null)}</td>
+								<td class="r">{fmt.n(row.not_eligible)}</td>
+								<td class="r">{fmt.n(row.failed)}</td>
+								<td class="r">{fmt.n(row.retries)}</td>
+								<td class="r">{fmt.ms(row.p50_ms)}</td>
 							</tr>
 						{/each}
 					</tbody>
@@ -139,19 +145,19 @@
 			</div>
 		</Card>
 	{/if}
-	<Card
-		title="Tool latency"
-		sub="Typical (p50) and slow (p95) response time per tool. Each call times out after 3 s by default; FAQ tools get 20 s because a model writes the answer."
-		cls="flush"
-	>
+	<Card title={t('jobs.analytics.tool_latency')} sub={t('jobs.analytics.tool_latency_sub')} cls="flush">
 		<div class="tbl-wrap">
 			<table class="tbl dense">
 				<thead>
-					<tr><th>Tool</th><th class="r">p50</th><th class="r">p95</th><th>p95 against the timeout</th></tr>
+					<tr>
+						<th>{t('jobs.analytics.tool')}</th><th class="r">{t('jobs.analytics.p50')}</th><th class="r">
+							{t('jobs.analytics.p95')}
+						</th><th>{t('jobs.analytics.p95_timeout')}</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#if a.latency.length === 0}
-						<tr><td colspan="4" class="muted">No tool calls recorded in this period.</td></tr>
+						<tr><td colspan="4" class="muted">{t('jobs.analytics.no_tool_calls')}</td></tr>
 					{/if}
 					{#each a.latency as l}
 						{@const budget = toolBudgetMs(l.tool)}
@@ -169,7 +175,7 @@
 										<span class="mono muted">{fmt.ms(l.p95_ms)} / {fmt.ms(budget)}</span>
 									</span>
 								{:else}
-									<span class="muted">No latency recorded for these calls</span>
+									<span class="muted">{t('jobs.analytics.no_latency')}</span>
 								{/if}
 							</td>
 						</tr>

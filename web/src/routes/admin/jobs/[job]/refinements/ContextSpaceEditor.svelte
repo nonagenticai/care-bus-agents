@@ -3,6 +3,7 @@
 	import { api } from '$lib/app.svelte';
 	import { ApiError } from '$lib/api/client';
 	import type { ContextSpace } from '$lib/api/types';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		SPACE_FIELD_LABEL,
@@ -35,7 +36,7 @@
 	// The form starts from the current values; the page remounts the editor per row.
 	let draft = $state<SpaceDraft>(untrack(() => spaceDraft((tenant ?? base)!)));
 	const patch = $derived(spacePatch(current, draft));
-	const errors = $derived(spaceFormErrors(draft));
+	const errors = $derived(spaceFormErrors(draft, t));
 	$effect(() => {
 		dirty = Object.keys(patch).length > 0;
 	});
@@ -56,11 +57,11 @@
 		apiError = '';
 		try {
 			await api().saveContextSpace(current.key, patch);
-			toast(`Saved your version of ${current.key}.`);
+			toast(t('jobs_content.refinements.space.saved', { key: current.key }));
 			dirty = false;
 			onsaved();
 		} catch (e) {
-			apiError = e instanceof ApiError ? e.message : 'The change could not be saved.';
+			apiError = e instanceof ApiError ? e.message : t('jobs_content.refinements.space.save_failed');
 		} finally {
 			saving = false;
 		}
@@ -79,47 +80,55 @@
 		save();
 	}}
 >
-	<p class="muted">
-		Your version replaces the release's for this tenant only. Revert on the table brings the release's back; a
-		new release that changes this space is flagged as a conflict.
-	</p>
+	<p class="muted">{t('jobs_content.refinements.space.intro')}</p>
 	<div class="tbl-wrap">
 		<table class="tbl dense">
-			<thead><tr><th>Field</th><th>Base (release)</th><th>Yours</th></tr></thead>
+			<thead>
+				<tr>
+					<th>{t('jobs_content.refinements.space.field')}</th><th>
+						{t('jobs_content.refinements.space.base')}
+					</th><th>{t('jobs_content.refinements.space.yours')}</th>
+				</tr>
+			</thead>
 			<tbody>
 				{#each SPACE_ROUTING as f}
 					<tr>
-						<td>{SPACE_FIELD_LABEL[f]}</td>
-						<td class="mono">{fmtValue(base?.[f])}</td>
-						<td class="muted" title="Routes the space; changes only with a release">
-							<span class="mono">{fmtValue(current[f])}</span> · from the release
+						<td>{t(SPACE_FIELD_LABEL[f])}</td>
+						<td class="mono" dir="auto">{fmtValue(base?.[f], t)}</td>
+						<td class="muted" title={t('jobs_content.refinements.space.routing_title')}>
+							<span class="mono" dir="auto">{fmtValue(current[f], t)}</span>{t(
+								'jobs_content.refinements.space.from_release',
+							)}
 						</td>
 					</tr>
 				{/each}
 				<tr>
-					<td><label for="cs-label">{SPACE_FIELD_LABEL.label}</label></td>
-					<td>{fmtValue(base?.label)}</td>
-					<td><input id="cs-label" class="input" bind:value={draft.label} autocomplete="off" /></td>
+					<td><label for="cs-label">{t(SPACE_FIELD_LABEL.label)}</label></td>
+					<td dir="auto">{fmtValue(base?.label, t)}</td>
+					<td>
+						<input id="cs-label" class="input" bind:value={draft.label} autocomplete="off" dir="auto" />
+					</td>
 				</tr>
 				<tr>
-					<td><label for="cs-required">{SPACE_FIELD_LABEL.required}</label></td>
-					<td class="mono">{fmtValue(base?.required)}</td>
+					<td><label for="cs-required">{t(SPACE_FIELD_LABEL.required)}</label></td>
+					<td class="mono" dir="auto">{fmtValue(base?.required, t)}</td>
 					<td>
 						<input
 							id="cs-required"
 							class="input mono"
 							bind:value={draft.required}
-							placeholder="order_id, reason"
+							placeholder={t('jobs_content.refinements.space.required_placeholder')}
 							autocomplete="off"
+							dir="auto"
 						/>
-						<span class="muted small">Comma separated; what the agent asks before it acts.</span>
+						<span class="muted small">{t('jobs_content.refinements.space.required_hint')}</span>
 					</td>
 				</tr>
 				<tr>
-					<td>{SPACE_FIELD_LABEL.entities}</td>
-					<td class="mono">{fmtValue(base?.entities)}</td>
+					<td>{t(SPACE_FIELD_LABEL.entities)}</td>
+					<td class="mono" dir="auto">{fmtValue(base?.entities, t)}</td>
 					<td>
-						<fieldset class="choices" aria-label={SPACE_FIELD_LABEL.entities}>
+						<fieldset class="choices" aria-label={t(SPACE_FIELD_LABEL.entities)}>
 							{#each choices as name (name)}
 								<label class="choice">
 									<input
@@ -127,9 +136,9 @@
 										checked={draft.entities.includes(name)}
 										onchange={(e) => toggle(name, e.currentTarget.checked)}
 									/>
-									<span class="mono">{name}</span>
+									<span class="mono" dir="auto">{name}</span>
 								</label>
-							{:else}<span class="muted">No entities</span>{/each}
+							{:else}<span class="muted">{t('jobs_content.refinements.space.no_entities')}</span>{/each}
 						</fieldset>
 					</td>
 				</tr>
@@ -138,18 +147,20 @@
 	</div>
 	{#if errors.length}
 		<div class="callout err" role="alert">
-			<strong>Fix these first</strong>
+			<strong>{t('jobs_content.refinements.fix_first')}</strong>
 			<span>{errors.join(' ')}</span>
 		</div>
 	{/if}
 	{#if apiError}
-		<div class="callout err" role="alert"><strong>Not saved</strong><span>{apiError}</span></div>
+		<div class="callout err" role="alert">
+			<strong>{t('jobs_content.refinements.not_saved')}</strong><span dir="auto">{apiError}</span>
+		</div>
 	{/if}
 	<div class="row">
 		<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
-			{saving ? 'Saving…' : 'Save my version'}
+			{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
 		</button>
-		<button type="button" class="btn" onclick={oncancel}>Cancel</button>
+		<button type="button" class="btn" onclick={oncancel}>{t('common.cancel')}</button>
 	</div>
 </form>
 

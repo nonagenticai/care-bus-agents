@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	type Item = { label: string; parts: { v: number; cls: string; label: string }[]; right?: string };
 	let {
 		items,
@@ -19,7 +20,7 @@
 </script>
 
 {#snippet row(it: Item)}
-	<span class="bar-label" title={it.label}>{it.label}</span>
+	<span class="bar-label" title={it.label} dir="auto">{it.label}</span>
 	<span class="bar-track">
 		{#each it.parts as p}<i
 				class={p.cls}
@@ -49,11 +50,17 @@
 </div>
 
 <details>
-	<summary>{ariaLabel ? `View data: ${ariaLabel}` : 'View bar data'}</summary>
+	<summary>
+		{ariaLabel ? t('ui.bars.view_data', { label: ariaLabel }) : t('ui.bars.view_data_generic')}
+	</summary>
 	<table class="tbl dense">
-		<thead><tr><th>Category</th><th>Series</th><th>Value</th></tr></thead><tbody>
+		<thead>
+			<tr>
+				<th>{t('ui.bars.category')}</th><th>{t('ui.bars.series')}</th><th>{t('ui.bars.value')}</th>
+			</tr>
+		</thead><tbody>
 			{#each items as it}{#each it.parts as p}<tr>
-						<th>{it.label}</th><td>{p.label}</td><td>{p.v}</td>
+						<th dir="auto">{it.label}</th><td dir="auto">{p.label}</td><td>{p.v}</td>
 					</tr>{/each}{/each}
 		</tbody>
 	</table>

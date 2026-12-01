@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import { DEFAULT_LANGUAGE, LANGUAGES, LANGUAGE_NAMES, languageName } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
 	import { fmtValue } from '$lib/refinements';
@@ -33,7 +34,7 @@
 	async function run(action: () => Promise<unknown>, msg: string) {
 		if (busy) return;
 		busy = true;
-		const ok = await guard(action, msg, 'Not changed');
+		const ok = await guard(action, msg, t('jobs_content.refinements.settings.not_changed'));
 		busy = false;
 		if (ok) {
 			drafts = {};
@@ -50,7 +51,7 @@
 
 <Freshness resource={settings} />
 {#if settings.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if settings.value.state === 'unavailable'}
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else if settings.value.state === 'ok'}
@@ -61,40 +62,47 @@
 			<table class="tbl stack-phone" data-testid="job-settings">
 				<thead>
 					<tr>
-						<th>Setting</th><th>Base (release)</th><th>Yours</th><th>Effective</th><th aria-label="Actions"
-						></th>
+						<th>{t('jobs_content.refinements.settings.setting')}</th><th>
+							{t('jobs_content.refinements.settings.base')}
+						</th><th>{t('jobs_content.refinements.settings.yours')}</th><th>
+							{t('jobs_content.refinements.settings.effective')}
+						</th><th aria-label={t('common.actions')}></th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each KEYS as k}
 						<tr data-key={k}>
-							<td class="mono" data-label="Setting">
+							<td class="mono" data-label={t('jobs_content.refinements.settings.setting')}>
 								{k}{#if k === 'starters'}<span class="muted">
-										one prompt per line; the live console shows them
+										{t('jobs_content.refinements.settings.hint.starters')}
 									</span>{:else if k === 'max_tokens'}<span class="muted">
-										the answer token budget
+										{t('jobs_content.refinements.settings.hint.max_tokens')}
 									</span>{:else if k === 'demo_customer'}<span class="muted">
-										the customer id the console acts as; empty means a visitor
+										{t('jobs_content.refinements.settings.hint.demo_customer')}
 									</span>{:else if k === 'language'}<span class="muted">
-										the language the assistant answers in; English when unset
+										{t('jobs_content.refinements.settings.hint.language')}
 										{#if tenantLanguage}· <a href="/admin/tenant">
-												tenant default: {languageName(tenantLanguage)}
+												{t('jobs_content.refinements.settings.tenant_default', {
+													language: languageName(tenantLanguage),
+												})}
 											</a>{/if}
 									</span>{/if}
 							</td>
-							<td data-label="Base (release)">{fmtValue(v.base[k])}</td>
-							<td data-label="Yours">
+							<td data-label={t('jobs_content.refinements.settings.base')} dir="auto">
+								{fmtValue(v.base[k], t)}
+							</td>
+							<td data-label={t('jobs_content.refinements.settings.yours')}>
 								{#if k === 'starters' || k === 'preamble'}
 									<textarea
 										class="input"
 										rows={k === 'starters' ? 3 : 6}
-										aria-label={`Your ${k}`}
+										aria-label={t('jobs_content.refinements.settings.your', { setting: k })}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
 											? overrideValue(v.override, k) === null
-												? 'Hidden'
+												? t('jobs_content.refinements.settings.hidden')
 												: ''
-											: 'Uses the base'}
+											: t('jobs_content.refinements.settings.uses_base')}
 										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}></textarea>
 								{:else if k === 'max_tokens'}
@@ -103,20 +111,20 @@
 										type="number"
 										min="1"
 										step="1"
-										aria-label={`Your ${k}`}
+										aria-label={t('jobs_content.refinements.settings.your', { setting: k })}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
 											? overrideValue(v.override, k) === null
-												? 'Hidden'
+												? t('jobs_content.refinements.settings.hidden')
 												: ''
-											: 'Uses the base'}
+											: t('jobs_content.refinements.settings.uses_base')}
 										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}
 									/>
 								{:else if k === 'language'}
 									<select
 										class="input"
-										aria-label={`Your ${k}`}
+										aria-label={t('jobs_content.refinements.settings.your', { setting: k })}
 										disabled={!canWrite || busy}
 										value={drafts[k] ??
 											(has(v.override, k)
@@ -131,41 +139,41 @@
 								{:else}
 									<input
 										class="input"
-										aria-label={`Your ${k}`}
+										aria-label={t('jobs_content.refinements.settings.your', { setting: k })}
 										disabled={!canWrite || busy}
 										placeholder={has(v.override, k)
 											? overrideValue(v.override, k) === null
-												? 'Hidden'
+												? t('jobs_content.refinements.settings.hidden')
 												: ''
-											: 'Uses the base'}
+											: t('jobs_content.refinements.settings.uses_base')}
 										value={drafts[k] ?? overrideValue(v.override, k) ?? ''}
 										oninput={(e) => (drafts[k] = e.currentTarget.value)}
 									/>
 								{/if}
 							</td>
-							<td data-label="Effective">
+							<td data-label={t('jobs_content.refinements.settings.effective')} dir="auto">
 								{k === 'language'
 									? v.effective[k]
 										? languageName(v.effective[k])
-										: 'English (default)'
-									: fmtValue(v.effective[k])}
+										: t('jobs_content.refinements.settings.english_default')
+									: fmtValue(v.effective[k], t)}
 							</td>
 							<td class="r" data-label="">
 								<button
 									class="btn sm primary"
 									type="button"
 									disabled={!canWrite || busy || !(drafts[k] ?? '').trim()}
-									title={canWrite ? '' : 'Needs the tenant_admin role'}
+									title={canWrite ? '' : t('jobs_content.refinements.settings.needs_admin')}
 									onclick={() =>
 										run(
 											() =>
 												api().saveJobSettings({
 													[k]: k === 'preamble' ? drafts[k]! : drafts[k]!.trim(),
 												}),
-											`Saved ${k}.`,
+											t('jobs_content.refinements.settings.saved', { setting: k }),
 										)}
 								>
-									Save
+									{t('common.save')}
 								</button>
 								<button
 									class="btn sm"
@@ -174,19 +182,29 @@
 										busy ||
 										v.base[k] == null ||
 										(has(v.override, k) && overrideValue(v.override, k) === null)}
-									title={canWrite ? 'Hide the base value' : 'Needs the tenant_admin role'}
-									onclick={() => run(() => api().saveJobSettings({ [k]: null }), `Hid ${k}.`)}
+									title={canWrite
+										? t('jobs_content.refinements.settings.hide_base_title')
+										: t('jobs_content.refinements.settings.needs_admin')}
+									onclick={() =>
+										run(
+											() => api().saveJobSettings({ [k]: null }),
+											t('jobs_content.refinements.settings.hid', { setting: k }),
+										)}
 								>
-									Hide
+									{t('jobs_content.refinements.settings.hide')}
 								</button>
 								<button
 									class="btn sm"
 									type="button"
 									disabled={!canWrite || busy || !has(v.override, k)}
-									title={canWrite ? '' : 'Needs the tenant_admin role'}
-									onclick={() => run(() => api().revertJobSetting(k), `Reverted ${k} to the base.`)}
+									title={canWrite ? '' : t('jobs_content.refinements.settings.needs_admin')}
+									onclick={() =>
+										run(
+											() => api().revertJobSetting(k),
+											t('jobs_content.refinements.settings.reverted', { setting: k }),
+										)}
 								>
-									Revert to base
+									{t('jobs_content.refinements.settings.revert')}
 								</button>
 							</td>
 						</tr>

@@ -2,8 +2,9 @@ import type { Api } from './api/client';
 import { ApiError, DEFAULT_JOB } from './api/client';
 import type { JobSummary, Me, TenantSummary } from './api/types';
 import { session, type User } from './auth/session.svelte';
+import { setLocale, t } from './i18n/locale.svelte';
 import { toast } from './ui/toaster.svelte';
-import { CHECKING_TEXT, classifyWriteError, type WriteOutcome } from './write-outcome';
+import { checkingText, classifyWriteError, type WriteOutcome } from './write-outcome';
 
 /**
  * Why the app cannot show its pages for this caller: `not_provisioned` (no care-bus tenant, not a super_admin),
@@ -103,6 +104,18 @@ export async function loadTenants(): Promise<string | null> {
 }
 
 /**
+ * The tenant's answer language, which the Admin/console UI follows. Null, an unknown code or a
+ * failed read (a caller with no active tenant, a suspended tenant) means English.
+ */
+async function loadLocale(a: Api): Promise<void> {
+	try {
+		setLocale((await a.tenantSettings()).language);
+	} catch {
+		setLocale(null);
+	}
+}
+
+/**
  * After sign-in: who the caller is (`GET /api/me`), which tenant a super_admin acts in (the one kept in
  * sessionStorage, if it still exists), and which job (`GET /api/jobs`). Sets `app.blocked` instead of throwing
  * for the three states a caller can be in without access.
@@ -120,6 +133,9 @@ export async function bootstrapScope(a: Api, user: User): Promise<void> {
 		}
 	}
 	session.set(user, me);
+	// The tenant's language drives the Admin/console UI; resolve it before `ready` so no page
+	// renders in the previous language. A failure falls back to English.
+	await loadLocale(a);
 	// Keep `blocked` set until the job list is known: clearing it first lets LegacyRedirect run with the
 	// bootstrap job (`DEFAULT_JOB`) and an empty list, landing a picked tenant on a job it does not have.
 	let blocked = blockedFor(me);
@@ -134,7 +150,7 @@ export async function bootstrapScope(a: Api, user: User): Promise<void> {
  */
 export async function switchTenant(tenantId: string): Promise<string | null> {
 	const id = tenantId.trim().toLowerCase();
-	if (!isTenantId(id)) return 'A tenant id is a uuid such as aaaaaaaa-0000-4000-8000-000000000099.';
+	if (!isTenantId(id)) return t('shell.tenant_switch.invalid_id');
 	const a = api();
 	const prev = app.activeTenant;
 	app.activeTenant = id;
@@ -147,10 +163,11 @@ export async function switchTenant(tenantId: string): Promise<string | null> {
 	}
 	if (me.active_tenant !== id) {
 		app.activeTenant = prev;
-		return 'No tenant with that id.';
+		return t('shell.tenant_switch.not_found');
 	}
 	writeStored(TENANT_KEY, id);
 	session.set(session.user, me);
+	await loadLocale(a);
 	// Same ordering as bootstrapScope: the new tenant's jobs must be known before the shell renders, or a
 	// pick from the tenant picker can still route to the previous/default job.
 	let blocked = blockedFor(me);
@@ -158,9 +175,6 @@ export async function switchTenant(tenantId: string): Promise<string | null> {
 	app.blocked = blocked;
 	return null;
 }
-
-const UNCERTAIN_TEXT =
-	'The write outcome is uncertain: no answer came back. Reload before trying again; the server may have accepted it.';
 
 /**
  * Runs a write, reports it as a toast and says what happened: `ok`, `rejected` (the server refused it; nothing
@@ -171,7 +185,7 @@ const UNCERTAIN_TEXT =
 export async function guardOutcome(
 	action: () => Promise<unknown>,
 	okMsg: string | (() => string),
-	failPrefix = 'Not saved',
+	failPrefix?: string,
 	opts: { reconcile?: boolean } = {},
 ): Promise<WriteOutcome> {
 	try {
@@ -180,14 +194,14 @@ export async function guardOutcome(
 		return { kind: 'ok' };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 403) {
-			toast('You need the tenant_admin role to do this.', 'err');
+			toast(t('common.write.needs_admin_toast'), 'err');
 			return { kind: 'rejected', error: e };
 		}
 		if (classifyWriteError(e) === 'uncertain') {
-			toast(opts.reconcile ? CHECKING_TEXT : UNCERTAIN_TEXT, 'err');
+			toast(opts.reconcile ? checkingText() : t('common.write.uncertain'), 'err');
 			return { kind: 'uncertain', error: e };
 		}
-		toast(`${failPrefix}: ${(e as Error).message}`, 'err');
+		toast(`${failPrefix ?? t('common.not_saved')}: ${(e as Error).message}`, 'err');
 		return { kind: 'rejected', error: e };
 	}
 }
@@ -199,7 +213,7 @@ export async function guardOutcome(
 export async function guard(
 	action: () => Promise<unknown>,
 	okMsg: string | (() => string),
-	failPrefix = 'Not saved',
+	failPrefix?: string,
 ): Promise<boolean> {
 	return (await guardOutcome(action, okMsg, failPrefix)).kind === 'ok';
 }

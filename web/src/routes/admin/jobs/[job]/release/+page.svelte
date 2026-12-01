@@ -4,8 +4,10 @@
 	import { ApiError } from '$lib/api/client';
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
+	import { t } from '$lib/i18n/locale.svelte';
 	import {
 		CONFLICT_ACTION_LABEL,
+		CONFLICT_KIND_LABEL,
 		OBJECT_LABEL,
 		conflictActions,
 		conflictKeyText,
@@ -42,14 +44,29 @@
 	const canWrite = $derived(session.can('tenant_admin'));
 	let busy = $state(false);
 	const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB') : '—');
+	/** An object name for people; an unknown object passes its code through. */
+	const objectLabel = (object: string) => {
+		const key = OBJECT_LABEL[object];
+		return key ? t(key) : object;
+	};
+	/** A conflict kind for people; an unknown kind reads as its code. */
+	const kindLabel = (kind: string) => {
+		const key = CONFLICT_KIND_LABEL[kind];
+		return key ? t(key) : kind.replaceAll('_', ' ');
+	};
+	/** A resolution's label; the record only names the two a conflict offers. */
+	const actionLabel = (op: RefinementOp) => {
+		const key = CONFLICT_ACTION_LABEL[op];
+		return key ? t(key) : op;
+	};
 
 	async function resolve(c: ReleaseConflict, op: RefinementOp) {
 		if (busy) return;
 		busy = true;
 		const ok = await guard(
 			() => api().refine(op, c.object, c.key),
-			`${CONFLICT_ACTION_LABEL[op]}: ${conflictKeyText(c)}.`,
-			'Not resolved',
+			`${actionLabel(op)}: ${conflictKeyText(c)}.`,
+			t('jobs_content.release.not_resolved'),
 		);
 		busy = false;
 		if (ok) await Promise.all([conflicts.refresh(), release.refresh()]);
@@ -58,41 +75,43 @@
 
 <header class="page-head">
 	<div>
-		<h1>Release & conflicts</h1>
-		<p>
-			The release the configurator pushed for this job, and where it collides with this tenant's refinements.
-			Accept base drops your refinement; Keep mine keeps it on top of the new release.
-		</p>
+		<h1>{t('jobs_content.release.title')}</h1>
+		<p>{t('jobs_content.release.intro')}</p>
 	</div>
 </header>
 {#if !canWrite}
-	<Callout kind="info" title="Read only">
-		You can view the conflicts. Resolving them needs the tenant_admin role.
+	<Callout kind="info" title={t('jobs_content.release.read_only')}>
+		{t('jobs_content.release.read_only_body')}
 	</Callout>
 {/if}
 
 <Freshness resource={release} />
 {#if release.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if release.value.state === 'unavailable'}
 	<Unavailable reason={release.value.reason} retry={release.retry} />
 {:else if release.value.state === 'empty'}
-	<div class="empty">No release yet. The configurator has not pushed one for this job.</div>
+	<div class="empty">{t('jobs_content.release.empty')}</div>
 {:else}
 	{@const r = release.value.data!}
-	<Card title="Current release" sub={r.release_id}>
+	<Card title={t('jobs_content.release.current')} sub={r.release_id}>
 		<KeyValues
 			pairs={[
-				['Release', r.release_id],
-				['Hash', r.hash],
-				['Applied', r.applied ? `${when(r.applied_at)} by ${r.applied_by}` : 'Not applied'],
-				['Previous release', r.previous_release_id ?? '—'],
-				['Open conflicts', fmt.n(r.conflicts.length)],
+				[t('jobs_content.release.label.release'), r.release_id],
+				[t('jobs_content.release.label.hash'), r.hash],
 				[
-					'Objects',
+					t('jobs_content.release.label.applied'),
+					r.applied
+						? t('jobs_content.release.applied_by', { when: when(r.applied_at), who: r.applied_by })
+						: t('jobs_content.release.not_applied'),
+				],
+				[t('jobs_content.release.label.previous'), r.previous_release_id ?? '—'],
+				[t('jobs_content.release.label.open_conflicts'), fmt.n(r.conflicts.length)],
+				[
+					t('jobs_content.release.label.objects'),
 					Object.entries(r.counts)
 						.filter(([, n]) => n > 0)
-						.map(([k, n]) => `${k.replaceAll('_', ' ')} ${n}`)
+						.map(([k, n]) => `${OBJECT_LABEL[k] ? t(OBJECT_LABEL[k]) : k.replaceAll('_', ' ')} ${n}`)
 						.join(' · ') || '—',
 				],
 			]}
@@ -100,52 +119,64 @@
 	</Card>
 {/if}
 
-<Card title="Conflicts" sub="Release objects that collide with your refinements">
+<Card title={t('jobs_content.release.conflicts')} sub={t('jobs_content.release.conflicts_sub')}>
 	{#snippet actions()}
 		<Freshness resource={conflicts} />
 		<Seg
 			items={[
-				['open', 'Open'],
-				['all', 'All'],
+				['open', t('jobs_content.release.show.open')],
+				['all', t('jobs_content.release.show.all')],
 			]}
 			bind:active={status}
-			label="Conflicts to show"
+			label={t('jobs_content.release.show_aria')}
 		/>
 	{/snippet}
 	{#if conflicts.value.state === 'loading'}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else if conflicts.value.state === 'unavailable'}
 		<Unavailable reason={conflicts.value.reason} retry={conflicts.retry} />
 	{:else if conflicts.value.state === 'empty'}
-		<div class="empty">{status === 'open' ? 'No open conflicts.' : 'No conflicts yet.'}</div>
+		<div class="empty">
+			{status === 'open' ? t('jobs_content.release.empty_open') : t('jobs_content.release.empty_all')}
+		</div>
 	{:else}
 		<div class="tbl-wrap">
 			<table class="tbl stack-phone" data-testid="release-conflicts">
 				<thead>
 					<tr>
-						<th>Object</th><th>Key</th><th>Conflict</th><th>Release</th><th>Detected</th><th>
-							Resolution
-						</th><th aria-label="Actions"></th>
+						<th>{t('jobs_content.release.col.object')}</th><th>{t('common.key')}</th><th>
+							{t('jobs_content.release.col.conflict')}
+						</th><th>{t('jobs_content.release.col.release')}</th><th>
+							{t('jobs_content.release.col.detected')}
+						</th><th>{t('jobs_content.release.col.resolution')}</th><th aria-label={t('common.actions')}></th>
 					</tr>
 				</thead>
 				<tbody>
 					{#each conflicts.value.data.items as c (c.id)}
 						<tr data-conflict={c.id}>
-							<td data-label="Object">{OBJECT_LABEL[c.object] ?? c.object}</td>
-							<td class="mono" data-label="Key">{conflictKeyText(c)}</td>
-							<td data-label="Conflict">
-								<Chip text={c.kind.replaceAll('_', ' ')} variant={c.resolved_at ? 'muted' : 'warn'} />
-								{conflictText(c)}
-								{#if c.base_hash_before || c.base_hash_after}<span class="cell-sub mono">
-										base {c.base_hash_before ? c.base_hash_before.slice(0, 10) : '—'} → {c.base_hash_after
-											? c.base_hash_after.slice(0, 10)
-											: '—'}
+							<td data-label={t('jobs_content.release.col.object')}>{objectLabel(c.object)}</td>
+							<td class="mono" data-label={t('common.key')} dir="auto">{conflictKeyText(c)}</td>
+							<td data-label={t('jobs_content.release.col.conflict')}>
+								<Chip text={kindLabel(c.kind)} variant={c.resolved_at ? 'muted' : 'warn'} />
+								<span dir="auto">{conflictText(c, t)}</span>
+								{#if c.base_hash_before || c.base_hash_after}<span class="cell-sub mono" dir="auto">
+										{t('jobs_content.release.base_hash', {
+											before: c.base_hash_before ? c.base_hash_before.slice(0, 10) : '—',
+											after: c.base_hash_after ? c.base_hash_after.slice(0, 10) : '—',
+										})}
 									</span>{/if}
 							</td>
-							<td class="mono" data-label="Release">{c.release_id}</td>
-							<td data-label="Detected">{when(c.detected_at)}</td>
-							<td data-label="Resolution">
-								{c.resolution ? `${c.resolution} by ${c.resolved_by ?? '—'}` : 'Open'}
+							<td class="mono" data-label={t('jobs_content.release.col.release')} dir="auto">
+								{c.release_id}
+							</td>
+							<td data-label={t('jobs_content.release.col.detected')}>{when(c.detected_at)}</td>
+							<td data-label={t('jobs_content.release.col.resolution')} dir="auto">
+								{c.resolution
+									? t('jobs_content.release.resolved_by', {
+											resolution: c.resolution,
+											who: c.resolved_by ?? '—',
+										})
+									: t('jobs_content.release.open')}
 							</td>
 							<td class="r" data-label="">
 								{#each conflictActions(c, true) as op}
@@ -153,10 +184,10 @@
 										class="btn sm"
 										type="button"
 										disabled={!canWrite || busy}
-										title={canWrite ? '' : 'Needs the tenant_admin role'}
+										title={canWrite ? '' : t('jobs_content.release.needs_admin')}
 										onclick={() => resolve(c, op)}
 									>
-										{CONFLICT_ACTION_LABEL[op]}
+										{actionLabel(op)}
 									</button>
 								{/each}
 							</td>

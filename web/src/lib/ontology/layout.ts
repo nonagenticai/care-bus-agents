@@ -4,6 +4,8 @@
 // rather than drawn to nowhere.
 import type { Edge, Node } from '@xyflow/svelte';
 import type { Cardinality, ContextSpace, OntologyEntity, OntologyRelation, Scope } from '$lib/api/types';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { t } from '$lib/i18n/locale.svelte';
 import {
 	HANDLE_OUT,
 	NODE_W,
@@ -22,10 +24,21 @@ export const COLUMN_X: Record<Scope, number> = { generic: 40, industry: 400, ind
 export const Y_TOP = 24;
 export const Y_STEP = 190;
 
+/** A translator: `t` from the locale, or the English catalog for tests and non-UI callers. */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
+
+/** Read at render, so the live locale applies (the graph node renders this directly). */
 export const SCOPE_LABEL: Record<Scope, string> = {
-	generic: 'Generic',
-	industry: 'Industry',
-	industry_dept: 'Specialized',
+	get generic() {
+		return t('ontology.scope.generic');
+	},
+	get industry() {
+		return t('ontology.scope.industry');
+	},
+	get industry_dept() {
+		return t('ontology.scope.industry_dept');
+	},
 };
 
 export type EntityNodeData = { entity: OntologyEntity };
@@ -281,43 +294,54 @@ export const title = (v: string) =>
 		.join(' ');
 
 /** "Retail × Logistics" plus the most specific layer the filter selects. */
-export function heading(f: Filter): { text: string; level: Scope | 'all' } {
-	const ind = f.industry === 'all' ? 'All industries' : title(f.industry);
-	const dep = f.department === 'all' ? 'All departments' : title(f.department);
+export function heading(f: Filter, tr: Translate = english): { text: string; level: Scope | 'all' } {
+	const ind = f.industry === 'all' ? tr('ontology.heading.all_industries') : title(f.industry);
+	const dep = f.department === 'all' ? tr('ontology.heading.all_departments') : title(f.department);
 	const level = f.department !== 'all' ? 'industry_dept' : f.industry !== 'all' ? 'industry' : 'all';
-	return { text: `${ind} × ${dep}`, level };
+	return { text: tr('ontology.heading.joined', { industries: ind, departments: dep }), level };
 }
 
 /** Client-side validation mirroring routes::ontology::check, so the obvious mistakes never round-trip. */
-export function entityFormErrors(i: {
-	name: string;
-	label: string;
-	scope: Scope;
-	industry: string | null;
-	department: string | null;
-	attributes: { name: string; data_type: string }[];
-}): string[] {
+export function entityFormErrors(
+	i: {
+		name: string;
+		label: string;
+		scope: Scope;
+		industry: string | null;
+		department: string | null;
+		attributes: { name: string; data_type: string }[];
+	},
+	tr: Translate = english,
+): string[] {
 	const e: string[] = [];
-	if (!i.name.trim()) e.push('Name is required.');
-	if (i.name.includes('/')) e.push('Name cannot contain /.');
-	if (!i.label.trim()) e.push('Label is required.');
-	if (i.scope !== 'generic' && !i.industry?.trim()) e.push('Industry is required for this scope.');
-	if (i.scope === 'industry_dept' && !i.department?.trim())
-		e.push('Department is required for a specialized entity.');
+	if (!i.name.trim()) e.push(tr('ontology.form.name_required'));
+	if (i.name.includes('/')) e.push(tr('ontology.form.name_slash'));
+	if (!i.label.trim()) e.push(tr('ontology.form.label_required'));
+	if (i.scope !== 'generic' && !i.industry?.trim()) e.push(tr('ontology.form.industry_required'));
+	if (i.scope === 'industry_dept' && !i.department?.trim()) e.push(tr('ontology.form.department_required'));
 	if (i.attributes.some((a) => !a.name.trim() || !a.data_type.trim()))
-		e.push('Every attribute needs a name and a type.');
+		e.push(tr('ontology.form.attribute_parts'));
 	const names = i.attributes.map((a) => a.name.trim()).filter(Boolean);
-	if (new Set(names).size !== names.length) e.push('Attribute names must be unique.');
+	if (new Set(names).size !== names.length) e.push(tr('ontology.form.attribute_unique'));
 	return e;
 }
 
 /** routes::ontology::CARDINALITIES — the server rejects anything else. */
 export const CARDINALITIES: readonly Cardinality[] = ['1:1', '1:n', 'n:1', 'n:m'];
+/** Read at render, so the live locale applies. */
 export const CARDINALITY_LABEL: Record<Cardinality, string> = {
-	'1:1': 'one to one',
-	'1:n': 'one to many',
-	'n:1': 'many to one',
-	'n:m': 'many to many',
+	get '1:1'() {
+		return t('ontology.cardinality.one_to_one');
+	},
+	get '1:n'() {
+		return t('ontology.cardinality.one_to_many');
+	},
+	get 'n:1'() {
+		return t('ontology.cardinality.many_to_one');
+	},
+	get 'n:m'() {
+		return t('ontology.cardinality.many_to_many');
+	},
 };
 /** Mirrors routes::ontology::valid_predicate: lowerCamel, letters and digits, up to 64. */
 export const PREDICATE_RE = /^[a-z][A-Za-z0-9]{0,63}$/;
@@ -327,18 +351,26 @@ export function relationFormErrors(
 	r: { subject: string; predicate: string; object: string; cardinality: string },
 	entities: { name: string }[],
 	relations: OntologyRelation[],
+	tr: Translate = english,
 ): string[] {
 	const e: string[] = [];
 	const known = new Set(entities.map((x) => x.name));
-	if (!r.subject) e.push('Pick a subject.');
-	else if (!known.has(r.subject)) e.push(`Subject ${r.subject} is not an entity.`);
-	if (!r.object) e.push('Pick an object.');
-	else if (!known.has(r.object)) e.push(`Object ${r.object} is not an entity.`);
-	if (!r.predicate) e.push('Predicate is required.');
-	else if (!PREDICATE_RE.test(r.predicate))
-		e.push('Predicate must be lowerCamel letters and digits, e.g. places or paidBy.');
-	if (!(CARDINALITIES as readonly string[]).includes(r.cardinality)) e.push('Pick a cardinality.');
+	if (!r.subject) e.push(tr('ontology.relation_form.pick_subject'));
+	else if (!known.has(r.subject))
+		e.push(tr('ontology.relation_form.subject_unknown', { subject: r.subject }));
+	if (!r.object) e.push(tr('ontology.relation_form.pick_object'));
+	else if (!known.has(r.object)) e.push(tr('ontology.relation_form.object_unknown', { object: r.object }));
+	if (!r.predicate) e.push(tr('ontology.relation_form.predicate_required'));
+	else if (!PREDICATE_RE.test(r.predicate)) e.push(tr('ontology.relation_form.predicate_shape'));
+	if (!(CARDINALITIES as readonly string[]).includes(r.cardinality))
+		e.push(tr('ontology.relation_form.cardinality_required'));
 	if (relations.some((x) => x.subject === r.subject && x.predicate === r.predicate && x.object === r.object))
-		e.push(`${r.subject} ${r.predicate} ${r.object} already exists.`);
+		e.push(
+			tr('ontology.relation_form.exists', {
+				subject: r.subject,
+				predicate: r.predicate,
+				object: r.object,
+			}),
+		);
 	return e;
 }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	// The inline result of re-reading a resource after a write whose answer was lost. Never resubmits:
 	// "Check again" only re-reads.
+	import { t } from '$lib/i18n/locale.svelte';
 	import { reconcileText, type Reconciliation } from '$lib/write-outcome';
 
 	let { result, retry }: { result: Reconciliation | null; retry: () => void } = $props();
@@ -13,7 +14,11 @@
 	<div class="callout reconcile {cls}" role="status">
 		<span>{reconcileText(result)}</span>
 		{#if result.kind === 'unreachable'}
-			<span><button class="btn sm" type="button" onclick={retry}>Check again</button></span>
+			<span>
+				<button class="btn sm" type="button" onclick={retry}>
+					{t('ui.reconcile.check_again')}
+				</button>
+			</span>
 		{/if}
 	</div>
 {/if}

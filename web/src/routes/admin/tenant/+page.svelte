@@ -1,8 +1,9 @@
 <script lang="ts">
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
-	import { LANGUAGES, LANGUAGE_NAMES, languageName } from '$lib/languages';
+	import { LANGUAGE_ENDONYMS, LANGUAGES, languageCode } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
+	import { setLocale, t } from '$lib/i18n/locale.svelte';
 	import type { TenantSettings } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
@@ -17,17 +18,22 @@
 	let choice = $state<string | null>(null);
 	let busy = $state(false);
 	const selected = $derived(choice ?? current ?? '');
+	const currentLabel = $derived(
+		current ? LANGUAGE_ENDONYMS[languageCode(current)] : t('admin.tenant.english_unset'),
+	);
 
 	async function save() {
 		if (busy || !canWrite) return;
 		busy = true;
 		const ok = await guard(
 			() => api().saveTenantSettings({ language: selected || null }),
-			'Tenant language saved.',
-			'Not saved',
+			() => t('admin.tenant.saved'),
+			t('common.not_saved'),
 		);
 		busy = false;
 		if (ok) {
+			// The Admin UI follows the tenant language: switch immediately, then re-read the resource.
+			setLocale(selected || null);
 			choice = null;
 			await settings.refresh();
 		}
@@ -36,50 +42,47 @@
 
 <header class="page-head">
 	<div>
-		<h1>Tenant settings</h1>
-		<p>
-			The language care-bus answers customers in when a job does not set its own. A job's own language still
-			wins.
-		</p>
+		<h1>{t('admin.tenant.title')}</h1>
+		<p>{t('admin.tenant.intro')}</p>
 	</div>
 </header>
 
 <Freshness resource={settings} />
 {#if settings.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if settings.value.state === 'unavailable'}
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else}
-	<Card title="Language">
+	<Card title={t('admin.tenant.language_card')}>
 		<label class="field">
-			<span class="label">Tenant language</span>
+			<span class="label">{t('admin.tenant.language_label')}</span>
 			<select
 				class="input"
-				aria-label="Tenant language"
+				aria-label={t('admin.tenant.language_label')}
 				value={selected}
 				disabled={!canWrite || busy}
-				title={canWrite ? '' : 'Needs the tenant_admin role'}
+				title={canWrite ? '' : t('admin.tenant.needs_admin')}
 				onchange={(e) => (choice = e.currentTarget.value)}
 			>
-				<option value="">No default (English)</option>
+				<option value="">{t('admin.tenant.no_default')}</option>
 				{#each LANGUAGES as code (code)}
-					<option value={code}>{LANGUAGE_NAMES[code]}</option>
+					<option value={code}>{LANGUAGE_ENDONYMS[code]}</option>
 				{/each}
 			</select>
 		</label>
-		<p class="muted">Applies to every job that does not set its own language. English when unset.</p>
+		<p class="muted">{t('admin.tenant.applies')}</p>
 		<p class="muted" data-testid="tenant-language-current">
-			Current default: {current ? languageName(current) : 'English (no default set)'}
+			{t('admin.tenant.current', { language: currentLabel })}
 		</p>
 		<div class="actions">
 			<button
 				class="btn primary"
 				type="button"
 				disabled={!canWrite || busy}
-				title={canWrite ? '' : 'Needs the tenant_admin role'}
+				title={canWrite ? '' : t('admin.tenant.needs_admin')}
 				onclick={save}
 			>
-				{busy ? 'Saving…' : 'Save'}
+				{busy ? t('admin.tenant.saving') : t('common.save')}
 			</button>
 		</div>
 	</Card>

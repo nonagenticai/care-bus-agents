@@ -7,10 +7,22 @@
 // see the matter's runs unless a lead made them a member. Lead or admin rename / close / delete and manage members;
 // only a lead attaches stores.
 import { keyMap } from './shapes';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 export type MatterRole = 'lead' | 'member';
 export const MATTER_ROLES: readonly MatterRole[] = ['lead', 'member'];
-export const MATTER_ROLE_LABEL: Record<MatterRole, string> = { lead: 'Lead', member: 'Member' };
+/** The catalog keys of the roles; the pages translate them with `t` at render. */
+export const MATTER_ROLE_LABEL: Record<MatterRole, AdminKey> = {
+	lead: 'jobs_content.matters.role.lead',
+	member: 'jobs_content.matters.role.member',
+};
 /** Server limits (routes::legal_matters). */
 export const MATTER_NAME_MAX = 200;
 export const MATTER_REFERENCE_MAX = 100;
@@ -129,13 +141,16 @@ export function emptyMatterDraft(): MatterDraft {
 }
 
 /** Field → message, as the server would refuse it; `{}` = sendable. */
-export function validateMatterDraft(d: MatterDraft): Partial<Record<keyof MatterDraft, string>> {
+export function validateMatterDraft(
+	d: MatterDraft,
+	tr: Translate = english,
+): Partial<Record<keyof MatterDraft, string>> {
 	const out: Partial<Record<keyof MatterDraft, string>> = {};
 	const n = [...d.name.trim()].length;
-	if (n === 0) out.name = 'Name the matter.';
-	else if (n > MATTER_NAME_MAX) out.name = `At most ${MATTER_NAME_MAX} characters.`;
+	if (n === 0) out.name = tr('jobs_content.matters.err.name_required');
+	else if (n > MATTER_NAME_MAX) out.name = tr('jobs_content.matters.err.max', { max: MATTER_NAME_MAX });
 	if ([...d.reference.trim()].length > MATTER_REFERENCE_MAX)
-		out.reference = `At most ${MATTER_REFERENCE_MAX} characters.`;
+		out.reference = tr('jobs_content.matters.err.max', { max: MATTER_REFERENCE_MAX });
 	return out;
 }
 
@@ -148,26 +163,26 @@ export function toMatterInput(d: MatterDraft): LegalMatterInput {
 }
 
 /** One line for the user from a matter refusal's code; `null` = show the server's message. */
-export function matterProblem(code: string): string | null {
+export function matterProblem(code: string, tr: Translate = english): string | null {
 	switch (code) {
 		case 'reference_taken':
-			return 'Another matter of this job already has that reference.';
+			return tr('jobs_content.matters.problem.reference_taken');
 		case 'last_lead':
-			return 'A matter needs at least one lead: make someone else lead first.';
+			return tr('jobs_content.matters.problem.last_lead');
 		case 'matter_has_runs':
-			return 'Research runs are filed under this matter; close it instead of deleting it.';
+			return tr('jobs_content.matters.problem.matter_has_runs');
 		case 'matter_has_stores':
-			return 'Stores are attached to this matter; detach them before deleting it.';
+			return tr('jobs_content.matters.problem.matter_has_stores');
 		case 'store_in_other_matter':
-			return 'That store (or one above or below it) already belongs to another matter.';
+			return tr('jobs_content.matters.problem.store_in_other_matter');
 		case 'matter_closed':
-			return 'This matter is closed. Reopen it first.';
+			return tr('jobs_content.matters.problem.matter_closed');
 		case 'unknown_user':
-			return 'That person is not a user of this tenant.';
+			return tr('jobs_content.matters.problem.unknown_user');
 		case 'unknown_store':
-			return 'That store is no longer a knowledge store of this job.';
+			return tr('jobs_content.matters.problem.unknown_store');
 		case 'not_a_tenant_user':
-			return 'Only a user of this tenant can lead a matter.';
+			return tr('jobs_content.matters.problem.not_a_tenant_user');
 		default:
 			return null;
 	}

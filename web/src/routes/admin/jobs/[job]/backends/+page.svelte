@@ -31,6 +31,7 @@
 	import { nextSort, sortRows, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
 	import { fmtValue } from '$lib/refinements';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	const FAULT_FIELDS: ConnectorFaultField[] = [
 		'base_url',
@@ -100,9 +101,7 @@
 	const rowAttrs = (i: number) =>
 		badRows.includes(i) ? { 'aria-invalid': 'true' as const, 'aria-describedby': 'be-err-mappings' } : {};
 	const secretError = $derived(
-		draft?.secret_ref && looksLikeSecret(draft.secret_ref)
-			? 'This looks like a key, not a reference. Enter the secret name, for example carebus-connectors/oms-api-key.'
-			: '',
+		draft?.secret_ref && looksLikeSecret(draft.secret_ref) ? t('jobs.backends.secret_looks_like_key') : '',
 	);
 
 	/** The release's (base) version of the open connector, read when it refines or is a base slot (plan 14). */
@@ -120,17 +119,18 @@
 	function baseHint(f: ConnectorFaultField): string | null {
 		if (!draft?.overridden || !baseConn) return null;
 		const b = baseConn[f];
-		return JSON.stringify(b ?? null) === JSON.stringify(draft[f] ?? null) ? null : fmtValue(b);
+		return JSON.stringify(b ?? null) === JSON.stringify(draft[f] ?? null) ? null : fmtValue(b, t);
 	}
 	/** Drop this tenant's refinement: the connector is the release's again. */
 	async function revertToBase() {
 		if (!draft || reverting || !canWrite) return;
 		reverting = true;
 		const id = draft.id;
+		const name = draft.name;
 		const ok = await guard(
 			() => api().refine('revert', 'connector', { id }),
-			`Reverted ${draft.name} to the release's values.`,
-			'Not reverted',
+			() => t('jobs.backends.reverted', { name }),
+			t('jobs.backends.not_reverted'),
 		);
 		reverting = false;
 		if (ok) {
@@ -182,13 +182,13 @@
 	async function test() {
 		if (!draft || testing || saving || !canWrite) return;
 		testing = true;
-		testMsg = 'Testing the saved connector…';
+		testMsg = t('jobs.backends.testing');
 		try {
-			const t = await api().testConnector(draft.id);
-			testMsg = `${t.ok ? 'OK' : 'Failed'}${t.status != null ? ` (HTTP ${t.status})` : ''}: ${t.detail} · ${fmt.ms(t.latency_ms)}`;
+			const r = await api().testConnector(draft.id);
+			testMsg = `${r.ok ? t('jobs.backends.test_ok') : t('jobs.backends.test_failed')}${r.status != null ? t('jobs.backends.test_http', { status: r.status }) : ''}: ${r.detail} · ${fmt.ms(r.latency_ms)}`;
 			await conns.refresh();
 		} catch (e) {
-			testMsg = `Test failed: ${(e as Error).message}`;
+			testMsg = t('jobs.backends.test_error', { message: (e as Error).message });
 		} finally {
 			testing = false;
 		}
@@ -207,8 +207,8 @@
 		};
 		const r = await guardOutcome(
 			() => (create ? api().createConnector(input) : api().saveConnector(input)),
-			`Saved ${name}.`,
-			'Not saved',
+			() => t('jobs.backends.saved', { name }),
+			t('common.not_saved'),
 			{ reconcile: true },
 		);
 		if (r.kind === 'ok') {
@@ -250,46 +250,50 @@
 
 <header class="page-head">
 	<div>
-		<h1>Backend systems</h1>
-		<p>Connectors the MCP tools call. In the demo these point at demo-backends.</p>
+		<h1>{t('jobs.backends.title')}</h1>
+		<p>{t('jobs.backends.intro')}</p>
 	</div>
 	<div class="actions">
 		<button
 			class="btn primary"
 			type="button"
 			disabled={!canWrite}
-			title={canWrite ? '' : 'Needs the tenant_admin role'}
+			title={canWrite ? '' : t('jobs.backends.needs_admin')}
 			onclick={add}
 		>
-			Add connector
+			{t('jobs.backends.add')}
 		</button>
 	</div>
 </header>
 <Freshness resource={conns} />
 
 {#if conns.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if conns.value.state === 'unavailable'}
 	<Unavailable reason={conns.value.reason} retry={() => conns.refresh()} />
 {:else if conns.value.state === 'empty' && !search}
 	<div class="empty">
-		No connectors yet.
+		{t('jobs.backends.none')}
 		<button
 			class="btn primary"
 			type="button"
 			disabled={!canWrite}
-			title={canWrite ? '' : 'Needs the tenant_admin role'}
+			title={canWrite ? '' : t('jobs.backends.needs_admin')}
 			onclick={add}
 		>
-			Add connector
+			{t('jobs.backends.add')}
 		</button>
 	</div>
 {:else}
-	<FilterInput bind:value={filter} label="Search connectors" placeholder="Search id, name or system" />
+	<FilterInput
+		bind:value={filter}
+		label={t('jobs.backends.search_label')}
+		placeholder={t('jobs.backends.search_placeholder')}
+	/>
 	{#if conns.value.state === 'empty'}
 		<div class="empty">
-			No connectors match “{search}”.
-			<button class="btn" onclick={clearSearch}>Clear search</button>
+			{t('jobs.backends.no_match', { search })}
+			<button class="btn" onclick={clearSearch}>{t('jobs.backends.clear_search')}</button>
 		</div>
 	{:else}
 		<Card cls="flush">
@@ -297,36 +301,50 @@
 				<table class="tbl clickable stack-phone">
 					<thead>
 						<tr>
-							<SortTh key="name" label="Name" {sort} onSort={toggleSort} />
-							<SortTh key="system" label="System" {sort} onSort={toggleSort} />
-							<th>Base URL</th>
-							<SortTh key="auth" label="Auth" {sort} onSort={toggleSort} />
-							<SortTh key="timeout" label="Timeout" cls="r" {sort} onSort={toggleSort} />
-							<SortTh key="health" label="Health" {sort} onSort={toggleSort} />
+							<SortTh key="name" label={t('jobs.backends.col.name')} {sort} onSort={toggleSort} />
+							<SortTh key="system" label={t('jobs.backends.col.system')} {sort} onSort={toggleSort} />
+							<th>{t('jobs.backends.col.base_url')}</th>
+							<SortTh key="auth" label={t('jobs.backends.col.auth')} {sort} onSort={toggleSort} />
+							<SortTh
+								key="timeout"
+								label={t('jobs.backends.col.timeout')}
+								cls="r"
+								{sort}
+								onSort={toggleSort}
+							/>
+							<SortTh key="health" label={t('jobs.backends.col.health')} {sort} onSort={toggleSort} />
 						</tr>
 					</thead>
 					<tbody>
 						{#each shown as c}
 							<tr>
-								<td data-label="Name">
+								<td data-label={t('jobs.backends.col.name')}>
 									<button type="button" class="table-action" onclick={() => edit(c)}>
 										{c.name}
 									</button>{#if c.overridden}
 										<Chip
-											text="Refined"
+											text={t('jobs.backends.refined')}
 											variant="accent"
-											title="Your values override the release's"
+											title={t('jobs.backends.refined_title')}
 										/>{:else if c.origin === 'tenant'}
-										<Chip text="Added" variant="ok" title="Not in the release" />{/if}
+										<Chip
+											text={t('jobs.backends.added')}
+											variant="ok"
+											title={t('jobs.backends.added_title')}
+										/>{/if}
 								</td>
-								<td data-label="System">{c.system}</td>
-								<td class="mono" data-label="Base URL">{c.base_url}</td>
-								<td data-label="Auth">{c.auth_type}</td>
-								<td class="r" data-label="Timeout">{fmt.ms(c.timeout_ms)}</td>
-								<td data-label="Health">
+								<td data-label={t('jobs.backends.col.system')}>{c.system}</td>
+								<td class="mono" data-label={t('jobs.backends.col.base_url')}>{c.base_url}</td>
+								<td data-label={t('jobs.backends.col.auth')}>{c.auth_type}</td>
+								<td class="r" data-label={t('jobs.backends.col.timeout')}>{fmt.ms(c.timeout_ms)}</td>
+								<td data-label={t('jobs.backends.col.health')}>
 									<Status
 										word={c.health}
-										label={c.health === 'unknown' ? 'Not tested' : c.health === 'ok' ? 'Healthy' : 'Down'}
+										label={c.health === 'unknown'
+											? t('jobs.backends.health.unknown')
+											: c.health === 'ok'
+												? t('jobs.backends.health.ok')
+												: t('jobs.backends.health.down')}
 									/>
 								</td>
 							</tr>
@@ -338,29 +356,32 @@
 	{/if}
 {/if}
 
-<Drawer bind:open title={draft?.id ? draft.name || 'Connector' : 'New connector'} wide {dirty}>
+<Drawer
+	bind:open
+	title={draft?.id ? draft.name || t('jobs.backends.connector') : t('jobs.backends.new_connector')}
+	wide
+	{dirty}
+>
 	{#if draft}
 		{#if !canWrite}
-			<Callout kind="info" title="Read only">
-				You can view this connector. Editing needs the tenant_admin role.
+			<Callout kind="info" title={t('jobs.backends.read_only')}>
+				{t('jobs.backends.read_only_body')}
 			</Callout>
 		{/if}
 		{#if draft.overridden}
-			<Callout kind="info" title="Refined">
-				Your values override the release's. Fields you changed show the release's value beside them; Revert to
-				base drops your refinement.
+			<Callout kind="info" title={t('jobs.backends.refined')}>
+				{t('jobs.backends.refined_body')}
 			</Callout>
 		{:else if draft.origin === 'base'}
-			<Callout kind="info" title="From the release">
-				This connector comes from the job's release. Saving creates your refinement; the release's values stay
-				beside it.
+			<Callout kind="info" title={t('jobs.backends.from_release')}>
+				{t('jobs.backends.from_release_body')}
 			</Callout>
 		{/if}
 		<fieldset class="be-fields" disabled={!canWrite || saving}>
 			<div class="form-grid">
 				{#if !draft.id}
 					<label class="field">
-						<span class="label">Key</span><input
+						<span class="label">{t('jobs.backends.key')}</span><input
 							class="input mono"
 							bind:value={newKey}
 							placeholder="orders-api"
@@ -370,10 +391,14 @@
 					</label>
 				{/if}
 				<label class="field">
-					<span class="label">Name</span><input class="input" bind:value={draft.name} autocomplete="off" />
+					<span class="label">{t('jobs.backends.col.name')}</span><input
+						class="input"
+						bind:value={draft.name}
+						autocomplete="off"
+					/>
 				</label>
 				<label class="field">
-					<span class="label">System</span><input
+					<span class="label">{t('jobs.backends.col.system')}</span><input
 						class="input mono"
 						bind:value={draft.system}
 						placeholder="oms"
@@ -381,31 +406,39 @@
 					/>
 				</label>
 				<label class="field">
-					<span class="label">Base URL</span><input
+					<span class="label">{t('jobs.backends.col.base_url')}</span><input
 						class="input mono"
 						bind:value={draft.base_url}
 						{...faultAttrs('base_url')}
 					/>{#if baseHint('base_url')}<span class="base-hint" data-testid="base-base_url">
-							Base: <span class="mono">{baseHint('base_url')}</span>
-						</span>{/if}{#if fault?.field === 'base_url'}<span class="field-err" id="be-err-base_url">
+							{t('jobs.backends.base_prefix')} <span class="mono">{baseHint('base_url')}</span>
+						</span>{/if}{#if fault?.field === 'base_url'}<span
+							class="field-err"
+							dir="auto"
+							id="be-err-base_url"
+						>
 							{fault.message}
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Auth type</span>
+					<span class="label">{t('jobs.backends.auth_type')}</span>
 					<select class="input" bind:value={draft.auth_type} {...faultAttrs('auth_type')}>
-						<option value="oauth2_client_credentials">OAuth2 client credentials</option>
-						<option value="api_key">API key</option>
-						<option value="mtls_api_key">mTLS + API key</option>
-						<option value="none">None</option>
+						<option value="oauth2_client_credentials">{t('jobs.backends.auth.oauth2')}</option>
+						<option value="api_key">{t('jobs.backends.auth.api_key')}</option>
+						<option value="mtls_api_key">{t('jobs.backends.auth.mtls')}</option>
+						<option value="none">{t('common.none')}</option>
 					</select>{#if baseHint('auth_type')}<span class="base-hint" data-testid="base-auth_type">
-							Base: <span class="mono">{baseHint('auth_type')}</span>
-						</span>{/if}{#if fault?.field === 'auth_type'}<span class="field-err" id="be-err-auth_type">
+							{t('jobs.backends.base_prefix')} <span class="mono">{baseHint('auth_type')}</span>
+						</span>{/if}{#if fault?.field === 'auth_type'}<span
+							class="field-err"
+							dir="auto"
+							id="be-err-auth_type"
+						>
 							{fault.message}
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Secret reference</span><input
+					<span class="label">{t('jobs.backends.secret_ref')}</span><input
 						class="input mono"
 						bind:value={draft.secret_ref}
 						placeholder="carebus-demo/backends-token"
@@ -413,48 +446,60 @@
 						spellcheck="false"
 						{...faultAttrs('secret_ref')}
 					/>{#if baseHint('secret_ref')}<span class="base-hint" data-testid="base-secret_ref">
-							Base: <span class="mono">{baseHint('secret_ref')}</span>
-						</span>{/if}{#if fault?.field === 'secret_ref'}<span class="field-err" id="be-err-secret_ref">
+							{t('jobs.backends.base_prefix')} <span class="mono">{baseHint('secret_ref')}</span>
+						</span>{/if}{#if fault?.field === 'secret_ref'}<span
+							class="field-err"
+							dir="auto"
+							id="be-err-secret_ref"
+						>
 							{fault.message}
 						</span>{/if}
 				</label>
 				<label class="field">
-					<span class="label">Timeout (ms)</span><input
+					<span class="label">{t('jobs.backends.timeout')}</span><input
 						class="input"
 						type="number"
 						min="100"
 						bind:value={draft.timeout_ms}
 						{...faultAttrs('timeout_ms')}
 					/>{#if baseHint('timeout_ms')}<span class="base-hint" data-testid="base-timeout_ms">
-							Base: <span class="mono">{baseHint('timeout_ms')}</span>
-						</span>{/if}{#if fault?.field === 'timeout_ms'}<span class="field-err" id="be-err-timeout_ms">
+							{t('jobs.backends.base_prefix')} <span class="mono">{baseHint('timeout_ms')}</span>
+						</span>{/if}{#if fault?.field === 'timeout_ms'}<span
+							class="field-err"
+							dir="auto"
+							id="be-err-timeout_ms"
+						>
 							{fault.message}
 						</span>{/if}
 				</label>
 			</div>
-			{#if secretError}<Callout kind="err" title="Secret reference">{secretError}</Callout>{/if}
-			<h3>Field mapping</h3>
+			{#if secretError}<Callout kind="err" title={t('jobs.backends.secret_ref')}>{secretError}</Callout>{/if}
+			<h3>{t('jobs.backends.field_mapping')}</h3>
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
 					<thead>
-						<tr><th>Backend field</th><th>Ontology attribute</th><th aria-label="Remove"></th></tr>
+						<tr>
+							<th>{t('jobs.backends.backend_field')}</th><th>{t('jobs.backends.ontology_attribute')}</th><th
+								aria-label={t('jobs.backends.remove')}
+							></th>
+						</tr>
 					</thead>
 					<tbody>
 						{#each draft.mappings as m, i}
 							<tr>
-								<td data-label="Backend field">
+								<td data-label={t('jobs.backends.backend_field')}>
 									<input
 										class="input mono"
 										bind:value={m.backend_field}
-										aria-label="Backend field"
+										aria-label={t('jobs.backends.backend_field')}
 										{...rowAttrs(i)}
 									/>
 								</td>
-								<td data-label="Ontology attribute">
+								<td data-label={t('jobs.backends.ontology_attribute')}>
 									<input
 										class="input mono"
 										bind:value={m.attribute}
-										aria-label="Ontology attribute (Entity.attribute)"
+										aria-label={t('jobs.backends.ontology_attribute_aria')}
 										placeholder="Order.order_id"
 										{...rowAttrs(i)}
 									/>
@@ -463,58 +508,58 @@
 									<button
 										class="btn sm"
 										type="button"
-										aria-label={`Remove mapping ${m.backend_field || i + 1}`}
+										aria-label={t('jobs.backends.remove_mapping', {
+											target: m.backend_field || i + 1,
+										})}
 										onclick={() => draft && (draft.mappings = draft.mappings.filter((_, j) => j !== i))}
 									>
-										Remove
+										{t('jobs.backends.remove')}
 									</button>
 								</td>
 							</tr>
 						{:else}
-							<tr><td colspan="3" class="muted" data-label="">No field mappings.</td></tr>
+							<tr><td colspan="3" class="muted" data-label="">{t('jobs.backends.no_mappings')}</td></tr>
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			{#if fault?.field === 'mappings'}<span class="field-err" id="be-err-mappings">
+			{#if fault?.field === 'mappings'}<span class="field-err" dir="auto" id="be-err-mappings">
 					{fault.message}
 				</span>{/if}
 		</fieldset>
 		{#if fault && !fault.field}
-			<Callout kind="err" title="Not saved">{fault.message} ({fault.code})</Callout>
+			<Callout kind="err" title={t('common.not_saved')}>{fault.message} ({fault.code})</Callout>
 		{/if}
 		<ReconcileStatus result={check} retry={verify} />
-		{#if testMsg}<p class="mono">{testMsg}</p>{/if}
+		{#if testMsg}<p class="mono" dir="auto">{testMsg}</p>{/if}
 		<div class="actions">
 			<button
 				class="btn"
 				type="button"
 				disabled={!canWrite || saving || testing}
-				title={canWrite ? '' : 'Needs the tenant_admin role'}
+				title={canWrite ? '' : t('jobs.backends.needs_admin')}
 				onclick={() => draft && (draft.mappings = [...draft.mappings, { backend_field: '', attribute: '' }])}
 			>
-				Add mapping
+				{t('jobs.backends.add_mapping')}
 			</button>
 			<button
 				class="btn"
 				type="button"
 				disabled={!canWrite || saving || testing || !draft.id}
-				title={!canWrite ? 'Needs the tenant_admin role' : draft.id ? '' : 'Save it first'}
+				title={!canWrite ? t('jobs.backends.needs_admin') : draft.id ? '' : t('jobs.backends.save_it_first')}
 				onclick={test}
 			>
-				Test saved connector
+				{t('jobs.backends.test_saved')}
 			</button>
 			{#if draft.overridden}
 				<button
 					class="btn"
 					type="button"
 					disabled={!canWrite || saving || reverting}
-					title={canWrite
-						? "Drop your refinement; the release's values apply"
-						: 'Needs the tenant_admin role'}
+					title={canWrite ? t('jobs.backends.revert_title') : t('jobs.backends.needs_admin')}
 					onclick={revertToBase}
 				>
-					{reverting ? 'Reverting…' : 'Revert to base'}
+					{reverting ? t('jobs.backends.reverting') : t('jobs.backends.revert')}
 				</button>
 			{/if}
 			<button
@@ -522,11 +567,11 @@
 				type="button"
 				disabled={!canWrite || saving || secretError !== '' || (!draft.id && !newKey.trim())}
 				title={!canWrite
-					? 'Needs the tenant_admin role'
-					: secretError || (!draft.id && !newKey.trim() ? 'Give the connector a key first' : '')}
+					? t('jobs.backends.needs_admin')
+					: secretError || (!draft.id && !newKey.trim() ? t('jobs.backends.give_key') : '')}
 				onclick={save}
 			>
-				{saving ? 'Saving…' : 'Save'}
+				{saving ? t('jobs.backends.saving') : t('common.save')}
 			</button>
 		</div>
 	{/if}

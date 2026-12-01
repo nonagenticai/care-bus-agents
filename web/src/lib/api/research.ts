@@ -4,6 +4,9 @@
 // samples in tests/unit/research.test.ts are held to RESEARCH_SHAPES. The pure helpers below are what the research
 // page renders.
 import { MATTERS_ENABLED } from '../features';
+import { t } from '../i18n/locale.svelte';
+import { enJobsContent } from '../i18n/en/jobs_content';
+import type { AdminKey } from '../i18n/messages';
 import { keyMap } from './shapes';
 
 export type ResearchProfile = 'research' | 'legal';
@@ -17,7 +20,11 @@ export type VerifyStatus =
 	'pending' | 'verified' | 'quote_mismatch' | 'source_unresolved' | 'not_in_force' | 'unverifiable';
 
 export const PROFILES: readonly ResearchProfile[] = ['research', 'legal'];
-export const PROFILE_LABEL: Record<ResearchProfile, string> = { research: 'Research', legal: 'Legal (PL)' };
+/** Display labels are catalog keys; translate them at render (`profileLabel`). */
+export const PROFILE_LABEL: Record<ResearchProfile, AdminKey> = {
+	research: 'jobs_content.research.profile.research',
+	legal: 'jobs_content.research.profile.legal',
+};
 export const RUN_STATUSES: readonly RunStatus[] = [
 	'queued',
 	'running',
@@ -28,25 +35,46 @@ export const RUN_STATUSES: readonly RunStatus[] = [
 	'cancelled',
 ];
 export const TERMINAL: readonly RunStatus[] = ['done', 'failed', 'cancelled'];
-export const STATUS_LABEL: Record<RunStatus, string> = {
-	queued: 'Queued',
-	running: 'Running',
-	waiting: 'Waiting for a task',
-	verifying: 'Verifying',
-	done: 'Done',
-	failed: 'Failed',
-	cancelled: 'Cancelled',
+/** Display labels are catalog keys; translate them at render (`statusLabel`). */
+export const STATUS_LABEL: Record<RunStatus, AdminKey> = {
+	queued: 'jobs_content.research.status.queued',
+	running: 'jobs_content.research.status.running',
+	waiting: 'jobs_content.research.status.waiting',
+	verifying: 'jobs_content.research.status.verifying',
+	done: 'jobs_content.research.status.done',
+	failed: 'jobs_content.research.status.failed',
+	cancelled: 'jobs_content.research.status.cancelled',
 };
-export const VERIFY_LABEL: Record<VerifyStatus, string> = {
-	pending: 'Not checked yet',
-	verified: 'Verified',
-	quote_mismatch: 'Quote not in source',
-	source_unresolved: 'Source not found',
-	not_in_force: 'Not in force',
-	unverifiable: 'Unverifiable',
+/** Display labels are catalog keys; translate them at render (`verifyLabel`). */
+export const VERIFY_LABEL: Record<VerifyStatus, AdminKey> = {
+	pending: 'jobs_content.research.verify.pending',
+	verified: 'jobs_content.research.verify.verified',
+	quote_mismatch: 'jobs_content.research.verify.quote_mismatch',
+	source_unresolved: 'jobs_content.research.verify.source_unresolved',
+	not_in_force: 'jobs_content.research.verify.not_in_force',
+	unverifiable: 'jobs_content.research.verify.unverifiable',
 };
+
+/** The label of a profile, translated now; a value the catalog does not name passes through raw. */
+export const profileLabel = (p: string): string => {
+	const key = PROFILE_LABEL[p as ResearchProfile];
+	return key ? t(key) : p;
+};
+/** The label of a run status, translated now; an unknown status passes through raw. */
+export const statusLabel = (s: string): string => {
+	const key = STATUS_LABEL[s as RunStatus];
+	return key ? t(key) : s;
+};
+/** The label of a citation's check, translated now; an unknown value passes through raw. */
+export const verifyLabel = (s: string): string => {
+	const key = VERIFY_LABEL[s as VerifyStatus];
+	return key ? t(key) : s;
+};
+
 /** The banner every legal run carries (spec plan 18; Naczelna Rada Adwokacka uchwała 41/2026). */
-export const LEGAL_BANNER = 'Draft for lawyer review — AI output is auxiliary only (NRA uchwała 41/2026).';
+export const legalBanner = (): string => t('jobs_content.research.legal_banner');
+/** The English banner; tests pin it, the UI renders `legalBanner()` so it follows the locale. */
+export const LEGAL_BANNER: string = enJobsContent['jobs_content.research.legal_banner'];
 /** Server limits (routes::research): question length and stores per run. */
 export const QUESTION_MAX = 8000;
 export const STORES_MAX = 20;
@@ -310,14 +338,26 @@ export function claimsWithCitations(
 
 // ---- the new-run form --------------------------------------------------------------------------------------------
 
-/** Server ranges of each budget key (routes::research `budget_json`). */
-export const BUDGET_RULES: Record<BudgetKey, { label: string; min: number; max: number }> = {
-	max_steps: { label: 'Max steps', min: 1, max: 200 },
-	max_tool_calls: { label: 'Max tool calls', min: 1, max: 400 },
-	max_wall_s: { label: 'Max wall time (s)', min: 60, max: 21_600 },
-	max_tokens: { label: 'Max tokens', min: 1000, max: 5_000_000 },
+/** Server ranges of each budget key (routes::research `budget_json`); the label is a catalog key. */
+export const BUDGET_RULES: Record<BudgetKey, { labelKey: AdminKey; min: number; max: number }> = {
+	max_steps: { labelKey: 'jobs_content.research.limit.max_steps', min: 1, max: 200 },
+	max_tool_calls: { labelKey: 'jobs_content.research.limit.max_tool_calls', min: 1, max: 400 },
+	max_wall_s: { labelKey: 'jobs_content.research.limit.max_wall_s', min: 60, max: 21_600 },
+	max_tokens: { labelKey: 'jobs_content.research.limit.max_tokens', min: 1000, max: 5_000_000 },
 };
 export const BUDGET_KEYS = Object.keys(BUDGET_RULES) as BudgetKey[];
+/** The short word the run detail's Limits line shows per budget key. */
+export const BUDGET_LABEL: Record<BudgetKey, AdminKey> = {
+	max_steps: 'jobs_content.research.budget.steps',
+	max_tool_calls: 'jobs_content.research.budget.tool_calls',
+	max_wall_s: 'jobs_content.research.budget.wall_s',
+	max_tokens: 'jobs_content.research.budget.tokens',
+};
+/** A budget key's short label, translated now; an unknown key reads as its `max_`-less name (as before). */
+export const budgetLabel = (k: string): string => {
+	const key = BUDGET_LABEL[k as BudgetKey];
+	return key ? t(key) : k.replace('max_', '');
+};
 
 export interface ResearchDraft {
 	profile: ResearchProfile;
@@ -345,15 +385,17 @@ export function validateResearchDraft(
 ): Partial<Record<'question' | 'store_ids' | 'matter_id' | BudgetKey, string>> {
 	const out: Partial<Record<'question' | 'store_ids' | 'matter_id' | BudgetKey, string>> = {};
 	const n = [...d.question.trim()].length;
-	if (n === 0) out.question = 'Ask a question.';
-	else if (n > QUESTION_MAX) out.question = `At most ${QUESTION_MAX} characters (${n} now).`;
-	if (d.store_ids.length > STORES_MAX) out.store_ids = `At most ${STORES_MAX} stores.`;
+	if (n === 0) out.question = t('jobs_content.research.err.question_empty');
+	else if (n > QUESTION_MAX)
+		out.question = t('jobs_content.research.err.question_long', { max: QUESTION_MAX, count: n });
+	if (d.store_ids.length > STORES_MAX)
+		out.store_ids = t('jobs_content.research.err.stores_max', { max: STORES_MAX });
 	for (const k of BUDGET_KEYS) {
 		const v = d.budget[k].trim();
 		if (!v) continue;
 		const r = BUDGET_RULES[k];
 		if (!/^\d+$/u.test(v) || Number(v) < r.min || Number(v) > r.max)
-			out[k] = `A whole number from ${r.min} to ${r.max}.`;
+			out[k] = t('jobs_content.research.err.budget_range', { min: r.min, max: r.max });
 	}
 	return out;
 }
@@ -376,16 +418,16 @@ export function toResearchInput(d: ResearchDraft): ResearchRunInput {
 export function createProblem(code: string): string | null {
 	switch (code) {
 		case 'unknown_store':
-			return 'One of the chosen stores is no longer a knowledge store of this job. Reload the stores and choose again.';
+			return t('jobs_content.research.problem.unknown_store');
 		case 'unknown_matter':
-			return 'You are not a member of that matter.';
+			return t('jobs_content.research.problem.unknown_matter');
 		case 'matter_closed':
-			return 'That matter is closed.';
+			return t('jobs_content.research.problem.matter_closed');
 		case 'store_not_in_matter':
-			return 'One of the chosen stores is not attached to the matter.';
+			return t('jobs_content.research.problem.store_not_in_matter');
 		case 'store_walled':
-			if (!MATTERS_ENABLED) return 'One of the chosen stores is restricted; choose other stores.';
-			return 'One of the chosen stores belongs to a legal matter; file the run under that matter.';
+			if (!MATTERS_ENABLED) return t('jobs_content.research.problem.store_walled_no_matters');
+			return t('jobs_content.research.problem.store_walled');
 		default:
 			return null;
 	}

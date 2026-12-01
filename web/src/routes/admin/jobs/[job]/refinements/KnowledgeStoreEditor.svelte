@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { api, guard } from '$lib/app.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { KnowledgeStoreItem, StoreNode } from '$lib/api/types';
 	import {
 		STORE_LABEL_MAX,
@@ -33,7 +34,7 @@
 	// The form starts from the current values; the page remounts the editor per row.
 	let draft = $state<StoreDraft>(untrack(() => storeDraft(tenant ?? base!)));
 	const changed = $derived(storeDirty(current, draft));
-	const errors = $derived(storeFormErrors(draft));
+	const errors = $derived(storeFormErrors(draft, t));
 	$effect(() => {
 		dirty = changed;
 	});
@@ -57,7 +58,7 @@
 		saving = true;
 		const ok = await guard(
 			() => api().saveKnowledgeStore(current.key, storePatch(current, draft)),
-			`Saved ${current.key}.`,
+			t('jobs_content.refinements.store.saved', { key: current.key }),
 		);
 		saving = false;
 		if (ok) {
@@ -76,55 +77,59 @@
 		save();
 	}}
 >
-	<p class="muted">
-		Your version replaces the release's for this tenant only. Revert on the table brings the release's back; a
-		new release that changes this store is flagged as a conflict.
-	</p>
+	<p class="muted">{t('jobs_content.refinements.store.intro')}</p>
 	<div class="field">
-		<label for="ks-label">Label</label>
+		<label for="ks-label">{t('jobs_content.refinements.store.label')}</label>
 		<input
 			id="ks-label"
 			class="input"
 			bind:value={draft.label}
 			autocomplete="off"
 			maxlength={STORE_LABEL_MAX}
+			dir="auto"
 		/>
 		{#if base && base.label !== current.label}
-			<span class="muted small">Release label: {base.label}</span>
+			<span class="muted small" dir="auto">
+				{t('jobs_content.refinements.store.release_label', { label: base.label })}
+			</span>
 		{/if}
 	</div>
 	<div class="field">
-		<label for="ks-store">Strata store</label>
+		<label for="ks-store">{t('jobs_content.refinements.store.strata_store')}</label>
 		<select id="ks-store" class="input" bind:value={draft.strata_store_id}>
-			<option value={null}>Not bound</option>
+			<option value={null}>{t('jobs_content.refinements.store.not_bound')}</option>
 			{#each stores as s (s.id)}
 				<option value={s.id}>{s.name}</option>
 			{/each}
 		</select>
 		{#if storesFailed}
-			<p class="muted small">
-				The strata store list could not be loaded. The current binding is kept as it is unless you change it.
-			</p>
+			<p class="muted small">{t('jobs_content.refinements.store.list_failed')}</p>
 		{:else if base && base.strata_store_id !== current.strata_store_id}
-			<p class="muted small">
-				Release binding: {base.strata_store_id ? (baseName ?? base.strata_store_id) : 'not bound'}
+			<p class="muted small" dir="auto">
+				{t('jobs_content.refinements.store.release_binding', {
+					binding: base.strata_store_id
+						? (baseName ?? base.strata_store_id)
+						: t('jobs_content.refinements.store.not_bound'),
+				})}
 			</p>
 		{/if}
 		{#if storesLoaded && draft.strata_store_id && !currentName}
-			<p class="muted small">Bound to {draft.strata_store_id}, which is not a leaf in the strata list.</p>
+			<p class="muted small" dir="auto">
+				{t('jobs_content.refinements.store.bound_not_leaf', { store: draft.strata_store_id })}
+			</p>
 		{/if}
 	</div>
 	{#if errors.length}
 		<div class="callout err" role="alert">
-			<strong>Fix these first</strong>
+			<strong>{t('jobs_content.refinements.fix_first')}</strong>
 			<span>{errors.join(' ')}</span>
 		</div>
 	{/if}
 	<div class="row">
 		<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
-			{saving ? 'Saving…' : 'Save my version'}
+			{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
 		</button>
-		<button type="button" class="btn" onclick={oncancel}>Cancel</button>
+		<button type="button" class="btn" onclick={oncancel}>{t('common.cancel')}</button>
 	</div>
 </form>
 

@@ -30,6 +30,7 @@
 	} from '$lib/api/types';
 	import Callout from '$lib/ui/Callout.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import MappingEditor from './MappingEditor.svelte';
 
 	let {
@@ -83,7 +84,7 @@
 	const uses = $derived(structured(draft.type) && draft.authType !== 'none');
 	const secretInSettings = $derived([draft.url, draft.headerName, draft.sheet].some(looksLikeSecret));
 	const knownFields = $derived(preview?.columns ?? sample?.fields ?? []);
-	const why = $derived(!canWrite ? 'Needs the tenant_admin role' : '');
+	const why = $derived(!canWrite ? t('knowledge.needs_admin') : '');
 	const plan = $derived(testPlan(draft, source, { secretInSettings }));
 	const storeOptions = $derived(leafStores(stores));
 	// Clear a stale "what is missing" list as soon as the draft becomes testable.
@@ -103,8 +104,8 @@
 			async () => {
 				box.v = id ? await api().saveSource(id, input) : await api().createSource(input);
 			},
-			id ? 'Source saved.' : 'Source added.',
-			'Not saved',
+			id ? t('knowledge.source.saved') : t('knowledge.source.added'),
+			t('common.not_saved'),
 			{ reconcile: true },
 		);
 		saving = false;
@@ -187,7 +188,7 @@
 		preview = null;
 		await guard(async () => {
 			preview = await api().previewColumns(f, draft.sheet, draft.headerRow);
-		}, 'Columns read. Nothing was stored.');
+		}, t('knowledge.source.columns_read'));
 	}
 	async function remove() {
 		if (!source) return;
@@ -196,23 +197,21 @@
 			async () => {
 				res = await api().deleteSource(source.id, purge);
 			},
-			() => (res ? deleteMessage(res) : 'Source deleted.'),
-			'Not deleted',
+			() => (res ? deleteMessage(res) : t('knowledge.source.deleted')),
+			t('knowledge.not_deleted'),
 		);
 		if (ok) onsaved(null);
 	}
 </script>
 
 {#if !canWrite}
-	<Callout kind="info" title="Read only">
-		You can view this source. Editing needs the tenant_admin role.
+	<Callout kind="info" title={t('knowledge.source.read_only_title')}>
+		{t('knowledge.source.read_only_body')}
 	</Callout>
 {/if}
 {#if structured(draft.type)}
-	<Callout kind="info" title="Ingest capability">
-		Connection tests and column previews do not prove ingest support or completed indexing. API and datatable
-		sync require support from the deployed ingest service; unsupported kinds return a failed run. Confirm
-		deployment support before setting up this source.
+	<Callout kind="info" title={t('knowledge.source.capability_title')}>
+		{t('knowledge.source.capability_body')}
 	</Callout>
 {/if}
 <fieldset class="editor-fields" disabled={!canWrite || saving}>
@@ -224,42 +223,44 @@
 		}}
 	>
 		<label class="field">
-			<span class="label">Name</span><input class="input" bind:value={draft.name} />
+			<span class="label">{t('common.name')}</span><input class="input" bind:value={draft.name} />
 		</label>
 		<fieldset class="field span" disabled={!!source}>
-			<legend class="label">Type</legend>
+			<legend class="label">{t('common.type')}</legend>
 			<div class="types">
-				{#each SOURCE_TYPES as [t, label, hint]}
-					<label class="type" class:on={draft.type === t}>
-						<input type="radio" name="source-type" value={t} bind:group={draft.type} />
-						<span>{label}</span><span class="cell-sub">{hint}</span>
+				{#each SOURCE_TYPES as [type, labelKey, hintKey]}
+					<label class="type" class:on={draft.type === type}>
+						<input type="radio" name="source-type" value={type} bind:group={draft.type} />
+						<span>{t(labelKey)}</span><span class="cell-sub">{t(hintKey)}</span>
 					</label>
 				{/each}
 			</div>
-			{#if source}<span class="cell-sub">The type is fixed once the source is saved.</span>{/if}
+			{#if source}<span class="cell-sub">{t('knowledge.source.type_fixed')}</span>{/if}
 		</fieldset>
 		{#if draft.type === 'website'}
 			<fieldset class="field span">
-				<legend class="label">Pages</legend>
+				<legend class="label">{t('knowledge.source.pages')}</legend>
 				<div class="types">
-					{#each WEBSITE_MODES as [m, label, hint]}
+					{#each WEBSITE_MODES as [m, labelKey, hintKey]}
 						<label class="type" class:on={draft.mode === m}>
 							<input type="radio" name="website-mode" value={m} bind:group={draft.mode} />
-							<span>{label}</span><span class="cell-sub">{hint}</span>
+							<span>{t(labelKey)}</span><span class="cell-sub">{t(hintKey)}</span>
 						</label>
 					{/each}
 				</div>
 			</fieldset>
 			{#if draft.mode === 'urls'}
 				<label class="field span">
-					<span class="label">URLs, one per line</span><textarea
+					<span class="label">{t('knowledge.source.urls_label')}</span><textarea
 						class="input mono"
 						rows="4"
 						bind:value={draft.urls}></textarea>
 				</label>
 			{:else}
 				<label class="field span">
-					<span class="label">{draft.mode === 'crawl' ? 'Start page' : 'Sitemap URL'}</span><input
+					<span class="label">
+						{draft.mode === 'crawl' ? t('knowledge.source.start_page') : t('knowledge.source.sitemap_url')}
+					</span><input
 						class="input mono"
 						bind:value={draft.url}
 						placeholder={draft.mode === 'crawl'
@@ -270,7 +271,7 @@
 			{/if}
 			{#if draft.mode === 'crawl'}
 				<label class="field">
-					<span class="label">Link depth (1-5)</span><input
+					<span class="label">{t('knowledge.source.depth')}</span><input
 						class="input"
 						type="number"
 						min="1"
@@ -281,7 +282,7 @@
 					/>
 				</label>
 				<label class="field">
-					<span class="label">Max pages (1-200)</span><input
+					<span class="label">{t('knowledge.source.max_pages')}</span><input
 						class="input"
 						type="number"
 						min="1"
@@ -292,24 +293,24 @@
 					/>
 				</label>
 				<label class="field">
-					<span class="label">Allowed domains, one per line</span><textarea
+					<span class="label">{t('knowledge.source.domains')}</span><textarea
 						class="input mono"
 						rows="2"
 						bind:value={draft.allowedDomains}
 						placeholder="help.example.nl"></textarea><span class="cell-sub">
-						Empty: strata_ingest's default.
+						{t('knowledge.source.domains_default')}
 					</span>
 				</label>
 				<label class="field">
-					<span class="label">Link query</span><input
+					<span class="label">{t('knowledge.source.link_query')}</span><input
 						class="input"
 						bind:value={draft.linkQuery}
-						placeholder="returns and warranty"
-					/><span class="cell-sub">Optional. strata_ingest uses it to choose which links to follow.</span>
+						placeholder={t('knowledge.source.link_query_placeholder')}
+					/><span class="cell-sub">{t('knowledge.source.link_query_hint')}</span>
 				</label>
 			{:else if draft.mode === 'sitemap'}
 				<label class="field">
-					<span class="label">Max URLs (1-1000)</span><input
+					<span class="label">{t('knowledge.source.max_urls')}</span><input
 						class="input"
 						type="number"
 						min="1"
@@ -320,14 +321,14 @@
 					/>
 				</label>
 				<label class="field">
-					<span class="label">Only URLs containing, one per line</span><textarea
+					<span class="label">{t('knowledge.source.include')}</span><textarea
 						class="input mono"
 						rows="2"
 						bind:value={draft.include}
 						placeholder="/help/"></textarea>
 				</label>
 				<label class="field">
-					<span class="label">Skip URLs containing, one per line</span><textarea
+					<span class="label">{t('knowledge.source.exclude')}</span><textarea
 						class="input mono"
 						rows="2"
 						bind:value={draft.exclude}
@@ -337,23 +338,25 @@
 		{/if}
 		{#if structured(draft.type)}
 			<label class="field span">
-				<span class="label">{draft.type === 'api' ? 'Endpoint URL' : 'Table URL'}</span><input
+				<span class="label">
+					{draft.type === 'api' ? t('knowledge.source.endpoint') : t('knowledge.source.table_url')}
+				</span><input
 					class="input mono"
 					bind:value={draft.url}
 					placeholder="https://api.example.nl/v2/customers"
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Authentication</span>
+				<span class="label">{t('knowledge.source.auth')}</span>
 				<select class="input" bind:value={draft.authType}>
-					<option value="none">None</option>
-					<option value="bearer">Bearer token</option>
-					<option value="header">API key header</option>
+					<option value="none">{t('knowledge.source.auth_none')}</option>
+					<option value="bearer">{t('knowledge.source.auth_bearer')}</option>
+					<option value="header">{t('knowledge.source.auth_header')}</option>
 				</select>
 			</label>
 			{#if draft.authType === 'header'}
 				<label class="field">
-					<span class="label">Header name</span><input
+					<span class="label">{t('knowledge.source.header_name')}</span><input
 						class="input mono"
 						bind:value={draft.headerName}
 						placeholder="X-Api-Key"
@@ -363,72 +366,81 @@
 		{/if}
 		{#if draft.type === 'datatable'}
 			<label class="field">
-				<span class="label">Format</span>
+				<span class="label">{t('knowledge.source.format')}</span>
 				<select class="input" bind:value={draft.format}>
 					<option value="csv">CSV</option>
 					<option value="xlsx">XLSX</option>
 				</select>
 			</label>
 			<label class="field">
-				<span class="label">Sheet (XLSX)</span><input class="input" bind:value={draft.sheet} />
+				<span class="label">{t('knowledge.source.sheet')}</span><input
+					class="input"
+					bind:value={draft.sheet}
+				/>
 			</label>
 			<label class="check">
-				<input type="checkbox" bind:checked={draft.headerRow} onchange={previewAgain} /> First row contains column
-				names
+				<input type="checkbox" bind:checked={draft.headerRow} onchange={previewAgain} />
+				{t('knowledge.source.header_row')}
 			</label>
 		{/if}
 		{#if draft.type === 'file'}
-			<p class="muted span">You upload the files with each re-sync. care-bus does not keep them.</p>
+			<p class="muted span">{t('knowledge.source.file_note')}</p>
 		{/if}
 		{#if uses}
 			<label class="field span">
 				<span class="label">
-					Credentials {#if source?.has_credentials && !draft.clearSecret}<span class="chip">set</span>{/if}
+					{t('knowledge.source.credentials')}
+					{#if source?.has_credentials && !draft.clearSecret}<span class="chip">
+							{t('knowledge.source.chip_set')}
+						</span>{/if}
 				</span>
 				<input
 					class="input mono"
 					type="password"
 					autocomplete="new-password"
-					aria-label="Credentials secret"
+					aria-label={t('knowledge.source.credentials_aria')}
 					bind:value={draft.secret}
 					placeholder={source?.has_credentials
-						? 'Leave empty to keep the stored secret'
-						: 'Paste the token or key'}
+						? t('knowledge.source.secret_keep')
+						: t('knowledge.source.secret_paste')}
 				/>
 			</label>
 			{#if source?.has_credentials}
 				<label class="check">
-					<input type="checkbox" bind:checked={draft.clearSecret} /> Remove the stored credentials
+					<input type="checkbox" bind:checked={draft.clearSecret} />
+					{t('knowledge.source.secret_remove')}
 				</label>
 			{/if}
 			<p class="cell-sub span">
-				Stored encrypted. It is never shown again; it is only sent with test connection and each re-sync.
+				{t('knowledge.source.secret_note')}
 			</p>
 		{/if}
 		<label class="field">
-			<span class="label">Target store</span>
+			<span class="label">{t('knowledge.target_store')}</span>
 			<select class="input" bind:value={draft.targetStoreId}>
-				<option value="" disabled>Pick a leaf store</option>
+				<option value="" disabled>{t('knowledge.source.pick_leaf')}</option>
 				{#each storeOptions as s}<option value={s.id}>{s.name}</option>{/each}
 			</select>
 			{#if storeOptions.length === 0}<span class="cell-sub">
-					No leaf stores yet. <a href="/admin/knowledge/stores">Create one under Stores</a> first.
+					{t('knowledge.source.no_leaf_lead')}<a href="/admin/knowledge/stores">
+						{t('knowledge.source.no_leaf_link')}
+					</a>{t('knowledge.source.no_leaf_tail')}
 				</span>{/if}
 		</label>
 		<label class="field">
-			<span class="label">Schedule (cron)</span><input
+			<span class="label">{t('knowledge.source.schedule')}</span><input
 				class="input mono"
 				bind:value={draft.schedule}
 				placeholder="0 3 * * *"
 			/><span class="cell-sub">
-				Stored with the source, but care-bus does not run schedules yet. Use Re-sync to run it.
+				{t('knowledge.source.schedule_note')}
 			</span>
 		</label>
-		<label class="check"><input type="checkbox" bind:checked={draft.enabled} /> Enabled</label>
+		<label class="check"><input type="checkbox" bind:checked={draft.enabled} /> {t('common.enabled')}</label>
 	</form>
 
 	{#if structured(draft.type)}
-		<h3>Field mapping</h3>
+		<h3>{t('knowledge.source.field_mapping')}</h3>
 		<div class="row">
 			{#if draft.type === 'api'}
 				<button
@@ -438,14 +450,15 @@
 					title={why}
 					onclick={test}
 				>
-					{testing ? 'Testing…' : 'Test connection'}
+					{testing ? t('knowledge.source.testing') : t('knowledge.source.test_connection')}
 				</button>
 				{#if canWrite && !testing && plan.kind !== 'blocked' && plan.note}
 					<span class="muted">{plan.note}</span>
 				{/if}
 			{:else}
 				<label class="btn" aria-disabled={!canWrite} title={why}>
-					Preview columns (CSV or XLSX) <input
+					{t('knowledge.source.preview_columns')}
+					<input
 						class="visually-hidden"
 						type="file"
 						accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -456,29 +469,43 @@
 			{/if}
 		</div>
 		{#if blockedReasons.length}
-			<Callout kind="gap" title="Cannot test yet"><span>{blockedReasons.join(' ')}</span></Callout>
+			<Callout kind="gap" title={t('knowledge.source.cannot_test')}>
+				<span dir="auto">{blockedReasons.join(' ')}</span>
+			</Callout>
 		{/if}
 		{#if testError}
-			<Callout kind="err" title="Test failed"><span>{testError}</span></Callout>
+			<Callout kind="err" title={t('knowledge.source.test_failed')}>
+				<span dir="auto">{testError}</span>
+			</Callout>
 		{/if}
 		{#if sample}
 			<div class="callout test-result" class:ok={sample.ok} class:err={!sample.ok} role="status">
-				<strong>{sample.ok ? 'Connection works' : 'Connection failed'}</strong>
-				<span>
-					HTTP {sample.status ?? '—'} · {sample.detail}{sample.truncated ? ' · body cut at 256 KB' : ''}
+				<strong>
+					{sample.ok ? t('knowledge.source.connection_works') : t('knowledge.source.connection_failed')}
+				</strong>
+				<span dir="auto">
+					{t('knowledge.source.test_http', {
+						status: sample.status ?? '—',
+						detail: sample.detail,
+					})}{sample.truncated ? t('knowledge.source.test_truncated') : ''}
 				</span>
 				{#if sample.ok}
 					<span class="muted">
 						{sample.fields.length
-							? `Discovered fields: ${sample.fields.join(', ')}`
-							: 'No fields discovered in the sample record.'}
+							? t('knowledge.source.discovered', { fields: sample.fields.join(', ') })
+							: t('knowledge.source.no_fields')}
 					</span>
 				{/if}
 			</div>
 			{#if sample.sample != null}<JsonView value={sample.sample} />{/if}
 		{/if}
 		{#if preview}
-			<p class="muted">{preview.row_count} rows · columns: {preview.columns.join(', ')}</p>
+			<p class="muted">
+				{t('knowledge.source.preview', {
+					rows: preview.row_count,
+					columns: preview.columns.join(', '),
+				})}
+			</p>
 		{/if}
 		<MappingEditor
 			bind:rows={draft.mapping}
@@ -490,12 +517,14 @@
 	{/if}
 
 	{#if secretInSettings}
-		<Callout kind="err" title="That looks like a key">
-			Put keys and tokens in the credentials field; these settings are stored in clear.
+		<Callout kind="err" title={t('knowledge.source.secret_looks_like_key_title')}>
+			{t('knowledge.source.secret_looks_like_key_body')}
 		</Callout>
 	{/if}
 	{#if errors.length}
-		<Callout kind="info" title="Before you save"><span>{errors.join(' ')}</span></Callout>
+		<Callout kind="info" title={t('knowledge.source.before_save')}>
+			<span dir="auto">{errors.join(' ')}</span>
+		</Callout>
 	{/if}
 </fieldset>
 <ReconcileStatus result={check} retry={verify} />
@@ -507,26 +536,29 @@
 		title={why}
 		onclick={save}
 	>
-		{saving ? 'Saving…' : source ? 'Save' : 'Add source'}
+		{saving ? t('knowledge.source.saving') : source ? t('common.save') : t('knowledge.sources.add')}
 	</button>
 	{#if source}
 		<button class="btn" type="button" disabled={!canWrite} title={why} onclick={() => (confirmDelete = true)}>
-			Delete
+			{t('common.delete')}
 		</button>
 	{/if}
 </div>
 {#if confirmDelete && source}
-	<div class="callout err" role="alertdialog" aria-label="Delete source">
-		<strong>Delete {source.name}?</strong>
+	<div class="callout err" role="alertdialog" aria-label={t('knowledge.source.delete_confirm_aria')}>
+		<strong dir="auto">{t('knowledge.source.delete_confirm', { name: source.name })}</strong>
 		<span>
-			{purge
-				? 'Its documents are deleted from strata_rag too.'
-				: 'Its documents stay in strata_rag. Only the settings and run history are removed.'}
+			{purge ? t('knowledge.source.delete_purge') : t('knowledge.source.delete_keep')}
 		</span>
-		<label class="check"><input type="checkbox" bind:checked={purge} /> Also delete its documents</label>
+		<label class="check">
+			<input type="checkbox" bind:checked={purge} />
+			{t('knowledge.source.delete_also_docs')}
+		</label>
 		<span>
-			<button class="btn sm" type="button" onclick={remove}>Delete source</button>
-			<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>Keep it</button>
+			<button class="btn sm" type="button" onclick={remove}>{t('knowledge.source.delete_button')}</button>
+			<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>
+				{t('common.keep_it')}
+			</button>
 		</span>
 	</div>
 {/if}

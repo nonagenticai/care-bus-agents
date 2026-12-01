@@ -6,6 +6,7 @@
 	import { toast } from '$lib/ui/toaster.svelte';
 	import { citation, fmt } from '$lib/format';
 	import { storeTree } from '$lib/sources';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { Paged, QueryResult, StoreDocument, StoreInput, StoreNode } from '$lib/api/types';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -17,7 +18,7 @@
 	const stores = new Resource<Paged<StoreNode>>(() => api().stores());
 	stores.refresh();
 	const canWrite = $derived(session.can('tenant_admin'));
-	const why = $derived(canWrite ? '' : 'Needs the tenant_admin role');
+	const why = $derived(canWrite ? '' : t('knowledge.needs_admin'));
 	let sel = $state<StoreNode | null>(null);
 	let recursive = $state(false);
 	let docs = $state<{
@@ -30,7 +31,7 @@
 	let confirmStore = $state(false);
 	let confirmDoc = $state<StoreDocument | null>(null);
 	let form = $state<StoreInput>({ parent_id: null, kind: 'leaf', name: '', description: '' });
-	let q = $state('How long does a refund take?');
+	let q = $state(t('knowledge.stores.example_query'));
 	let mode = $state('hybrid');
 	let topK = $state(8);
 	// strata_rag query defaults: how many router branches to follow, and the lowest relevance score to keep.
@@ -57,7 +58,7 @@
 		}
 		return out.join(' / ');
 	};
-	const docName = (d: StoreDocument) => d.title ?? d.source ?? 'Untitled document';
+	const docName = (d: StoreDocument) => d.title ?? d.source ?? t('knowledge.stores.untitled');
 	const clamp = (v: unknown, lo: number, hi: number, dflt: number) => {
 		const n = Number(v);
 		return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
@@ -89,14 +90,15 @@
 			if (!latestDocs.stale(ticket))
 				docs = { s: 'ok', items: [...prev, ...page.items], next: page.next, err: '' };
 		} catch (e) {
-			if (!latestDocs.stale(ticket)) toast(`Could not load more documents: ${(e as Error).message}`);
+			if (!latestDocs.stale(ticket))
+				toast(t('knowledge.stores.load_more_error', { message: (e as Error).message }));
 		}
 		loadingMore = false;
 	}
 	async function create() {
 		const ok = await guard(
 			() => api().createStore({ ...form, name: form.name.trim() }),
-			`Store ${form.name} created.`,
+			t('knowledge.stores.created', { name: form.name }),
 		);
 		if (ok) {
 			form = { parent_id: form.parent_id, kind: 'leaf', name: '', description: '' };
@@ -108,8 +110,8 @@
 		confirmStore = false;
 		const ok = await guard(
 			() => api().deleteStore(sel!.id, recursive),
-			`Store ${sel.name} deleted.`,
-			'Not deleted',
+			t('knowledge.stores.deleted', { name: sel.name }),
+			t('knowledge.not_deleted'),
 		);
 		if (ok) {
 			sel = null;
@@ -121,8 +123,8 @@
 		confirmDoc = null;
 		const ok = await guard(
 			() => api().deleteDocument(d.id),
-			'Document deleted from strata_rag.',
-			'Not deleted',
+			t('knowledge.stores.doc_deleted'),
+			t('knowledge.not_deleted'),
 		);
 		if (ok && sel) pick(sel);
 	}
@@ -148,17 +150,17 @@
 
 <header class="page-head">
 	<div>
-		<h1>Knowledge stores</h1>
-		<p>The strata_rag store tree, its documents and a live search preview.</p>
+		<h1>{t('knowledge.stores.title')}</h1>
+		<p>{t('knowledge.stores.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={stores} />
-		<a class="btn" href={jobPath(app.job, '/knowledge')}>Sources</a>
+		<a class="btn" href={jobPath(app.job, '/knowledge')}>{t('knowledge.sources.title')}</a>
 	</div>
 </header>
 
 <div class="grid g2">
-	<Card title="Stores">
+	<Card title={t('knowledge.stores.label')}>
 		{#if stores.value.state === 'unavailable'}
 			<Unavailable reason={stores.value.reason} retry={() => stores.refresh()} />
 		{:else if stores.value.state === 'ok'}
@@ -171,14 +173,19 @@
 					onclick={() => pick(node)}
 				>
 					<span class="chip">{node.kind}</span>
-					<span>{node.name}</span>
-					<span class="muted mono">{fmt.k(node.chunk_count)} chunks · {fmt.k(node.token_count)} tokens</span>
+					<span dir="auto">{node.name}</span>
+					<span class="muted mono">
+						{t('knowledge.stores.chunks_tokens', {
+							chunks: fmt.k(node.chunk_count),
+							tokens: fmt.k(node.token_count),
+						})}
+					</span>
 				</button>
 			{/each}
 		{:else if stores.value.state === 'empty'}
-			<div class="empty">No stores in strata_rag yet.</div>
+			<div class="empty">{t('knowledge.stores.tree_empty')}</div>
 		{:else}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{/if}
 		<form
 			class="form-grid new-store"
@@ -188,47 +195,54 @@
 			}}
 		>
 			<label class="field">
-				<span class="label">New store name</span><input class="input" bind:value={form.name} />
+				<span class="label">{t('knowledge.stores.new_name')}</span><input
+					class="input"
+					bind:value={form.name}
+				/>
 			</label>
 			<label class="field">
-				<span class="label">Kind</span>
+				<span class="label">{t('knowledge.stores.kind')}</span>
 				<select class="input" bind:value={form.kind}>
-					<option value="leaf">Leaf (holds documents)</option>
-					<option value="router">Router (holds stores)</option>
+					<option value="leaf">{t('knowledge.stores.kind_leaf')}</option>
+					<option value="router">{t('knowledge.stores.kind_router')}</option>
 				</select>
 			</label>
 			<label class="field">
-				<span class="label">Parent</span>
+				<span class="label">{t('knowledge.stores.parent')}</span>
 				<select class="input" bind:value={form.parent_id}>
-					<option value={null}>None (top level)</option>
+					<option value={null}>{t('knowledge.stores.parent_none')}</option>
 					{#each routers as r}<option value={r.id}>{r.name}</option>{/each}
 				</select>
 			</label>
 			<label class="field">
-				<span class="label">Description</span><input class="input" bind:value={form.description} />
+				<span class="label">{t('knowledge.description')}</span><input
+					class="input"
+					bind:value={form.description}
+				/>
 			</label>
 			<button class="btn" type="submit" disabled={!canWrite || !form.name.trim()} title={why}>
-				Create store
+				{t('knowledge.stores.create')}
 			</button>
 		</form>
 	</Card>
-	<Card title={sel ? `Documents in ${sel.name}` : 'Documents'}>
+	<Card title={sel ? t('knowledge.stores.documents_in', { store: sel.name }) : t('knowledge.documents')}>
 		{#if sel}
-			<p class="muted">
-				{sel.kind === 'router' ? 'Router store' : 'Leaf store'} · {storePath(sel)}{sel.description
-					? ` · ${sel.description}`
-					: ''}
+			<p class="muted" dir="auto">
+				{sel.kind === 'router' ? t('knowledge.stores.router_store') : t('knowledge.stores.leaf_store')} · {storePath(
+					sel,
+				)}{sel.description ? ` · ${sel.description}` : ''}
 			</p>
 			<KeyValues
 				pairs={[
-					['Tokens', fmt.n(sel.token_count)],
-					['Chunks', fmt.n(sel.chunk_count)],
+					[t('knowledge.stores.tokens'), fmt.n(sel.token_count)],
+					[t('knowledge.stores.chunks'), fmt.n(sel.chunk_count)],
 				]}
 			/>
 			<div class="row">
 				{#if sel.kind === 'router'}
 					<label class="check">
-						<input type="checkbox" bind:checked={recursive} /> With every store below it
+						<input type="checkbox" bind:checked={recursive} />
+						{t('knowledge.stores.with_below')}
 					</label>
 				{/if}
 				<button
@@ -238,54 +252,63 @@
 					title={why}
 					onclick={() => (confirmStore = true)}
 				>
-					Delete store
+					{t('knowledge.stores.delete')}
 				</button>
 			</div>
 			{#if confirmStore}
-				<div class="callout err" role="alertdialog" aria-label="Delete store">
-					<strong>Delete {sel.name}?</strong>
+				<div class="callout err" role="alertdialog" aria-label={t('knowledge.stores.delete_aria')}>
+					<strong dir="auto">{t('knowledge.stores.delete_confirm', { name: sel.name })}</strong>
 					<span>
 						{sel.kind === 'router' && recursive
-							? 'Every store below it is deleted too, with all their documents.'
-							: 'The store and its documents are deleted from strata_rag.'}
+							? t('knowledge.stores.delete_recursive')
+							: t('knowledge.stores.delete_plain')}
 					</span>
 					<span>
-						<button class="btn sm" type="button" onclick={removeStore}>Delete store</button>
-						<button class="btn sm" type="button" onclick={() => (confirmStore = false)}>Keep it</button>
+						<button class="btn sm" type="button" onclick={removeStore}>{t('knowledge.stores.delete')}</button>
+						<button class="btn sm" type="button" onclick={() => (confirmStore = false)}>
+							{t('common.keep_it')}
+						</button>
 					</span>
 				</div>
 			{/if}
 		{/if}
 		{#if confirmDoc}
-			<div class="callout err" role="alertdialog" aria-label="Delete document">
-				<strong>Delete {docName(confirmDoc)}?</strong>
-				<span>It is removed from strata_rag and no longer found by search.</span>
+			<div class="callout err" role="alertdialog" aria-label={t('knowledge.stores.delete_doc_aria')}>
+				<strong dir="auto">{t('knowledge.stores.delete_doc_confirm', { name: docName(confirmDoc) })}</strong>
+				<span>{t('knowledge.stores.delete_doc_body')}</span>
 				<span>
-					<button class="btn sm" type="button" onclick={() => removeDoc(confirmDoc!)}>Delete document</button>
-					<button class="btn sm" type="button" onclick={() => (confirmDoc = null)}>Keep it</button>
+					<button class="btn sm" type="button" onclick={() => removeDoc(confirmDoc!)}>
+						{t('knowledge.stores.delete_doc_button')}
+					</button>
+					<button class="btn sm" type="button" onclick={() => (confirmDoc = null)}>
+						{t('common.keep_it')}
+					</button>
 				</span>
 			</div>
 		{/if}
 		{#if docs.s === 'idle'}
-			<div class="empty">Pick a store to see its documents.</div>
+			<div class="empty">{t('knowledge.stores.pick')}</div>
 		{:else if docs.s === 'loading'}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{:else if docs.s === 'err'}
 			<Unavailable reason={docs.err} retry={() => sel && pick(sel)} />
 		{:else if docs.items.length === 0}
 			<div class="empty">
-				{sel?.kind === 'router'
-					? 'A router holds no documents: it sends a query on to the stores below it.'
-					: 'This store has no documents.'}
+				{sel?.kind === 'router' ? t('knowledge.stores.router_empty') : t('knowledge.stores.empty')}
 			</div>
 		{:else}
 			<ul class="list-plain">
 				{#each docs.items as d}
 					<li>
-						<span>
+						<span dir="auto">
 							{docName(d)}{#if d.title && d.source}<span class="cell-sub mono">{d.source}</span>{/if}
 						</span>
-						<span class="muted mono">{fmt.n(d.token_count)} tokens · {fmt.n(d.chunk_count)} chunks</span>
+						<span class="muted mono">
+							{t('knowledge.stores.doc_counts', {
+								tokens: fmt.n(d.token_count),
+								chunks: fmt.n(d.chunk_count),
+							})}
+						</span>
 						<button
 							class="btn sm"
 							type="button"
@@ -293,21 +316,21 @@
 							title={why}
 							onclick={() => (confirmDoc = d)}
 						>
-							Delete
+							{t('common.delete')}
 						</button>
 					</li>
 				{/each}
 			</ul>
 			{#if docs.next}
 				<button class="btn sm" type="button" disabled={loadingMore} onclick={more}>
-					{loadingMore ? 'Loading…' : 'Load more'}
+					{loadingMore ? t('common.loading') : t('knowledge.load_more')}
 				</button>
 			{/if}
 		{/if}
 	</Card>
 </div>
 
-<Card title="Search preview" sub="POST /api/knowledge/query → strata_rag /api/query">
+<Card title={t('knowledge.stores.search_title')} sub={t('knowledge.stores.search_sub')}>
 	<form
 		class="row"
 		onsubmit={(e) => {
@@ -315,46 +338,55 @@
 			run();
 		}}
 	>
-		<input class="input" style="flex:1" bind:value={q} aria-label="Query" />
+		<input class="input" style="flex:1" bind:value={q} aria-label={t('knowledge.stores.query_aria')} />
 		<Seg
 			items={[
-				['embed', 'Embedding'],
-				['laya', 'Laya routing'],
-				['hybrid', 'Hybrid'],
+				['embed', t('knowledge.stores.mode_embed')],
+				['laya', t('knowledge.stores.mode_laya')],
+				['hybrid', t('knowledge.stores.mode_hybrid')],
 			]}
 			bind:active={mode}
 		/>
 		<label class="field">
-			<span class="label">Results (top_k)</span>
+			<span class="label">{t('knowledge.stores.top_k')}</span>
 			<input class="input" type="number" min="1" max="50" bind:value={topK} />
 		</label>
-		<label class="field" title="How many router branches the query follows at each level of the store tree">
-			<span class="label">Branches (beam)</span>
+		<label class="field" title={t('knowledge.stores.beam_title')}>
+			<span class="label">{t('knowledge.beam')}</span>
 			<input class="input" type="number" min="1" max="8" bind:value={beam} />
 		</label>
-		<label class="field" title="Passages scoring below this (0 to 1) are left out">
-			<span class="label">Minimum score</span>
+		<label class="field" title={t('knowledge.stores.min_score_title')}>
+			<span class="label">{t('knowledge.min_score')}</span>
 			<input class="input" type="number" min="0" max="1" step="0.05" bind:value={minScore} />
 		</label>
-		<button class="btn primary" type="submit" disabled={running}>{running ? 'Searching…' : 'Search'}</button>
+		<button class="btn primary" type="submit" disabled={running}>
+			{running ? t('knowledge.stores.searching') : t('common.search')}
+		</button>
 	</form>
 	{#if queryErr}
 		<Unavailable reason={queryErr} />
 	{/if}
 	{#if result}
 		<p class="muted">
-			Mode {result.routing.mode_used} · searched {result.routing.leaves.map(storeName).join(', ') ||
-				'no stores'} · laya
-			{result.routing.laya_consulted ? 'consulted' : 'not consulted'}{result.routing.laya_fallback
-				? ` (fallback: ${result.routing.laya_fallback})`
-				: ''} · {fmt.ms(result.timings_ms.total)} total (embed {fmt.ms(result.timings_ms.embed)}, route {fmt.ms(
-				result.timings_ms.route,
-			)}, search {fmt.ms(result.timings_ms.search)}, rerank {fmt.ms(result.timings_ms.rerank)})
+			{t('knowledge.stores.result_summary', {
+				mode: result.routing.mode_used,
+				leaves: result.routing.leaves.map(storeName).join(', ') || t('knowledge.stores.no_stores'),
+				laya: result.routing.laya_consulted
+					? t('knowledge.stores.laya_consulted')
+					: t('knowledge.stores.laya_not_consulted'),
+				fallback: result.routing.laya_fallback
+					? t('knowledge.stores.laya_fallback', { name: result.routing.laya_fallback })
+					: '',
+				total: fmt.ms(result.timings_ms.total),
+				embed: fmt.ms(result.timings_ms.embed),
+				route: fmt.ms(result.timings_ms.route),
+				search: fmt.ms(result.timings_ms.search),
+				rerank: fmt.ms(result.timings_ms.rerank),
+			})}
 		</p>
 		{#if result.results.length === 0}
 			<div class="empty">
-				Nothing in the knowledge stores matched closely enough. Only passages scoring at least {usedMinScore} are
-				shown: try other words or lower the minimum score.
+				{t('knowledge.stores.no_match', { score: usedMinScore })}
 			</div>
 		{/if}
 		<ol class="list-plain">
@@ -363,15 +395,24 @@
 					<span>
 						<span class="mono">{r.store_path.join(' / ')}</span>
 						<span class="cite" data-testid="hit-citation">{citation(r)}</span>
-						<span class="cell-sub">{r.text}</span>
+						<span class="cell-sub" dir="auto">{r.text}</span>
 					</span>
 					<span class="kn-scores mono muted">
-						<span>dense {score(r.scores.dense)} <Meter value={r.scores.dense ?? 0} /></span>
 						<span>
-							lexical {score(r.scores.lexical)}
+							{t('knowledge.stores.score_dense')}
+							{score(r.scores.dense)}
+							<Meter value={r.scores.dense ?? 0} />
+						</span>
+						<span>
+							{t('knowledge.stores.score_lexical')}
+							{score(r.scores.lexical)}
 							<Meter value={r.scores.lexical ?? 0} cls="s-work" />
 						</span>
-						<span>rerank {score(r.scores.rerank)} <Meter value={r.scores.rerank ?? 0} cls="s-ok" /></span>
+						<span>
+							{t('knowledge.stores.score_rerank')}
+							{score(r.scores.rerank)}
+							<Meter value={r.scores.rerank ?? 0} cls="s-ok" />
+						</span>
 					</span>
 				</li>
 			{/each}

@@ -1,8 +1,18 @@
 import type { Analytics, DayStats, Overview } from '$lib/api/types';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** UI-only tile model; the API returns raw DayStats (plan 05 routes::overview). */
 export type KpiView = {
 	label: string;
+	/** The tile's own key where a page needs to tell tiles apart (e.g. the retries note); absent on overview tiles. */
+	key?: string;
 	value: number | null;
 	previous: number | null;
 	unit: 'n' | 'pct' | 'ms';
@@ -13,28 +23,34 @@ export type KpiView = {
 
 const rate = (d: DayStats, n: number) => (d.cases === 0 ? null : n / d.cases);
 
-export function overviewKpis(o: Overview): KpiView[] {
+export function overviewKpis(o: Overview, tr: Translate = english): KpiView[] {
 	const t = o.today,
 		w = o.week_ago;
-	const noCases = t.cases === 0 ? 'no cases yet' : '';
+	const noCases = t.cases === 0 ? tr('jobs.analytics.unavailable.no_cases_yet') : '';
 	return [
-		{ label: 'Cases today', value: t.cases, previous: w.cases, unit: 'n', unavailable: '' },
 		{
-			label: 'Resolved by agents',
+			label: tr('jobs_content.dashboard.kpi.cases_today'),
+			value: t.cases,
+			previous: w.cases,
+			unit: 'n',
+			unavailable: '',
+		},
+		{
+			label: tr('jobs.analytics.outcome.resolved'),
 			value: rate(t, t.completed),
 			previous: rate(w, w.completed),
 			unit: 'pct',
 			unavailable: noCases,
 		},
 		{
-			label: 'Not eligible',
+			label: tr('jobs.analytics.outcome.not_eligible'),
 			value: rate(t, t.not_eligible),
 			previous: rate(w, w.not_eligible),
 			unit: 'pct',
 			unavailable: noCases,
 		},
 		{
-			label: 'Handed to a person',
+			label: tr('jobs.analytics.outcome.handed'),
 			value: t.failed,
 			previous: w.failed,
 			unit: 'n',
@@ -42,11 +58,11 @@ export function overviewKpis(o: Overview): KpiView[] {
 			good: 'down',
 		},
 		{
-			label: 'Median time to answer',
+			label: tr('jobs_content.dashboard.kpi.median_answer'),
 			value: t.median_ms,
 			previous: w.median_ms,
 			unit: 'ms',
-			unavailable: t.median_ms == null ? 'no resolved cases yet' : '',
+			unavailable: t.median_ms == null ? tr('jobs.analytics.unavailable.no_resolved') : '',
 			good: 'down',
 		},
 	];
@@ -57,11 +73,26 @@ export function kpiDelta(k: KpiView): number | null {
 	return (k.value - k.previous) / k.previous;
 }
 
-export function toSeries(a: Analytics) {
+export function toSeries(a: Analytics, tr: Translate = english) {
 	return [
-		{ key: 'completed', label: 'Resolved by agents', cls: 's-ok', values: a.days.map((d) => d.completed) },
-		{ key: 'not_eligible', label: 'Not eligible', cls: 's-warn', values: a.days.map((d) => d.not_eligible) },
-		{ key: 'failed', label: 'Handed to a person', cls: 's-err', values: a.days.map((d) => d.failed) },
+		{
+			key: 'completed',
+			label: tr('jobs.analytics.outcome.resolved'),
+			cls: 's-ok',
+			values: a.days.map((d) => d.completed),
+		},
+		{
+			key: 'not_eligible',
+			label: tr('jobs.analytics.outcome.not_eligible'),
+			cls: 's-warn',
+			values: a.days.map((d) => d.not_eligible),
+		},
+		{
+			key: 'failed',
+			label: tr('jobs.analytics.outcome.handed'),
+			cls: 's-err',
+			values: a.days.map((d) => d.failed),
+		},
 	];
 }
 
@@ -69,7 +100,7 @@ export function toSeries(a: Analytics) {
  * Tiles for the analytics range: totals over `days` against `previous` (the same number of days before it,
  * routes/analytics.rs). Open cases count towards Cases, as they do in `previous.cases`.
  */
-export function analyticsKpis(a: Analytics): KpiView[] {
+export function analyticsKpis(a: Analytics, tr: Translate = english): KpiView[] {
 	const sum = (k: 'completed' | 'not_eligible' | 'failed' | 'open') => a.days.reduce((n, d) => n + d[k], 0);
 	const completed = sum('completed'),
 		notEligible = sum('not_eligible'),
@@ -77,25 +108,25 @@ export function analyticsKpis(a: Analytics): KpiView[] {
 	const cases = completed + notEligible + failed + sum('open');
 	const p = a.previous;
 	const share = (n: number, of: number) => (of === 0 ? null : n / of);
-	const noCases = cases === 0 ? 'no cases in this period' : '';
+	const noCases = cases === 0 ? tr('jobs.analytics.unavailable.no_cases_period') : '';
 	return [
-		{ label: 'Cases', value: cases, previous: p.cases, unit: 'n', unavailable: '' },
+		{ label: tr('jobs.analytics.cases'), value: cases, previous: p.cases, unit: 'n', unavailable: '' },
 		{
-			label: 'Resolved by agents',
+			label: tr('jobs.analytics.outcome.resolved'),
 			value: share(completed, cases),
 			previous: share(p.completed, p.cases),
 			unit: 'pct',
 			unavailable: noCases,
 		},
 		{
-			label: 'Not eligible',
+			label: tr('jobs.analytics.outcome.not_eligible'),
 			value: share(notEligible, cases),
 			previous: share(p.not_eligible, p.cases),
 			unit: 'pct',
 			unavailable: noCases,
 		},
 		{
-			label: 'Handed to a person',
+			label: tr('jobs.analytics.outcome.handed'),
 			value: failed,
 			previous: p.failed,
 			unit: 'n',
@@ -103,7 +134,8 @@ export function analyticsKpis(a: Analytics): KpiView[] {
 			good: 'down',
 		},
 		{
-			label: 'Retries',
+			key: 'retries',
+			label: tr('jobs.analytics.retries'),
 			value: a.by_type.reduce((n, t) => n + t.retries, 0),
 			previous: null,
 			unit: 'n',

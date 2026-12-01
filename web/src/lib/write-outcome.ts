@@ -3,10 +3,13 @@
 // A write either succeeded (`ok`), was refused (`rejected`: the server answered with an error, nothing was
 // stored), or its outcome is unknown (`uncertain`: no usable answer came back, so the server may or may not have
 // stored it). An uncertain write is never resubmitted automatically: the form re-reads the resource and compares
-// it with what it sent (`reconcile`). Pure functions only, so they are unit tested directly.
+// it with what it sent (`reconcile`). Comparison stays pure; display strings resolve through the UI catalog (`t`),
+// so a toast or the inline status follows the tenant language.
 import { ApiError } from './api/client';
 import type { Connector, ConnectorInput, Mapping, Source, SourceInput } from './api/types';
 import type { ProviderInput, ProviderView } from './api/providers';
+import type { AdminKey } from '$lib/i18n/messages';
+import { t } from '$lib/i18n/locale.svelte';
 
 export type WriteKind = 'ok' | 'rejected' | 'uncertain';
 export type WriteOutcome =
@@ -41,22 +44,42 @@ export interface Comparison {
 	unchecked: string[];
 }
 
-export const CHECKING_TEXT = 'No answer came back. Checking whether the change was saved…';
-export const NOT_SAVED_TEXT = 'Not saved — your changes are still here; you can save again.';
-export const UNREACHABLE_TEXT = "Still can't reach the server; your changes are kept.";
+export function checkingText(): string {
+	return t('common.write.checking');
+}
+export function notSavedText(): string {
+	return t('common.write.not_saved');
+}
+export function unreachableText(): string {
+	return t('common.write.unreachable');
+}
 
+/** The write-only field labels the comparisons produce, mapped to the catalog for the sentence below. */
+const UNCHECKED_LABELS: Record<string, AdminKey> = {
+	'API key': 'common.write.unchecked.api_key',
+	'credentials secret': 'common.write.unchecked.credentials',
+};
+
+/** The sentence for a result, translated when it is built (a toast or the inline status). */
 export function reconcileText(r: Reconciliation): string {
 	switch (r.kind) {
 		case 'checking':
-			return CHECKING_TEXT;
+			return checkingText();
 		case 'confirmed':
 			return r.unchecked.length
-				? `Saved — confirmed after reloading. Only the non-secret fields could be checked; the ${r.unchecked.join(' and ')} is never shown back.`
-				: 'Saved — confirmed after reloading.';
+				? t('common.write.saved_unchecked', {
+						fields: r.unchecked
+							.map((label) => {
+								const key = UNCHECKED_LABELS[label];
+								return key ? t(key) : label;
+							})
+							.join(t('common.list.and')),
+					})
+				: t('common.write.saved');
 		case 'not_saved':
-			return NOT_SAVED_TEXT;
+			return notSavedText();
 		case 'unreachable':
-			return UNREACHABLE_TEXT;
+			return unreachableText();
 	}
 }
 
@@ -159,6 +182,7 @@ export function compareProvider(sent: ProviderInput, stored: ProviderView | null
 	const unchecked: string[] = [];
 	if (sent.api_key !== undefined) {
 		if (!stored?.has_api_key) differs.push('api_key');
+		// A comparison label; reconcileText translates it for display.
 		unchecked.push('API key');
 	}
 	return { differs: stored ? differs : [...PROVIDER_FIELDS], unchecked };
@@ -195,6 +219,7 @@ export function compareSource(
 	if (sent.credentials === null && stored.has_credentials) differs.push('credentials');
 	if (sent.credentials) {
 		if (!stored.has_credentials) differs.push('credentials');
+		// A comparison label; reconcileText translates it for display.
 		unchecked.push('credentials secret');
 	}
 	return { differs, unchecked };
@@ -231,7 +256,7 @@ export function fieldFault<F extends string>(
 ): FieldFault<F> {
 	if (!(e instanceof ApiError))
 		return { field: null, code: 'error', message: (e as Error)?.message ?? String(e) };
-	if (e.status === 403) return { field: null, code: 'forbidden', message: 'Needs the tenant_admin role.' };
+	if (e.status === 403) return { field: null, code: 'forbidden', message: t('common.write.needs_admin') };
 	let field: F | null = codes[e.code] ?? null;
 	if (!field && e.code === 'secret_value_rejected') {
 		const named = /field (\w+) looks like a secret/.exec(e.message)?.[1];

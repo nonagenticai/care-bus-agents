@@ -20,6 +20,7 @@
 		type FormField,
 	} from './view';
 	import { ApiError } from '$lib/api/client';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type {
 		ContextSpace,
 		Paged,
@@ -51,7 +52,7 @@
 	const all = $derived(procs.value.state === 'ok' ? procs.value.data.items : []);
 	const rows = $derived(filter === 'all' ? all : all.filter((p) => p.version_status === filter));
 	const history = $derived(sel ? versionHistory(all, sel.name) : []);
-	const flow = $derived(sel ? groupPhases(sel.steps, sel.plan) : []);
+	const flow = $derived(sel ? groupPhases(sel.steps, sel.plan, t) : []);
 	const day = (iso: string) => iso.slice(0, 10);
 	const latestDetail = new Latest();
 	async function show(p: Pick<ProcedureSummary, 'name' | 'version'>, keepTab = false) {
@@ -102,15 +103,15 @@
 			async () => {
 				got.detail = await api().approveProcedure(p.name, p.version);
 			},
-			`Approved ${p.name}@${p.version}.`,
-			'Not approved',
+			t('procedures.toast.approved', { ref: `${p.name}@${p.version}` }),
+			t('procedures.not_approved'),
 		)
 			.then(async (ok) => {
 				if (!ok || !got.detail) return;
 				// The response is the updated detail; apply it only if the drawer still shows this version.
 				if (selKey === `${got.detail.name}@${got.detail.version}`) {
 					sel = got.detail;
-					approvalNote = 'Your approval was recorded.';
+					approvalNote = t('procedures.approval_recorded');
 				}
 				await procs.refresh();
 			})
@@ -122,8 +123,8 @@
 		moving = true;
 		const rollback = p.version_status === 'ARCHIVED' && to === 'PUBLISHED';
 		const okMsg = rollback
-			? `Rolled ${p.name} back to ${p.version}.`
-			: `${p.name}@${p.version} is now ${to}.`;
+			? t('procedures.toast.rolled_back', { name: p.name, version: p.version })
+			: t('procedures.toast.status', { ref: `${p.name}@${p.version}`, status: to });
 		guard(() => api().setProcedureStatus(p.name, p.version, to), okMsg)
 			.then(async (ok) => {
 				if (!ok) return;
@@ -154,8 +155,8 @@
 	});
 	let formErr = $state<{ field: FormField; code: string; message: string } | null>(null);
 	let saving = $state(false);
-	const planJson = $derived(parseJson(form.plan));
-	const stepsJson = $derived(parseJson(form.steps));
+	const planJson = $derived(parseJson(form.plan, t));
+	const stepsJson = $derived(parseJson(form.steps, t));
 	const formDirty = $derived(form.name !== '' || form.plan !== EMPTY_PLAN || form.steps !== '[]');
 	function startNew() {
 		form = {
@@ -194,7 +195,7 @@
 			formErr = {
 				field: null,
 				code: 'load_failed',
-				message: `Could not load ${key}: ${(e as Error).message}`,
+				message: t('procedures.err.load', { key, message: (e as Error).message }),
 			};
 		}
 	}
@@ -228,7 +229,7 @@
 				formErr = {
 					field: errorField(err.code),
 					code: err.code,
-					message: err.status === 403 ? 'You need the tenant_admin role to do this.' : err.message,
+					message: err.status === 403 ? t('procedures.err.needs_admin') : err.message,
 				};
 			else formErr = { field: null, code: 'error', message: (err as Error).message };
 		} finally {
@@ -239,44 +240,42 @@
 
 {#snippet fieldErr(f: FormField)}
 	{#if formErr && formErr.field === f}
-		<span class="pr-err" role="alert">{formErr.message} <span class="mono">({formErr.code})</span></span>
+		<span class="pr-err" role="alert" dir="auto">
+			{formErr.message} <span class="mono">({formErr.code})</span>
+		</span>
 	{/if}
 {/snippet}
 
 <header class="page-head">
 	<div>
-		<h1>Procedures</h1>
-		<p>
-			What the orchestrator does for each context space. A procedure is a versioned list of steps; each step
-			is a PDDL action with preconditions and effects, carried out by one worker through one MCP tool.
-		</p>
+		<h1>{t('procedures.title')}</h1>
+		<p>{t('procedures.intro')}</p>
 	</div>
 	<div class="actions">
 		<button
 			class="btn primary"
 			type="button"
 			disabled={!canWrite}
-			title={canWrite ? 'Create a DRAFT version' : 'Needs the tenant_admin role'}
+			title={canWrite ? t('procedures.new_title') : t('procedures.needs_admin')}
 			onclick={startNew}
 		>
-			New procedure
+			{t('procedures.new')}
 		</button>
 	</div>
 </header>
 <Freshness resource={procs} />
 
 {#if procs.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if procs.value.state === 'unavailable'}
 	<Unavailable reason={procs.value.reason} retry={() => procs.refresh()} />
 {:else if procs.value.state === 'empty'}
-	<div class="empty">No procedures yet.</div>
+	<div class="empty">{t('procedures.empty')}</div>
 {:else}
 	<div class="split pr-bar">
-		<Seg items={statusFilters(all)} bind:active={filter} />
+		<Seg items={statusFilters(all, t)} bind:active={filter} />
 		<span class="muted pr-hint">
-			The orchestrator runs the PUBLISHED version of each context space. Runs and success count the last 7
-			days of cases recorded against each version.
+			{t('procedures.hint')}
 		</span>
 	</div>
 	<Card cls="flush">
@@ -284,15 +283,13 @@
 			<table class="tbl clickable stack-phone">
 				<thead>
 					<tr>
-						<th>Procedure</th><th>Version</th><th>Status</th><th>Context space</th><th class="r">Steps</th><th
-							class="r"
-							title="Resolved cases this version ran in the last 7 days"
-						>
-							Runs 7d
-						</th><th
-							title="Completed or not eligible, out of the runs in the last 7 days; only failed counts as a failure"
-						>
-							Success
+						<th>{t('procedures.col.procedure')}</th><th>{t('procedures.col.version')}</th><th>
+							{t('common.status')}
+						</th><th>{t('procedures.field.context_space')}</th>
+						<th class="r">{t('procedures.col.steps')}</th><th class="r" title={t('procedures.runs_title')}>
+							{t('procedures.col.runs')}
+						</th><th title={t('procedures.success_title')}>
+							{t('procedures.col.success')}
 						</th>
 					</tr>
 				</thead>
@@ -301,29 +298,40 @@
 						{@const sum = stepSummary(p)}
 						{@const ok = successView(p.success_rate)}
 						<tr tabindex="0" onclick={() => show(p)} onkeydown={(e) => e.key === 'Enter' && show(p)}>
-							<td data-label="Procedure">
-								<span class="cell-title mono">{p.name}</span><span class="cell-sub">
-									domain {p.domain} · updated {day(p.updated_at)} · {p.reviewers.length} reviewer{p.reviewers
-										.length === 1
-										? ''
-										: 's'}
+							<td data-label={t('procedures.col.procedure')}>
+								<span class="cell-title mono" dir="auto">{p.name}</span><span class="cell-sub">
+									{p.reviewers.length === 1
+										? t('procedures.sub.one', {
+												domain: p.domain,
+												date: day(p.updated_at),
+												count: p.reviewers.length,
+											})
+										: t('procedures.sub.many', {
+												domain: p.domain,
+												date: day(p.updated_at),
+												count: p.reviewers.length,
+											})}
 								</span>
 							</td>
-							<td class="mono" data-label="Version">{p.version}</td>
-							<td data-label="Status"><Status word={p.version_status} /></td>
-							<td data-label="Context space"><Chip text={p.context_space} /></td>
-							<td class="r" data-label="Steps">
+							<td class="mono" data-label={t('procedures.col.version')}>{p.version}</td>
+							<td data-label={t('common.status')}><Status word={p.version_status} /></td>
+							<td data-label={t('procedures.field.context_space')}><Chip text={p.context_space} /></td>
+							<td class="r" data-label={t('procedures.col.steps')}>
 								{sum.steps}{#if sum.phases}
-									<span class="muted">in {sum.phases} phase{sum.phases === 1 ? '' : 's'}</span>{/if}
+									<span class="muted">
+										{sum.phases === 1
+											? t('procedures.phases.one', { count: sum.phases })
+											: t('procedures.phases.many', { count: sum.phases })}
+									</span>{/if}
 							</td>
-							<td class="r mono" data-label="Runs 7d">{p.runs_7d}</td>
-							<td class="pr-success" data-label="Success">
+							<td class="r mono" data-label={t('procedures.col.runs')}>{p.runs_7d}</td>
+							<td class="pr-success" data-label={t('procedures.col.success')}>
 								{#if ok}<Meter value={p.success_rate ?? 0} cls={ok.cls} />
 									<span class="mono">{ok.text}</span>{:else}<span class="muted">—</span>{/if}
 							</td>
 						</tr>
 					{:else}
-						<tr><td colspan="7" class="muted" data-label="">No procedures with this status.</td></tr>
+						<tr><td colspan="7" class="muted" data-label="">{t('procedures.empty_filtered')}</td></tr>
 					{/each}
 				</tbody>
 			</table>
@@ -331,51 +339,51 @@
 	</Card>
 {/if}
 
-<Drawer bind:open title={sel ? `${sel.name}@${sel.version}` : 'Procedure'} wide>
+<Drawer bind:open title={sel ? `${sel.name}@${sel.version}` : t('procedures.drawer_default')} wide>
 	{#snippet sub()}
 		{#if sel}
 			<Status word={sel.version_status} />
 			<Chip text={sel.domain} />
-			<span class="muted">updated {day(sel.updated_at)}</span>
+			<span class="muted">{t('procedures.updated', { date: day(sel.updated_at) })}</span>
 		{/if}
 	{/snippet}
 	{#if selError}
 		<Unavailable reason={selError} />
 	{:else if !sel}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else}
 		<dl class="kvs pr-kvs">
-			<dt>Context space</dt>
+			<dt>{t('procedures.field.context_space')}</dt>
 			<dd class="mono">{sel.context_space}</dd>
 			{#if sel.description}
-				<dt>Description</dt>
-				<dd>{sel.description}</dd>
+				<dt>{t('procedures.field.description')}</dt>
+				<dd dir="auto">{sel.description}</dd>
 			{/if}
-			<dt>Tool requirements</dt>
+			<dt>{t('procedures.field.tool_requirements')}</dt>
 			<dd>
 				<span class="chips">
-					{#each sel.tool_requirements as t}<Chip text={t} variant="tool" />{:else}<span class="muted">
-							none
+					{#each sel.tool_requirements as tool}<Chip text={tool} variant="tool" />{:else}<span class="muted">
+							{t('procedures.none')}
 						</span>{/each}
 				</span>
 			</dd>
-			<dt>Success criteria</dt>
+			<dt>{t('procedures.field.success_criteria')}</dt>
 			<dd>
 				<span class="chips">
 					{#each sel.success_criteria as c}<Chip text={c} variant="ok" />{:else}<span class="muted">
-							none
+							{t('procedures.none')}
 						</span>{/each}
 				</span>
 			</dd>
-			<dt>API</dt>
+			<dt>{t('procedures.field.api')}</dt>
 			<dd class="mono">GET /api/procedures/{sel.name}/versions/{sel.version}</dd>
 		</dl>
 		<Tabs
 			items={[
-				['flow', 'Flow'],
-				['steps', 'Steps', sel.steps.length],
-				['pddl', 'PDDL'],
-				['versions', 'Versions', history.length],
+				['flow', t('procedures.tab.flow')],
+				['steps', t('procedures.tab.steps'), sel.steps.length],
+				['pddl', t('procedures.tab.pddl')],
+				['versions', t('procedures.tab.versions'), history.length],
 			]}
 			bind:active={tab}
 		/>
@@ -390,7 +398,7 @@
 								<div class="pr-step">
 									<span class="pr-n">{s.step_number}</span>
 									<span class="mono pr-act">{s.action_type}</span>
-									<span class="cell-sub">{s.performed_by} → {s.mcp_tool}</span>
+									<span class="cell-sub" dir="auto">{s.performed_by} → {s.mcp_tool}</span>
 									{#if s.postconditions.length}
 										<span class="chips">
 											{#each s.postconditions as c}<Chip text={c} variant="ok" />{/each}
@@ -400,58 +408,59 @@
 							{/each}
 							{#if ph.gate}
 								<div class="pr-gate">
-									Gate on <span class="mono">{ph.gate}.eligible</span>. If false, the case ends as not
-									eligible.
+									{t('procedures.flow.gate_before')}<span class="mono" dir="auto">{ph.gate}.eligible</span>{t(
+										'procedures.flow.gate_after',
+									)}
 								</div>
 							{/if}
 						</div>
 					{/each}
 				</div>
 				<p class="note">
-					Steps in one phase run in parallel. A phase starts when every step of the previous one succeeded.
+					{t('procedures.flow.note')}
 				</p>
 			{:else}
-				<div class="empty">This version has no steps.</div>
+				<div class="empty">{t('procedures.flow.empty')}</div>
 			{/if}
 		{:else if tab === 'steps'}
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
 					<thead>
 						<tr>
-							<th class="r">#</th><th>action_type</th><th>Preconditions</th><th>Postconditions</th><th>
-								Parameters
-							</th><th>Role</th><th>Tool</th>
+							<th class="r">#</th><th>action_type</th><th>{t('procedures.col.preconditions')}</th>
+							<th>{t('procedures.col.postconditions')}</th><th>{t('procedures.col.parameters')}</th>
+							<th>{t('procedures.col.role')}</th><th>{t('procedures.col.tool')}</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each sel.steps as s (s.step_number)}
 							<tr>
 								<td class="r" data-label="#">{s.step_number}</td>
-								<td class="mono" data-label="action_type">
+								<td class="mono" data-label="action_type" dir="auto">
 									{s.action_type}{#if s.gate}
-										<Chip text="gate" variant="warn" />{/if}
+										<Chip text={t('procedures.chip.gate')} variant="warn" />{/if}
 								</td>
-								<td data-label="Preconditions">
+								<td data-label={t('procedures.col.preconditions')}>
 									<span class="chips">
 										{#each s.preconditions as c}<Chip text={c} variant="warn" />{:else}<span class="muted">
-												none
+												{t('procedures.none')}
 											</span>{/each}
 									</span>
 								</td>
-								<td data-label="Postconditions">
+								<td data-label={t('procedures.col.postconditions')}>
 									<span class="chips">
 										{#each s.postconditions as c}<Chip text={c} variant="ok" />{/each}
 									</span>
 								</td>
-								<td class="mono pr-params" data-label="Parameters">
+								<td class="mono pr-params" data-label={t('procedures.col.parameters')}>
 									{#each paramBindings(s, sel.plan) as [k, v]}<span>{k} ← {v}</span>{:else}<span
 											class="muted"
 										>
-											none
+											{t('procedures.none')}
 										</span>{/each}
 								</td>
-								<td data-label="Role">{s.performed_by}</td>
-								<td data-label="Tool"><Chip text={s.mcp_tool} variant="tool" /></td>
+								<td data-label={t('procedures.col.role')} dir="auto">{s.performed_by}</td>
+								<td data-label={t('procedures.col.tool')}><Chip text={s.mcp_tool} variant="tool" /></td>
 							</tr>
 						{/each}
 					</tbody>
@@ -459,9 +468,9 @@
 			</div>
 		{:else if tab === 'pddl'}
 			{#if sel.pddl_domain}
-				<pre class="code">{sel.pddl_domain}</pre>
+				<pre class="code" dir="auto">{sel.pddl_domain}</pre>
 			{:else}
-				<div class="empty">No PDDL domain stored for this version.</div>
+				<div class="empty">{t('procedures.pddl.empty')}</div>
 			{/if}
 		{:else}
 			<div class="pr-versions">
@@ -474,34 +483,39 @@
 						<span class="pr-state on">DISCARDED</span>
 					{/if}
 				</div>
-				<h3>Changes to {sel.version}</h3>
+				<h3>{t('procedures.changes', { version: sel.version })}</h3>
 				{#if sel.history.length}
 					<ol class="pr-hist">
 						{#each sel.history as h, i (i)}
 							<li class:pr-hist-bad={!h.ok}>
 								<span class="mono pr-hist-at">{h.at.replace('T', ' ').slice(0, 16)}</span>
-								<span>{historyText(h)}</span>
-								<span class="muted">by {h.actor}</span>
+								<span dir="auto">{historyText(h, t)}</span>
+								<span class="muted" dir="auto">{t('procedures.history.by', { actor: h.actor })}</span>
 							</li>
 						{/each}
 					</ol>
 				{:else}
 					<p class="muted">
-						No recorded changes. This version was loaded by migration before the audit trail recorded it.
+						{t('procedures.history.empty')}
 					</p>
 				{/if}
-				<Callout kind="info" title="Reviewers: {sel.reviewers.length}">
+				<Callout kind="info" title={t('procedures.reviewers.title', { count: sel.reviewers.length })}>
 					{sel.reviewers.length
-						? `Approved by ${sel.reviewers.join(' and ')}.`
-						: 'Nobody has reviewed this version yet.'} Reviewers are recorded here; publishing does not wait for
-					them.
+						? t('procedures.reviewers.approved', {
+								reviewers: sel.reviewers.join(t('procedures.reviewers.and')),
+							})
+						: t('procedures.reviewers.nobody')}
+					{t('procedures.reviewers.note')}
 				</Callout>
 				{#if approvalNote}<p class="note" role="status">{approvalNote}</p>{/if}
 				{#if history.length}
 					<div class="tbl-wrap">
 						<table class="tbl dense clickable stack-phone">
 							<thead>
-								<tr><th>Version</th><th>Status</th><th>Updated</th><th>Reviewers</th></tr>
+								<tr>
+									<th>{t('procedures.col.version')}</th><th>{t('common.status')}</th>
+									<th>{t('procedures.col.updated')}</th><th>{t('procedures.col.reviewers')}</th>
+								</tr>
 							</thead>
 							<tbody>
 								{#each history as h (h.version)}
@@ -511,10 +525,10 @@
 										onclick={() => show(h, true)}
 										onkeydown={(e) => e.key === 'Enter' && show(h, true)}
 									>
-										<td class="mono" data-label="Version">{h.version}</td>
-										<td data-label="Status"><Status word={h.version_status} /></td>
-										<td class="mono" data-label="Updated">{day(h.updated_at)}</td>
-										<td data-label="Reviewers">{h.reviewers.join(', ') || '—'}</td>
+										<td class="mono" data-label={t('procedures.col.version')}>{h.version}</td>
+										<td data-label={t('common.status')}><Status word={h.version_status} /></td>
+										<td class="mono" data-label={t('procedures.col.updated')}>{day(h.updated_at)}</td>
+										<td data-label={t('procedures.col.reviewers')}>{h.reviewers.join(', ') || '—'}</td>
 									</tr>
 								{/each}
 							</tbody>
@@ -525,27 +539,29 @@
 					{#each nextStatuses(sel.version_status) as to}
 						{#if to === 'PUBLISHED' && sel.version_status === 'ARCHIVED'}
 							{#if confirmRollback}
-								<div class="pr-confirm" role="group" aria-label="Confirm roll back">
+								<div class="pr-confirm" role="group" aria-label={t('procedures.rollback.confirm_aria')}>
 									<span>
-										Re-publish {sel.name}@{sel.version}?
+										{t('procedures.rollback.confirm', { ref: `${sel.name}@${sel.version}` })}
 										{current
-											? `${current.version} (PUBLISHED now) moves to ARCHIVED.`
-											: 'No version of this procedure is PUBLISHED now.'}
+											? t('procedures.rollback.moves', { version: current.version })
+											: t('procedures.rollback.none')}
 									</span>
 									<button class="btn primary" type="button" disabled={moving} onclick={() => move(sel!, to)}>
-										Roll back to {sel.version}
+										{t('procedures.rollback.do', { version: sel.version })}
 									</button>
-									<button class="btn" type="button" onclick={() => (confirmRollback = false)}>Cancel</button>
+									<button class="btn" type="button" onclick={() => (confirmRollback = false)}>
+										{t('common.cancel')}
+									</button>
 								</div>
 							{:else}
 								<button
 									class="btn"
 									type="button"
 									disabled={!canWrite}
-									title={canWrite ? 'Re-publish this archived version' : 'Needs the tenant_admin role'}
+									title={canWrite ? t('procedures.rollback.title') : t('procedures.needs_admin')}
 									onclick={() => (confirmRollback = true)}
 								>
-									Roll back to this version
+									{t('procedures.rollback.offer')}
 								</button>
 							{/if}
 						{:else if to === 'PUBLISHED'}
@@ -554,25 +570,23 @@
 								type="button"
 								disabled={!canWrite || approving || moving || approvedByMe}
 								title={!canWrite
-									? 'Needs the tenant_admin role'
+									? t('procedures.needs_admin')
 									: approvedByMe
-										? 'You approved this version'
-										: 'Adds you as a reviewer of this version; it does not publish'}
+										? t('procedures.approve.done_title')
+										: t('procedures.approve.title')}
 								onclick={() => approve(sel!)}
 							>
-								Approve
+								{t('procedures.approve')}
 							</button>
-							{#if approvedByMe}<span class="muted">You approved this version.</span>{/if}
+							{#if approvedByMe}<span class="muted">{t('procedures.approve.done')}</span>{/if}
 							<button
 								class="btn primary"
 								type="button"
 								disabled={!canWrite || moving || approving}
-								title={!canWrite
-									? 'Needs the tenant_admin role'
-									: 'Make this the version the orchestrator runs'}
+								title={!canWrite ? t('procedures.needs_admin') : t('procedures.publish.title')}
 								onclick={() => move(sel!, to)}
 							>
-								Publish
+								{t('procedures.publish')}
 							</button>
 						{:else}
 							<button
@@ -580,35 +594,33 @@
 								class:danger={to === 'DISCARDED'}
 								type="button"
 								disabled={!canWrite || moving}
-								title={canWrite ? '' : 'Needs the tenant_admin role'}
+								title={canWrite ? '' : t('procedures.needs_admin')}
 								onclick={() => move(sel!, to)}
 							>
-								Move to {to}
+								{t('procedures.move_to', { status: to })}
 							</button>
 						{/if}
 					{:else}
-						<span class="muted">No further moves from {sel.version_status}.</span>
+						<span class="muted">{t('procedures.no_moves', { status: sel.version_status })}</span>
 					{/each}
 				</div>
 				<p class="note">
-					Approvals call POST /api/procedures/{sel.name}/versions/{sel.version}/approve; status changes call
-					POST /api/procedures/{sel.name}/versions/{sel.version}/status.
+					{t('procedures.api_note', { name: sel.name, version: sel.version })}
 				</p>
 			</div>
 		{/if}
 	{/if}
 </Drawer>
 
-<Drawer bind:open={creating} title="New procedure version" wide dirty={formDirty}>
+<Drawer bind:open={creating} title={t('procedures.new_version')} wide dirty={formDirty}>
 	<form class="pr-form" onsubmit={submit} novalidate>
 		<p class="muted">
-			Creates a DRAFT. Steps must describe the plan one-to-one: ordered by step number, each step has the
-			phase and worker of the matching plan step. Promote it from the Versions tab.
+			{t('procedures.new.intro')}
 		</p>
 		<label class="field">
-			<span class="label">Start from</span>
+			<span class="label">{t('procedures.field.start_from')}</span>
 			<select class="input" value={form.from} onchange={(e) => startFrom(e.currentTarget.value)}>
-				<option value="">Empty plan</option>
+				<option value="">{t('procedures.start.empty')}</option>
 				{#each all as p (p.name + '@' + p.version)}
 					<option value={`${p.name}@${p.version}`}>{p.name}@{p.version} ({p.version_status})</option>
 				{/each}
@@ -616,7 +628,7 @@
 		</label>
 		<div class="form-grid">
 			<label class="field">
-				<span class="label">Name</span><input
+				<span class="label">{t('common.name')}</span><input
 					class="input mono"
 					bind:value={form.name}
 					required
@@ -624,7 +636,7 @@
 				/>{@render fieldErr('name')}
 			</label>
 			<label class="field">
-				<span class="label">Version</span><input
+				<span class="label">{t('procedures.field.version')}</span><input
 					class="input mono"
 					bind:value={form.version}
 					required
@@ -632,10 +644,10 @@
 				/>{@render fieldErr('version')}
 			</label>
 			<label class="field">
-				<span class="label">Context space</span>
+				<span class="label">{t('procedures.field.context_space')}</span>
 				{#if spaceList.length}
 					<select class="input" bind:value={form.context_space}>
-						<option value="" disabled>Choose a context space</option>
+						<option value="" disabled>{t('procedures.field.choose_space')}</option>
 						{#each spaceList as sp (sp.key)}<option value={sp.key}>{sp.label} ({sp.key})</option>{/each}
 					</select>
 				{:else}
@@ -648,24 +660,27 @@
 				{@render fieldErr('context_space')}
 			</label>
 			<label class="field">
-				<span class="label">Description</span><input class="input" bind:value={form.description} />
+				<span class="label">{t('procedures.field.description')}</span><input
+					class="input"
+					bind:value={form.description}
+				/>
 			</label>
 		</div>
 		<label class="field">
-			<span class="label">Plan (JSON: phases of steps the orchestrator runs)</span>
+			<span class="label">{t('procedures.field.plan')}</span>
 			<textarea class="input" rows="10" spellcheck="false" bind:value={form.plan}></textarea>
 			{#if !planJson.ok}<span class="pr-err">{planJson.error}</span>{/if}
 			{@render fieldErr('plan')}
 		</label>
 		<div class="field">
 			<span class="split">
-				<label class="label" for="pr-steps">Steps (JSON: one PDDL step per plan step)</label><button
+				<label class="label" for="pr-steps">{t('procedures.field.steps')}</label><button
 					class="btn sm"
 					type="button"
 					disabled={!planJson.ok}
 					onclick={fillSteps}
 				>
-					Draft steps from plan
+					{t('procedures.draft_steps')}
 				</button>
 			</span>
 			<textarea id="pr-steps" class="input" rows="10" spellcheck="false" bind:value={form.steps}></textarea>
@@ -673,17 +688,17 @@
 			{@render fieldErr('steps')}
 		</div>
 		<label class="field">
-			<span class="label">PDDL domain (optional, stored as text)</span>
+			<span class="label">{t('procedures.field.pddl_domain')}</span>
 			<textarea class="input" rows="4" spellcheck="false" bind:value={form.pddl_domain}></textarea>
 		</label>
 		{#if formErr && formErr.field === null}
-			<Callout kind="err" title="Not created">{formErr.message} ({formErr.code})</Callout>
+			<Callout kind="err" title={t('procedures.not_created')}>{formErr.message} ({formErr.code})</Callout>
 		{/if}
 		<div class="row">
 			<button class="btn primary" type="submit" disabled={saving || !canWrite}>
-				{saving ? 'Creating…' : 'Create DRAFT'}
+				{saving ? t('procedures.creating') : t('procedures.create_draft')}
 			</button>
-			<button class="btn" type="button" onclick={() => (creating = false)}>Cancel</button>
+			<button class="btn" type="button" onclick={() => (creating = false)}>{t('common.cancel')}</button>
 		</div>
 	</form>
 </Drawer>

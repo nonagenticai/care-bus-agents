@@ -19,6 +19,8 @@
 	} from '$lib/api/tasks';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Status from '$lib/ui/Status.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	let {
 		task,
@@ -35,6 +37,19 @@
 	} = $props();
 
 	const terminal = $derived(isTaskTerminal(task.status));
+	/** taskStatusLabel builds its text in $lib/api/tasks; map the raw status to its catalog key at render. */
+	const STATUS_LABEL: Record<string, AdminKey> = {
+		working: 'jobs.tasks.status.working',
+		input_required: 'jobs.tasks.status.input_required',
+		completed: 'jobs.tasks.status.completed',
+		cancelled: 'jobs.tasks.status.cancelled',
+		failed: 'jobs.tasks.status.failed',
+		lost: 'jobs.tasks.status.lost',
+	};
+	const statusText = (s: string) => {
+		const key = STATUS_LABEL[s];
+		return key ? t(key) : taskStatusLabel(s);
+	};
 	let drafts = $state<Record<string, Record<string, string>>>({});
 	let errors = $state<Record<string, string>>({});
 	let busy = $state('');
@@ -65,7 +80,7 @@
 				...(content ? { content } : {}),
 			});
 			onchange?.(r.task);
-			toast(r.already_answered ? 'Already answered.' : 'Answer sent.');
+			toast(r.already_answered ? t('jobs.tasks.toast_already_answered') : t('jobs.tasks.toast_answer_sent'));
 		} catch (e) {
 			if (e instanceof ApiError && e.code === 'answered_elsewhere') {
 				notice = answerProblem(e.code, e.message);
@@ -91,7 +106,7 @@
 		try {
 			const r = await api().cancelMcpTask(task.task_id);
 			onchange?.(r.task);
-			toast('Cancel requested.');
+			toast(t('jobs.tasks.toast_cancel_requested'));
 		} catch (e) {
 			cancelError =
 				e instanceof ApiError ? answerProblem(e.code, e.message) : e instanceof Error ? e.message : String(e);
@@ -102,37 +117,37 @@
 	}
 </script>
 
-<article class="task" aria-label={`Task ${task.tool}`}>
+<article class="task" aria-label={t('jobs.tasks.task_aria', { tool: task.tool })}>
 	<header class="task-head">
 		<strong class="mono">{task.tool}</strong>
-		<Status word={taskStatusWord(task.status)} label={taskStatusLabel(task.status)} />
-		{#if task.cancel_requested && !terminal}<span class="muted">cancel requested</span>{/if}
-		<span class="muted task-when">Created {when(task.created_at)}</span>
+		<Status word={taskStatusWord(task.status)} label={statusText(task.status)} />
+		{#if task.cancel_requested && !terminal}<span class="muted">{t('jobs.tasks.cancel_requested')}</span>{/if}
+		<span class="muted task-when">{t('jobs.tasks.created', { when: when(task.created_at) })}</span>
 	</header>
-	{#if task.status_message}<p class="task-msg">{task.status_message}</p>{/if}
+	{#if task.status_message}<p class="task-msg" dir="auto">{task.status_message}</p>{/if}
 	<p class="muted task-meta">
 		<span class="mono">{task.task_id}</span>
-		{#if task.created_by}· by {task.created_by}{/if}
-		{#if task.terminal_at}· ended {when(task.terminal_at)}{/if}
+		{#if task.created_by}· {t('jobs.tasks.by', { name: task.created_by })}{/if}
+		{#if task.terminal_at}· {t('jobs.tasks.ended', { when: when(task.terminal_at) })}{/if}
 		{#if task.case_id}· <a href={jobPath(app.job, `/cases/${encodeURIComponent(task.case_id)}`)}>
-				case {task.case_id}
+				{t('jobs.tasks.case', { id: task.case_id })}
 			</a>{/if}
 	</p>
 
-	{#if notice}<Callout kind="info" title="Already answered">{notice}</Callout>{/if}
+	{#if notice}<Callout kind="info" title={t('jobs.tasks.already_answered')}>{notice}</Callout>{/if}
 
 	{#each task.questions as q (q.key)}
 		{@const fields = questionFields(q.requested_schema)}
 		<form
 			class="task-q"
-			aria-label={`Question ${q.key}`}
+			aria-label={t('jobs.tasks.question_aria', { key: q.key })}
 			onsubmit={(e) => {
 				e.preventDefault();
 				void send(q, 'accept');
 			}}
 		>
 			<fieldset disabled={!canWrite || busy !== ''}>
-				{#each paragraphs(q.message) as p, i (i)}<p class="task-para">{p}</p>{/each}
+				{#each paragraphs(q.message) as p, i (i)}<p class="task-para" dir="auto">{p}</p>{/each}
 				{#each fields as f (f.name)}
 					{#if f.kind === 'choice'}
 						<div class="field" role="radiogroup" aria-label={f.name}>
@@ -161,10 +176,14 @@
 						</label>
 					{/if}
 				{/each}
-				{#if errors[q.key]}<span class="field-err" role="alert">{errors[q.key]}</span>{/if}
+				{#if errors[q.key]}<span class="field-err" role="alert" dir="auto">{errors[q.key]}</span>{/if}
 				<div class="actions">
-					<button class="btn primary" type="submit">{busy === q.key ? 'Sending…' : 'Submit answer'}</button>
-					<button class="btn" type="button" onclick={() => send(q, 'decline')}>Decline</button>
+					<button class="btn primary" type="submit">
+						{busy === q.key ? t('jobs.tasks.sending') : t('jobs.tasks.submit')}
+					</button>
+					<button class="btn" type="button" onclick={() => send(q, 'decline')}>
+						{t('jobs.tasks.decline')}
+					</button>
 				</div>
 			</fieldset>
 		</form>
@@ -174,10 +193,10 @@
 		<div class="task-result">
 			<Status
 				word={task.result.ok ? 'ok' : 'err'}
-				label={`Outcome: ${taskStatusLabel(task.result.outcome)}`}
+				label={t('jobs.tasks.outcome', { outcome: statusText(task.result.outcome) })}
 			/>
-			{#if task.result.error}<p class="field-err">{task.result.error}</p>{/if}
-			{#if task.result.retryable}<span class="muted">Can be retried.</span>{/if}
+			{#if task.result.error}<p class="field-err" dir="auto">{task.result.error}</p>{/if}
+			{#if task.result.retryable}<span class="muted">{t('jobs.tasks.retryable')}</span>{/if}
 			{#if task.result.result !== undefined && task.result.result !== null}
 				<pre class="mono task-json">{typeof task.result.result === 'string'
 						? task.result.result
@@ -194,10 +213,14 @@
 				disabled={!canWrite || busy !== '' || task.cancel_requested}
 				onclick={cancel}
 			>
-				{task.cancel_requested ? 'Cancel requested' : busy === 'cancel' ? 'Cancelling…' : 'Cancel task'}
+				{task.cancel_requested
+					? t('jobs.tasks.cancel_requested_btn')
+					: busy === 'cancel'
+						? t('jobs.tasks.cancelling')
+						: t('jobs.tasks.cancel_task')}
 			</button>
 		</div>
-		{#if cancelError}<span class="field-err" role="alert">{cancelError}</span>{/if}
+		{#if cancelError}<span class="field-err" role="alert" dir="auto">{cancelError}</span>{/if}
 	{/if}
 </article>
 

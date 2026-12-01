@@ -1,19 +1,23 @@
 import type { RefinementOp, ReleaseConflict } from './api/types';
-import { keyTextOf, type SideObject, KEY_COLUMNS } from './refinements';
+import { keyTextOf, type SideObject, type Translate, KEY_COLUMNS } from './refinements';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/** The English catalog, for callers that do not pass the locale's translator. */
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** What a release conflict means for the tenant (release/conflicts.rs kinds). */
-export function conflictText(c: Pick<ReleaseConflict, 'kind'>): string {
+export function conflictText(c: Pick<ReleaseConflict, 'kind'>, tr: Translate = english): string {
 	switch (c.kind) {
 		case 'base_changed':
-			return 'The release changed this; your refinement still applies.';
+			return tr('jobs_content.release.conflict.base_changed');
 		case 'base_removed':
-			return 'The release removed this; your refinement has nothing under it.';
+			return tr('jobs_content.release.conflict.base_removed');
 		case 'base_added':
-			return 'The release now defines this too; yours wins until you choose.';
+			return tr('jobs_content.release.conflict.base_added');
 		case 'parent_missing':
-			return 'What this belongs to is gone from the release.';
+			return tr('jobs_content.release.conflict.parent_missing');
 		case 'base_shadowed':
-			return 'Your published version shadows a changed release version.';
+			return tr('jobs_content.release.conflict.base_shadowed');
 	}
 }
 
@@ -29,9 +33,10 @@ export function conflictActions(
 	return c.kind === 'base_removed' || c.kind === 'parent_missing' ? ['revert'] : ['revert', 'rebase'];
 }
 
-export const CONFLICT_ACTION_LABEL: Partial<Record<RefinementOp, string>> = {
-	revert: 'Accept base',
-	rebase: 'Keep mine',
+/** The catalog keys of the resolutions; the release page translates them with `t` at render. */
+export const CONFLICT_ACTION_LABEL: Partial<Record<RefinementOp, AdminKey>> = {
+	revert: 'jobs_content.release.action.accept_base',
+	rebase: 'jobs_content.release.action.keep_mine',
 };
 
 /** A conflict's key for people: the natural key values in column order, else the raw key. */
@@ -40,14 +45,24 @@ export function conflictKeyText(c: Pick<ReleaseConflict, 'object' | 'key'>): str
 	return Object.values(c.key).join(' · ');
 }
 
-export const OBJECT_LABEL: Record<string, string> = {
-	context_space: 'Context space',
-	ontology_entity: 'Entity',
-	ontology_attribute: 'Attribute',
-	ontology_relation: 'Relation',
-	procedure: 'Procedure',
-	connector: 'Connector',
-	connector_field_mapping: 'Field mapping',
-	knowledge_store: 'Knowledge store',
-	job_setting: 'Job setting',
+/** The catalog keys of the conflict kinds; unknown kinds read as their code. */
+export const CONFLICT_KIND_LABEL: Record<string, AdminKey> = {
+	base_changed: 'jobs_content.release.kind.base_changed',
+	base_removed: 'jobs_content.release.kind.base_removed',
+	base_added: 'jobs_content.release.kind.base_added',
+	parent_missing: 'jobs_content.release.kind.parent_missing',
+	base_shadowed: 'jobs_content.release.kind.base_shadowed',
+};
+
+/** The catalog keys of the release objects; an unknown object reads as its code. */
+export const OBJECT_LABEL: Record<string, AdminKey> = {
+	context_space: 'jobs_content.release.object.context_space',
+	ontology_entity: 'jobs_content.release.object.ontology_entity',
+	ontology_attribute: 'jobs_content.release.object.ontology_attribute',
+	ontology_relation: 'jobs_content.release.object.ontology_relation',
+	procedure: 'jobs_content.release.object.procedure',
+	connector: 'jobs_content.release.object.connector',
+	connector_field_mapping: 'jobs_content.release.object.connector_field_mapping',
+	knowledge_store: 'jobs_content.release.object.knowledge_store',
+	job_setting: 'jobs_content.release.object.job_setting',
 };

@@ -26,6 +26,8 @@
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 
 	let tab = $state('streams');
 	const streams = new Resource<Paged<StreamInfo>>(() => api().streams());
@@ -58,7 +60,22 @@
 		other: 'muted',
 	} as const;
 	const busName = (b: StreamInfo['bus']) =>
-		b === 'dead' ? 'dead-letter' : b === 'other' ? 'other' : `${b}-bus`;
+		b === 'dead'
+			? t('jobs.buses.bus.dead')
+			: b === 'other'
+				? t('jobs.buses.bus.other')
+				: t('jobs.buses.bus.named', { bus: b });
+	/** streamHealth's labels are built in cases/lanes.ts; map each to its catalog key at render. */
+	const STREAM_HEALTH: Record<string, AdminKey> = {
+		'Has entries': 'jobs.buses.health.has_entries',
+		Healthy: 'jobs.buses.health.ok',
+		Behind: 'jobs.buses.health.behind',
+		'Falling behind': 'jobs.buses.health.falling_behind',
+	};
+	const healthLabel = (label: string) => {
+		const key = STREAM_HEALTH[label];
+		return key ? t(key) : label;
+	};
 
 	const latestEntries = new Latest();
 	async function openStream(s: StreamInfo) {
@@ -88,8 +105,10 @@
 			},
 			() =>
 				n === 0
-					? `Nothing to take over for ${agentName(group)}: no entry has been idle 30 s or more.`
-					: `Took over ${n} stuck entr${n === 1 ? 'y' : 'ies'} for ${agentName(group)}.`,
+					? t('jobs.buses.claim_none', { agent: agentName(group) })
+					: n === 1
+						? t('jobs.buses.claim_one', { count: n, agent: agentName(group) })
+						: t('jobs.buses.claim_many', { count: n, agent: agentName(group) }),
 		);
 		if (!ok) return;
 		await streams.refresh();
@@ -99,50 +118,45 @@
 
 <header class="page-head">
 	<div>
-		<h1>Buses & topics</h1>
-		<p>
-			Messages move between agents on Redis Streams, one set of streams per department. Each agent reads a
-			stream through its consumer group and acknowledges a message once it has handled it.
-		</p>
+		<h1>{t('jobs.buses.title')}</h1>
+		<p>{t('jobs.buses.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={both} />
 	</div>
 </header>
 {#if !admin}
-	<p class="note role-note">
-		You can look but not change: replay, discard and claim need the tenant_admin role.
-	</p>
+	<p class="note role-note">{t('jobs.buses.role_note')}</p>
 {/if}
 <Tabs
 	items={[
-		['streams', 'Streams'],
-		['dead', 'Dead letters', dead.value.state === 'ok' ? dead.value.data.items.length : undefined],
+		['streams', t('jobs.buses.tab.streams')],
+		['dead', t('jobs.buses.tab.dead'), dead.value.state === 'ok' ? dead.value.data.items.length : undefined],
 	]}
 	bind:active={tab}
 >
 	{#if tab === 'streams'}
 		{#if streams.value.state === 'loading'}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{:else if streams.value.state === 'unavailable'}
 			<Unavailable reason={streams.value.reason} retry={() => streams.refresh()} />
 		{:else if streams.value.state === 'empty'}
-			<div class="empty">No streams yet. They appear after the first message is published.</div>
+			<div class="empty">{t('jobs.buses.empty_streams')}</div>
 		{:else}
 			{@const items = streams.value.data.items}
 			{@const groups = items.flatMap((s) => s.groups)}
 			<div class="kpis">
-				<Kpi label="Streams" value={fmt.n(items.length)} />
-				<Kpi label="Consumer groups" value={fmt.n(groups.length)} />
+				<Kpi label={t('jobs.buses.kpi.streams')} value={fmt.n(items.length)} />
+				<Kpi label={t('jobs.buses.kpi.groups')} value={fmt.n(groups.length)} />
 				<Kpi
-					label="Pending entries"
+					label={t('jobs.buses.kpi.pending')}
 					value={fmt.n(groups.reduce((a, g) => a + g.pending, 0))}
-					note="delivered, not yet acknowledged"
+					note={t('jobs.buses.kpi.pending_note')}
 				/>
 				<Kpi
-					label="Groups behind"
+					label={t('jobs.buses.kpi.behind')}
 					value={fmt.n(groups.filter((g) => groupHealth(g) !== 'ok').length)}
-					note="lag above 5 or more than 3 pending"
+					note={t('jobs.buses.kpi.behind_note')}
 				/>
 			</div>
 			<Card cls="flush">
@@ -150,14 +164,16 @@
 					<table class="tbl clickable stack-phone">
 						<thead>
 							<tr>
-								<th>Stream</th><th>Bus</th><th class="r">Length</th><th>Consumer groups</th><th>Health</th>
+								<th>{t('jobs.buses.col.stream')}</th><th>{t('jobs.buses.col.bus')}</th><th class="r">
+									{t('jobs.buses.col.length')}
+								</th><th>{t('jobs.buses.col.groups')}</th><th>{t('jobs.buses.col.health')}</th>
 							</tr>
 						</thead>
 						<tbody>
 							{#each items as s}
 								{@const h = streamHealth(s)}
 								<tr onclick={() => openStream(s)}>
-									<td data-label="Stream">
+									<td data-label={t('jobs.buses.col.stream')}>
 										<button
 											type="button"
 											class="table-action cell-title"
@@ -169,11 +185,13 @@
 											{streamLabel(s.key)}
 										</button><span class="cell-sub mono">{s.key}</span>
 									</td>
-									<td data-label="Bus"><Chip text={busName(s.bus)} variant={busVariant[s.bus]} /></td>
-									<td class="r" data-label="Length">{fmt.n(s.length)}</td>
-									<td data-label="Consumer groups">
+									<td data-label={t('jobs.buses.col.bus')}>
+										<Chip text={busName(s.bus)} variant={busVariant[s.bus]} />
+									</td>
+									<td class="r" data-label={t('jobs.buses.col.length')}>{fmt.n(s.length)}</td>
+									<td data-label={t('jobs.buses.col.groups')}>
 										{#if s.groups.length === 0}
-											<span class="muted">none</span>
+											<span class="muted">{t('jobs.buses.none')}</span>
 										{:else}
 											<div class="chips">
 												{#each s.groups as g}
@@ -186,7 +204,9 @@
 											</div>
 										{/if}
 									</td>
-									<td data-label="Health"><Status word={h.word} label={h.label} /></td>
+									<td data-label={t('jobs.buses.col.health')}>
+										<Status word={h.word} label={healthLabel(h.label)} />
+									</td>
 								</tr>
 							{/each}
 						</tbody>
@@ -195,72 +215,77 @@
 			</Card>
 		{/if}
 	{:else if dead.value.state === 'loading'}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else if dead.value.state === 'unavailable'}
 		<Unavailable reason={dead.value.reason} retry={() => dead.refresh()} />
 	{:else if dead.value.state === 'empty'}
-		<div class="empty">No dead letters. A message lands here when its consumer gives up on it.</div>
+		<div class="empty">{t('jobs.buses.empty_dead')}</div>
 	{:else}
-		<Card
-			cls="flush"
-			title="Messages a consumer gave up on"
-			sub="Replay puts the original message back on its stream. Discard deletes it from bus:dead."
-		>
+		<Card cls="flush" title={t('jobs.buses.dead_title')} sub={t('jobs.buses.dead_sub')}>
 			<div class="tbl-wrap">
 				<table class="tbl stack-phone">
 					<thead>
-						<tr><th>Case</th><th>From</th><th>Reason</th><th class="r">Deliveries</th><th></th></tr>
+						<tr>
+							<th>{t('jobs.buses.col.case')}</th><th>{t('jobs.buses.col.from')}</th><th>
+								{t('jobs.buses.col.reason')}
+							</th><th class="r">{t('jobs.buses.col.deliveries')}</th><th></th>
+						</tr>
 					</thead>
 					<tbody>
 						{#each dead.value.data.items as d}
 							{@const p = deadLetter(d)}
 							{@const replayWhy = replayBlocked(admin, !!p)}
 							<tr>
-								<td data-label="Case">
+								<td data-label={t('jobs.buses.col.case')}>
 									<span class="cell-title mono">{d.envelope.correlation_id}</span><span class="cell-sub">
 										{entryTime(d.entry_id)} · <span class="mono">{d.entry_id}</span>
 									</span>
 								</td>
-								<td data-label="From">
+								<td data-label={t('jobs.buses.col.from')}>
 									<span class="cell-title">
 										{p ? streamLabel(p.stream) : '—'} · {publisherName(d.envelope.from)}
 									</span><span class="cell-sub mono">{p?.stream ?? '—'} · {d.envelope.from}</span>
 								</td>
-								<td data-label="Reason">{p?.reason ?? 'not a dead letter'}</td>
-								<td class="r" data-label="Deliveries">{p?.deliveries ?? '—'}</td>
+								<td data-label={t('jobs.buses.col.reason')} dir="auto">
+									{p?.reason ?? t('jobs.buses.not_dead_letter')}
+								</td>
+								<td class="r" data-label={t('jobs.buses.col.deliveries')}>{p?.deliveries ?? '—'}</td>
 								<td data-label="">
 									<div class="actions">
 										<button
 											class="btn sm"
 											type="button"
 											disabled={!!replayWhy}
-											title={replayWhy || `Put it back on ${p?.stream}`}
+											title={replayWhy || t('jobs.buses.put_back', { stream: p?.stream ?? '' })}
 											onclick={() =>
 												guard(
 													() => api().replayDeadLetter(d.entry_id),
-													`Replayed ${d.envelope.correlation_id} to ${p ? streamLabel(p.stream) : ''}.`,
+													t('jobs.buses.replayed', {
+														case: d.envelope.correlation_id,
+														stream: p ? streamLabel(p.stream) : '',
+													}),
 												).then((ok) => {
 													if (!ok) return;
 													dead.refresh();
 												})}
 										>
-											Replay
+											{t('jobs.buses.replay')}
 										</button>
 										<button
 											class="btn sm danger"
 											type="button"
 											disabled={!admin}
-											title={admin ? 'Delete it from bus:dead' : 'Needs the tenant_admin role'}
+											title={admin ? t('jobs.buses.delete_from_dead') : t('jobs.buses.role_hint')}
 											onclick={() =>
 												guard(
 													() => api().discardDeadLetter(d.entry_id),
-													`Discarded the dead letter for ${d.envelope.correlation_id}.`,
+													t('jobs.buses.discarded', { case: d.envelope.correlation_id }),
 												).then((ok) => {
 													if (!ok) return;
 													dead.refresh();
 												})}
 										>
-											Discard
+											{t('jobs.buses.discard')}
 										</button>
 									</div>
 									{#if admin && replayWhy}<span class="cell-sub">{replayWhy}</span>{/if}
@@ -278,30 +303,31 @@
 		{@const stream = sel}
 		<KeyValues
 			pairs={[
-				['Key', stream.key],
-				['Bus', busName(stream.bus)],
-				['Area', stream.area ? areaLabel(stream.area) : 'all areas'],
-				['Length', fmt.n(stream.length)],
+				[t('jobs.buses.key'), stream.key],
+				[t('jobs.buses.col.bus'), busName(stream.bus)],
+				[t('jobs.buses.area'), stream.area ? areaLabel(stream.area) : t('jobs.buses.all_areas')],
+				[t('jobs.buses.col.length'), fmt.n(stream.length)],
 				[
-					'Last entry',
+					t('jobs.buses.last_entry'),
 					stream.last_entry_id ? `${entryTime(stream.last_entry_id)} (${stream.last_entry_id})` : '—',
 				],
 			]}
 		/>
-		<h3>Consumer groups</h3>
+		<h3>{t('jobs.buses.groups_heading')}</h3>
 		{#if stream.groups.length === 0}
-			<p class="muted">No consumer group reads this stream. Entries stay until you replay or discard them.</p>
+			<p class="muted">{t('jobs.buses.no_group')}</p>
 		{:else}
-			<p class="muted">
-				Pending means delivered but not yet acknowledged. Claim stuck hands entries idle for 30 s or more to
-				another consumer.
-			</p>
+			<p class="muted">{t('jobs.buses.group_intro')}</p>
 			<div class="tbl-wrap">
 				<table class="tbl dense stack-phone">
 					<thead>
 						<tr>
-							<th>Group</th><th class="r">Consumers</th><th class="r">Pending</th><th class="r">Lag</th><th>
-								Last delivered
+							<th>{t('jobs.buses.col.group')}</th><th class="r">{t('jobs.buses.col.consumers')}</th><th
+								class="r"
+							>
+								{t('jobs.buses.col.pending')}
+							</th><th class="r">{t('jobs.buses.col.lag')}</th><th>
+								{t('jobs.buses.col.last_delivered')}
 							</th><th></th>
 						</tr>
 					</thead>
@@ -309,15 +335,15 @@
 						{#each stream.groups as g}
 							{@const claimWhy = claimBlocked(admin, g.pending)}
 							<tr>
-								<td data-label="Group">
+								<td data-label={t('jobs.buses.col.group')}>
 									<span class="cell-title">{agentName(g.name)}</span><span class="cell-sub mono">
 										{g.name}
 									</span>
 								</td>
-								<td class="r" data-label="Consumers">{g.consumers}</td>
-								<td class="r" data-label="Pending">{g.pending}</td>
-								<td class="r" data-label="Lag">{g.lag ?? '—'}</td>
-								<td data-label="Last delivered">
+								<td class="r" data-label={t('jobs.buses.col.consumers')}>{g.consumers}</td>
+								<td class="r" data-label={t('jobs.buses.col.pending')}>{g.pending}</td>
+								<td class="r" data-label={t('jobs.buses.col.lag')}>{g.lag ?? '—'}</td>
+								<td data-label={t('jobs.buses.col.last_delivered')}>
 									{entryTime(g.last_delivered_id) || '—'}<span class="cell-sub mono">
 										{g.last_delivered_id}
 									</span>
@@ -327,10 +353,10 @@
 										class="btn sm"
 										type="button"
 										disabled={!!claimWhy}
-										title={claimWhy || 'Hand entries idle 30 s or more to another consumer'}
+										title={claimWhy || t('jobs.buses.claim_title')}
 										onclick={() => claim(stream.key, g.name)}
 									>
-										Claim stuck
+										{t('jobs.buses.claim')}
 									</button>
 									{#if admin && claimWhy}<span class="cell-sub">{claimWhy}</span>{/if}
 								</td>
@@ -340,13 +366,13 @@
 				</table>
 			</div>
 		{/if}
-		<h3>Recent entries</h3>
+		<h3>{t('jobs.buses.recent_entries')}</h3>
 		{#if entriesLoading}
-			<p class="muted">Loading…</p>
+			<p class="muted">{t('common.loading')}</p>
 		{:else if entriesError}
 			<Unavailable reason={entriesError} retry={() => openStream(stream)} />
 		{:else if entries.length === 0}
-			<div class="empty">No entries on this stream.</div>
+			<div class="empty">{t('jobs.buses.empty_entries')}</div>
 		{:else}
 			<ul class="list-plain entries">
 				{#each entries as e (e.entry_id)}
@@ -360,7 +386,7 @@
 									{l.from}{#if l.to}
 										→ {l.to}{/if}
 								</span>
-								{#if l.detail}<span class="muted">· {l.detail}</span>{/if}
+								{#if l.detail}<span class="muted" dir="auto">· {l.detail}</span>{/if}
 								<span class="cell-sub mono">{e.envelope.correlation_id} · {e.entry_id}</span>
 							</summary>
 							<JsonView value={e} />
