@@ -99,6 +99,36 @@ test('language pickers name languages in the UI language', async ({ page }) => {
 	await expect(jobSelect.locator('option[value="pl"]')).toHaveText('Polski');
 });
 
+// Each language naming itself. The unit test pins the full 8×8 table; this proves every catalog
+// is reachable in the browser, that the document language and direction follow it, and that a
+// non-English catalog is actually loaded (its "en" option is not the English word).
+const ENDONYM = {
+	ar: 'العربية',
+	de: 'Deutsch',
+	en: 'English',
+	es: 'Español',
+	fr: 'Français',
+	he: 'עברית',
+	nl: 'Nederlands',
+	pl: 'Polski',
+} as const;
+
+for (const lang of Object.keys(ENDONYM) as (keyof typeof ENDONYM)[]) {
+	test(`the tenant language picker renders in ${lang}`, async ({ page }) => {
+		await mockApi(page, { tenantSettings: { language: lang } });
+		await page.goto('/admin/tenant');
+		await expect(page.locator('html')).toHaveAttribute('lang', lang);
+		await expect(page.locator('html')).toHaveAttribute('dir', lang === 'ar' || lang === 'he' ? 'rtl' : 'ltr');
+		const select = page.locator('main select.input').first();
+		await expect(select).toBeVisible();
+		for (const code of Object.keys(ENDONYM)) {
+			await expect(select.locator(`option[value="${code}"]`)).not.toHaveText('');
+		}
+		await expect(select.locator(`option[value="${lang}"]`)).toHaveText(ENDONYM[lang]);
+		if (lang !== 'en') await expect(select.locator('option[value="en"]')).not.toHaveText('English');
+	});
+}
+
 test('plural forms follow the number in Polish and Arabic', async ({ page }) => {
 	const agent = (id: string, consumers: number) => ({
 		id,

@@ -15,12 +15,44 @@ const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
 const pluralKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => isFamily(en[k]));
 
 /**
- * Plain English strings where `{count}` is followed by a word but does NOT govern it: a label
- * ("N of M"), an adverb ("(N now)"). Every other count-then-word string must be a plural family.
+ * The placeholders that carry a runtime count the UI displays. A plain string in which one of
+ * these is followed by a word must be a plural family — the rule is not limited to `{count}`,
+ * which is how the console trace note (`{shown}`/`{hidden}`), the deleted-source messages
+ * (`{documents}`), the JSON viewer / eval progress (`{total}`) and the store size chips
+ * (`{chunks}`/`{tokens}`) escaped it.
+ *
+ * `{max}`/`{min}` are validation bounds, not display counts. The only bounds that govern a noun
+ * in the catalog are the "at most {max} characters / stores" messages, and every one of those is
+ * >= 20 (SPACE_LABEL_MAX/STORE_LABEL_MAX 120, MAX_PRECHECK 500, QUESTION_MAX 8000, STORES_MAX 20,
+ * MATTER_NAME_MAX 200, MATTER_REFERENCE_MAX 100), so no reachable value falls in a one/few band.
+ * The provider temperature and gate-score bounds govern no noun.
  */
-const COUNT_LABEL_ALLOW = new Set([
-	'knowledge.eval.questions_sub',
-	'jobs_content.research.err.question_long',
+const COUNT_PLACEHOLDERS = [
+	'count',
+	'shown',
+	'hidden',
+	'total',
+	'documents',
+	'chunks',
+	'tokens',
+	'rows',
+	'remaining',
+	'steps',
+	'seconds',
+] as const;
+const COUNT_WORD = new RegExp(`\\{(${COUNT_PLACEHOLDERS.join('|')})\\}\\s+[A-Za-z]`);
+
+/** Plain English strings where a count is followed by a word but does NOT govern it: a label
+ * ("N of M"), an adverb ("(N now)"). Each entry states why it is not a governed noun; an entry
+ * whose key no longer matches the rule is stale and fails the test. */
+const COUNT_LABEL_ALLOW = new Map([
+	['knowledge.eval.questions_sub', '"{count} of {max}" is a label; "of" is not a noun'],
+	['jobs_content.research.err.question_long', '"{count} now" is an adverb (a parenthetical)'],
+	['admin.onboarding.step_summary', '"{done}/{total} done" is a progress label; "done" is a participle'],
+	['knowledge.stores.result_summary', '"{total} total" is a modifier, not a governed noun'],
+	['admin.onboarding.steps_failed', '"{steps} failed" is a participle, not a governed noun'],
+	['jobs_content.research.detail.updating_every', '"{seconds} s" is a unit symbol, not a noun'],
+	['knowledge.eval.run_detail_took', '"{seconds} s" is a unit symbol, not a noun'],
 ]);
 
 const LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
@@ -98,7 +130,7 @@ describe('admin i18n', () => {
 	});
 
 	it('selects the form by the locale CLDR rules', () => {
-		const key = 'knowledge.source.documents';
+		const key = 'knowledge.source.deleted_with';
 		const forms = (lang: (typeof LANGUAGES)[number]) => LOCALES[lang][key] as Record<string, string>;
 		/** The catalog form `count` selects, with `{count}` filled: what the UI should show. */
 		const form = (lang: (typeof LANGUAGES)[number], count: number) => {
@@ -106,10 +138,10 @@ describe('admin i18n', () => {
 			return (forms(lang)[category] ?? forms(lang).other!).replace('{count}', String(count));
 		};
 
-		expect(tpIn('en', key, 1)).toBe('1 document');
-		expect(tpIn('en', key, 2)).toBe('2 documents');
+		expect(tpIn('en', key, 1)).toBe('Source deleted with its 1 document.');
+		expect(tpIn('en', key, 2)).toBe('Source deleted with its 2 documents.');
 		// Unknown or missing language reads as English.
-		expect(tpIn('xx', key, 2)).toBe('2 documents');
+		expect(tpIn('xx', key, 2)).toBe('Source deleted with its 2 documents.');
 
 		// Polish: 1 = one, 2 = few, 5 = many, 22 = few, 25 = many.
 		expect(tpIn('pl', key, 1)).toBe(form('pl', 1));
@@ -130,6 +162,49 @@ describe('admin i18n', () => {
 		expect(tpIn('he', key, 1)).toBe(form('he', 1));
 		expect(tpIn('he', key, 2)).toBe(form('he', 2));
 		expect(tpIn('he', key, 3)).toBe(form('he', 3));
+
+		// The console note carries two counts in two families: each selects on its own number, and
+		// the pair is not one form reused (the defect the split exists to fix).
+		const trace = (lang: (typeof LANGUAGES)[number], traceKey: string, count: number) => {
+			const f = LOCALES[lang][traceKey as keyof (typeof LOCALES)[typeof lang]] as Record<string, string>;
+			const category = new Intl.PluralRules(lang).select(count);
+			return (f[category] ?? f.other!).replace('{count}', String(count));
+		};
+		for (const lang of LANGUAGES) {
+			for (const n of [1, 2, 3, 5, 11, 22, 300]) {
+				expect(tpIn(lang, 'console.trace.trimmed_shown', n)).toBe(
+					trace(lang, 'console.trace.trimmed_shown', n),
+				);
+				expect(tpIn(lang, 'console.trace.trimmed_hidden', n)).toBe(
+					trace(lang, 'console.trace.trimmed_hidden', n),
+				);
+			}
+		}
+		expect(tpIn('en', 'console.trace.trimmed_shown', 1)).toBe('Showing the last 1 event per bus');
+		expect(tpIn('en', 'console.trace.trimmed_hidden', 1)).toBe('1 older not shown (');
+		expect(tpIn('pl', 'console.trace.trimmed_shown', 2)).not.toBe(
+			tpIn('pl', 'console.trace.trimmed_shown', 5),
+		);
+	});
+
+	it('composes the trace note into the sentence the UI shows', () => {
+		// The template joins these keys and the link text; the " (" that opens the parenthetical is
+		// the hidden family's tail, so this composes the same string without a browser. (The e2e
+		// canary runs locally only, so this is the CI-side guard for the whole sentence.)
+		const sentence = (lang: (typeof LANGUAGES)[number], shown: number, hidden: number) =>
+			`${tpIn(lang, 'console.trace.trimmed_shown', shown)}; ${tpIn(lang, 'console.trace.trimmed_hidden', hidden)}${tIn(lang, 'console.trace.open_case')}${tIn(lang, 'console.trace.trimmed_tail')}`;
+		expect(sentence('en', 300, 50)).toBe(
+			'Showing the last 300 events per bus; 50 older not shown (open the case for its full trace).',
+		);
+		expect(sentence('en', 1, 1)).toBe(
+			'Showing the last 1 event per bus; 1 older not shown (open the case for its full trace).',
+		);
+		for (const lang of LANGUAGES) {
+			expect(
+				tpIn(lang, 'console.trace.trimmed_hidden', 5).endsWith('('),
+				`${lang}: the hidden form opens the parenthetical`,
+			).toBe(true);
+		}
 	});
 
 	it('fills {count} and the caller placeholders in the selected form', () => {
@@ -154,9 +229,22 @@ describe('admin i18n', () => {
 			}
 		}
 		for (const [key, value] of Object.entries(en)) {
-			if (typeof value === 'string' && /\{count\}\s+[A-Za-z]/.test(value)) {
-				expect(COUNT_LABEL_ALLOW.has(key), `${key} must be a plural family (or allowlisted)`).toBe(true);
+			if (typeof value === 'string' && COUNT_WORD.test(value)) {
+				expect(
+					COUNT_LABEL_ALLOW.has(key),
+					`${key} must be a plural family (or allowlisted with a reason)`,
+				).toBe(true);
 			}
+		}
+		// Every allowlist entry must name a real key, carry a reason, and still match the rule: an
+		// entry for a key that no longer trips it is stale and hides the next real violation.
+		for (const [key, reason] of COUNT_LABEL_ALLOW) {
+			const value = en[key as keyof typeof en];
+			expect(typeof value, `${key} exists`).toBe('string');
+			expect(reason.length, `${key} states a reason`).toBeGreaterThan(10);
+			expect(COUNT_WORD.test(value as string), `${key} still matches the rule (drop a stale entry)`).toBe(
+				true,
+			);
 		}
 	});
 

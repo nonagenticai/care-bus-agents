@@ -128,9 +128,16 @@ export function reportOf(run: EvalRun, mode: EvalMode): EvalModeReport | undefin
 /** How often the page polls a running run (strata_rag scores it in the background). */
 export const EVAL_POLL_MS = 2000;
 
+/** A plural translator: the live locale's `tp`, injected by tests. */
+export type TranslatePlural = (
+	key: PluralKey,
+	count: number,
+	vars?: Record<string, string | number>,
+) => string;
+
 /** `12 / 40 searches`, or '' when the run reports no progress. */
-export function progressLabel(p: EvalProgress | null | undefined, tr: Translate = t): string {
-	return p ? tr('knowledge.eval.progress', { done: p.done, total: p.total }) : '';
+export function progressLabel(p: EvalProgress | null | undefined, trp: TranslatePlural = tp): string {
+	return p ? trp('knowledge.eval.progress', p.total, { done: p.done }) : '';
 }
 
 /** The run's state as one chip: running (with progress), failed, or its verdict. */

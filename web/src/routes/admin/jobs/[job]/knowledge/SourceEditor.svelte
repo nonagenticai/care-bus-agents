@@ -30,7 +30,7 @@
 	} from '$lib/api/types';
 	import Callout from '$lib/ui/Callout.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import MappingEditor from './MappingEditor.svelte';
 
 	let {
@@ -501,8 +501,7 @@
 		{/if}
 		{#if preview}
 			<p class="muted">
-				{t('knowledge.source.preview', {
-					rows: preview.row_count,
+				{tp('knowledge.source.preview', preview.row_count, {
 					columns: preview.columns.join(', '),
 				})}
 			</p>

@@ -381,7 +381,7 @@
 	{/if}
 	{#if polling}
 		<p class="muted" role="status">
-			{t('knowledge.jobs.polling', { seconds: POLL_MS / 1000 })}
+			{tp('knowledge.jobs.polling', POLL_MS / 1000)}
 		</p>
 	{/if}
 	<FilterInput

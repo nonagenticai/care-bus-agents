@@ -57,11 +57,30 @@ const BDD_MAX_WAIT_MS = Number(env('BDD_MAX_WAIT_MS', String(45 * 60 * 1000)));
 const CLIENT_ID = env('CLIENT_ID', 'care-bus-bundle-minter');
 const CLIENT_SECRET_FILE = env('CLIENT_SECRET_FILE', '/secrets/client-secret');
 const MINT_TENANT = env('MINT_TENANT', '0195f48b-d000-7000-8000-000000000099');
-const MINT_APP = env('MINT_APP', 'strata_rag');
+const MINT_APP = env('MINT_APP', 'strata-rag');
 const MINT_BUNDLE = env('MINT_BUNDLE', 'care-bus');
 const PROOF_ROOT = env('PROOF_ROOT', '/proof/src');
 const WORK_DIR = env('WORK_DIR', '/work');
 const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
+// Every vector becomes a theorem; deleting one weakens the proof silently. The counts are
+// therefore asserted before the prover is called, not merely recorded — a corpus that shrinks
+// fails the Job in seconds. Raising a floor is a deliberate act; lowering one is a finding.
+const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 8 };
+
+/** The corpus counts the floors govern; throws when any falls below its floor. */
+function assertVectorFloors(vectors) {
+  const counts = {
+    strip: vectors.strip?.length ?? 0,
+    newlines: vectors.newlines?.length ?? 0,
+    faq: vectors.faq?.length ?? 0,
+  };
+  for (const [kind, floor] of Object.entries(VECTOR_FLOORS)) {
+    if (counts[kind] < floor) {
+      throw new Error(`the corpus has ${counts[kind]} ${kind} vectors; the approved floor is ${floor}`);
+    }
+  }
+  return counts;
+}
 const KNOWN_DEFECTS_FILE = env('KNOWN_DEFECTS_FILE', 'known-generated-defects.json');
 // The acceptance scenarios allow 120 s for a settled answer; the local models are slow by design
 // (owner, 2026-11-29). Record the time, and gate it at the scenario's own bound — a 45 s gate
@@ -516,16 +535,11 @@ async function leanProof(work) {
 
   const rawVectors = await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8');
   const vectors = JSON.parse(rawVectors);
+  const counts = assertVectorFloors(vectors);
   const model = await readFile(path.join(PROOF_ROOT, 'CareBusModel.lean'), 'utf8');
   const assembled = assembleLean(model, vectors);
   const main = await check('CareBusModel.lean', assembled.source);
-  main.vectors = {
-    file: VECTORS_FILE,
-    sha256: sha256(rawVectors),
-    strip: vectors.strip?.length ?? 0,
-    newlines: vectors.newlines?.length ?? 0,
-    faq: vectors.faq?.length ?? 0,
-  };
+  main.vectors = { file: VECTORS_FILE, sha256: sha256(rawVectors), ...counts };
   main.axioms = axiomReport(main.stdout, MODEL_THEOREMS.concat(assembled.axiomNames));
   // The prover's `valid` treats `sorry` as a warning; the assembled source must not contain one.
   main.sorry_free = !/\b(sorry|admit)\b/.test(assembled.source);
@@ -545,6 +559,19 @@ async function main() {
     schema: 'carebus-proof/2',
     started_at: new Date().toISOString(),
   };
+
+  // The corpus is the proof's input: a weakened one stops the run before any service is called,
+  // so a deleted vector costs seconds and can never be mistaken for a BDD or prover failure.
+  try {
+    assertVectorFloors(JSON.parse(await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8')));
+  } catch (error) {
+    failures.push(error.message);
+    attestation.finished_at = new Date().toISOString();
+    attestation.failures = failures;
+    attestation.verdict = 'FAIL';
+    console.log(`ATTESTATION ${JSON.stringify(attestation)}`);
+    process.exit(1);
+  }
 
   try {
     attestation.lean = await leanProof(WORK_DIR);

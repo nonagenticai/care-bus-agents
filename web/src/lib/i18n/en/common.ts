@@ -107,7 +107,10 @@ export const enCommon = {
 	'ui.not_found.dashboard': 'Go to the dashboard',
 	// Shared UI components: JsonView.
 	'ui.json.copy_failed': 'Copy failed',
-	'ui.json.showing': 'Showing {shown} of {total} characters',
+	'ui.json.showing': {
+		one: 'Showing {shown} of {total} character',
+		other: 'Showing {shown} of {total} characters',
+	},
 	'ui.json.show_all': 'Show all',
 	// Shared UI components: ReconcileStatus.
 	'ui.reconcile.check_again': 'Check again',

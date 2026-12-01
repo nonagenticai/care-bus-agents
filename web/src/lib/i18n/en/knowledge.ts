@@ -66,9 +66,14 @@ export const enKnowledge = {
 	'knowledge.source.mode.sitemap_hint': 'Read the pages a sitemap.xml lists',
 
 	// Sources: validation and outcome messages (sources.ts).
-	'knowledge.source.documents': { one: '{count} document', other: '{count} documents' },
-	'knowledge.source.deleted_with': 'Source deleted with its {documents}.',
-	'knowledge.source.deleted_kept': 'Source deleted. {documents} kept in strata_rag.',
+	'knowledge.source.deleted_with': {
+		one: 'Source deleted with its {count} document.',
+		other: 'Source deleted with its {count} documents.',
+	},
+	'knowledge.source.deleted_kept': {
+		one: 'Source deleted. {count} document kept in strata_rag.',
+		other: 'Source deleted. {count} documents kept in strata_rag.',
+	},
 	'knowledge.source.resync_started': 'Re-sync started.',
 	'knowledge.source.resync_completed': 'Re-sync completed.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -165,7 +170,10 @@ export const enKnowledge = {
 	'knowledge.source.test_truncated': ' · body cut at 256 KB',
 	'knowledge.source.discovered': 'Discovered fields: {fields}',
 	'knowledge.source.no_fields': 'No fields discovered in the sample record.',
-	'knowledge.source.preview': '{rows} rows · columns: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} row · columns: {columns}',
+		other: '{count} rows · columns: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'That looks like a key',
 	'knowledge.source.secret_looks_like_key_body':
 		'Put keys and tokens in the credentials field; these settings are stored in clear.',
@@ -233,7 +241,10 @@ export const enKnowledge = {
 		one: 'Showing the newest {count} job.',
 		other: 'Showing the newest {count} jobs.',
 	},
-	'knowledge.jobs.polling': 'Jobs in progress: this list refreshes every {seconds} seconds.',
+	'knowledge.jobs.polling': {
+		one: 'Jobs in progress: this list refreshes every {count} second.',
+		other: 'Jobs in progress: this list refreshes every {count} seconds.',
+	},
 	'knowledge.jobs.search_label': 'Search ingest jobs',
 	'knowledge.jobs.search_placeholder': 'Search job, source or status',
 	'knowledge.jobs.no_match': 'No ingest jobs match “{search}”.',
@@ -317,7 +328,10 @@ export const enKnowledge = {
 	'knowledge.stores.intro': 'The strata_rag store tree, its documents and a live search preview.',
 	'knowledge.stores.label': 'Stores',
 	'knowledge.stores.tree_empty': 'No stores in strata_rag yet.',
-	'knowledge.stores.chunks_tokens': '{chunks} chunks · {tokens} tokens',
+	// The two size chips are composed by the page, one family per count: a single family cannot
+	// carry two counts, and the values are pre-formatted ("1.2k"), so the form keeps its own name.
+	'knowledge.stores.size_chunks': { one: '{chunks} chunk', other: '{chunks} chunks' },
+	'knowledge.stores.size_tokens': { one: '{tokens} token', other: '{tokens} tokens' },
 	'knowledge.stores.new_name': 'New store name',
 	'knowledge.stores.kind': 'Kind',
 	'knowledge.stores.kind_leaf': 'Leaf (holds documents)',
@@ -345,7 +359,6 @@ export const enKnowledge = {
 	'knowledge.stores.pick': 'Pick a store to see its documents.',
 	'knowledge.stores.router_empty': 'A router holds no documents: it sends a query on to the stores below it.',
 	'knowledge.stores.empty': 'This store has no documents.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} chunks',
 	'knowledge.stores.doc_deleted': 'Document deleted from strata_rag.',
 	'knowledge.stores.load_more_error': 'Could not load more documents: {message}',
 	'knowledge.stores.untitled': 'Untitled document',
@@ -502,7 +515,10 @@ export const enKnowledge = {
 	'knowledge.eval.mode.laya': 'Laya routing',
 	'knowledge.eval.mode.hybrid': 'Hybrid',
 	'knowledge.eval.mode.flat': 'Flat (no routing)',
-	'knowledge.eval.progress': '{done} / {total} searches',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} search',
+		other: '{done} / {count} searches',
+	},
 	'knowledge.eval.rank.miss': 'miss',
 	'knowledge.eval.rank.hit': 'hit #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',

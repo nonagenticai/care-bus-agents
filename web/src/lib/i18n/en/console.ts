@@ -60,7 +60,18 @@ export const enConsole = {
 	'console.trace.all_cases': 'All cases ({count})',
 	'console.trace.note':
 		'Agent status is derived from the events seen here and consumer-group metrics, not reported by the agents.',
-	'console.trace.trimmed': 'Showing the last {shown} events per bus; {hidden} older not shown (',
+	'console.trace.trimmed_shown': {
+		one: 'Showing the last {count} event per bus',
+		other: 'Showing the last {count} events per bus',
+	},
+	// English elides the noun ("50 older not shown"), so its two forms read the same; a locale
+	// whose adjective/noun inflects supplies its own forms. The count is still the family's key.
+	// The " (" that opens the "(open the case …)" parenthetical ends this family, not the template,
+	// so the whole sentence is catalog-composed and a unit test can guard it (e2e is local-only).
+	'console.trace.trimmed_hidden': {
+		one: '{count} older not shown (',
+		other: '{count} older not shown (',
+	},
 	'console.trace.open_case': 'open the case',
 	'console.trace.trimmed_tail': ' for its full trace).',
 
@@ -170,7 +181,12 @@ export const enConsole = {
 		one: 'Next {count} {tool} call: {mode}.',
 		other: 'Next {count} {tool} calls: {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} left',
+	// English "left" is invariant, so both forms read the same; es/fr/he inflect the participle and
+	// a remaining count of 1 is reachable, so the count is the family's key.
+	'console.demo.armed_left': {
+		one: '{mode} × {count} left',
+		other: '{mode} × {count} left',
+	},
 	'console.demo.no_faults': 'No faults armed.',
 	'console.demo.reset.title': 'Reset all demo data',
 	'console.demo.seed': 'Seed',

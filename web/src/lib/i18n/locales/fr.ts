@@ -108,7 +108,11 @@ export const fr: LocaleCatalog = {
 	'ui.not_found.body': 'Aucune page d’administration n’existe à l’adresse {path}.',
 	'ui.not_found.dashboard': 'Aller au tableau de bord',
 	'ui.json.copy_failed': 'Échec de la copie',
-	'ui.json.showing': 'Affichage de {shown} sur {total} caractères',
+	'ui.json.showing': {
+		one: 'Affichage de {shown} sur {total} caractère',
+		many: 'Affichage de {shown} sur {total} caractères',
+		other: 'Affichage de {shown} sur {total} caractères',
+	},
 	'ui.json.show_all': 'Tout afficher',
 	'ui.reconcile.check_again': 'Vérifier à nouveau',
 	'ui.line_chart.view_data': 'Voir les données : {label}',
@@ -916,13 +920,16 @@ export const fr: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Lit les pages listées par un fichier sitemap.xml',
 
 	// Sources : messages de validation et de résultat (sources.ts).
-	'knowledge.source.documents': {
-		one: '{count} document',
-		many: '{count} documents',
-		other: '{count} documents',
+	'knowledge.source.deleted_with': {
+		one: 'Source supprimée avec son {count} document.',
+		many: 'Source supprimée avec ses {count} documents.',
+		other: 'Source supprimée avec ses {count} documents.',
 	},
-	'knowledge.source.deleted_with': 'Source supprimée avec ses {documents}.',
-	'knowledge.source.deleted_kept': 'Source supprimée. Conservation de {documents} dans strata_rag.',
+	'knowledge.source.deleted_kept': {
+		one: 'Source supprimée. {count} document conservé dans strata_rag.',
+		many: 'Source supprimée. {count} documents conservés dans strata_rag.',
+		other: 'Source supprimée. {count} documents conservés dans strata_rag.',
+	},
 	'knowledge.source.resync_started': 'Resynchronisation démarrée.',
 	'knowledge.source.resync_completed': 'Resynchronisation terminée.',
 	'knowledge.source.resync_unsupported': '{label} : {message}',
@@ -1023,7 +1030,11 @@ export const fr: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · corps tronqué à 256 Ko',
 	'knowledge.source.discovered': 'Champs découverts : {fields}',
 	'knowledge.source.no_fields': 'Aucun champ découvert dans l’enregistrement d’exemple.',
-	'knowledge.source.preview': '{rows} lignes · colonnes : {columns}',
+	'knowledge.source.preview': {
+		one: '{count} ligne · colonnes : {columns}',
+		many: '{count} lignes · colonnes : {columns}',
+		other: '{count} lignes · colonnes : {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Cela ressemble à une clé',
 	'knowledge.source.secret_looks_like_key_body':
 		'Placez les clés et jetons dans le champ des identifiants ; ces paramètres sont enregistrés en clair.',
@@ -1104,7 +1115,11 @@ export const fr: LocaleCatalog = {
 		many: 'Affichage des {count} tâches les plus récentes.',
 		other: 'Affichage des {count} tâches les plus récentes.',
 	},
-	'knowledge.jobs.polling': 'Tâches en cours : cette liste s’actualise toutes les {seconds} secondes.',
+	'knowledge.jobs.polling': {
+		one: 'Tâches en cours : cette liste s’actualise toutes les {count} secondes.',
+		many: 'Tâches en cours : cette liste s’actualise toutes les {count} secondes.',
+		other: 'Tâches en cours : cette liste s’actualise toutes les {count} secondes.',
+	},
 	'knowledge.jobs.search_label': 'Rechercher des tâches d’ingestion',
 	'knowledge.jobs.search_placeholder': 'Rechercher une tâche, une source ou un statut',
 	'knowledge.jobs.no_match': 'Aucune tâche d’ingestion ne correspond à « {search} ».',
@@ -1195,7 +1210,16 @@ export const fr: LocaleCatalog = {
 		'L’arborescence des stockages strata_rag, leurs documents et un aperçu de recherche en direct.',
 	'knowledge.stores.label': 'Stockages',
 	'knowledge.stores.tree_empty': 'Aucun stockage dans strata_rag pour l’instant.',
-	'knowledge.stores.chunks_tokens': '{chunks} chunks · {tokens} tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} fragment',
+		many: '{chunks} fragments',
+		other: '{chunks} fragments',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} jeton',
+		many: '{tokens} jetons',
+		other: '{tokens} jetons',
+	},
 	'knowledge.stores.new_name': 'Nom du nouveau stockage',
 	'knowledge.stores.kind': 'Type',
 	'knowledge.stores.kind_leaf': 'Feuille (contient des documents)',
@@ -1225,7 +1249,6 @@ export const fr: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Un routeur ne contient pas de documents : il transmet la requête aux stockages situés en dessous de lui.',
 	'knowledge.stores.empty': 'Ce stockage ne contient aucun document.',
-	'knowledge.stores.doc_counts': '{tokens} tokens · {chunks} chunks',
 	'knowledge.stores.doc_deleted': 'Document supprimé de strata_rag.',
 	'knowledge.stores.load_more_error': 'Impossible de charger plus de documents : {message}',
 	'knowledge.stores.untitled': 'Document sans titre',
@@ -1391,7 +1414,11 @@ export const fr: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Routage Laya',
 	'knowledge.eval.mode.hybrid': 'Hybride',
 	'knowledge.eval.mode.flat': 'À plat (sans routage)',
-	'knowledge.eval.progress': '{done} / {total} recherches',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} recherche',
+		many: '{done} / {count} recherches',
+		other: '{done} / {count} recherches',
+	},
 	'knowledge.eval.rank.miss': 'introuvable',
 	'knowledge.eval.rank.hit': 'trouvé #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2718,8 +2745,16 @@ export const fr: LocaleCatalog = {
 	'console.trace.all_cases': 'Tous les cas ({count})',
 	'console.trace.note':
 		'L’état des agents est déduit des événements observés ici et des métriques des groupes de consommateurs, et non déclaré par les agents.',
-	'console.trace.trimmed':
-		'Affichage des {shown} derniers événements par bus ; {hidden} plus anciens ne sont pas affichés (',
+	'console.trace.trimmed_shown': {
+		one: 'Affichage du {count} dernier événement par bus',
+		many: 'Affichage des {count} derniers événements par bus',
+		other: 'Affichage des {count} derniers événements par bus',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} plus ancien n’est pas affiché (',
+		many: '{count} plus anciens ne sont pas affichés (',
+		other: '{count} plus anciens ne sont pas affichés (',
+	},
 	'console.trace.open_case': 'ouvrir le cas',
 	'console.trace.trimmed_tail': ' pour voir sa trace complète).',
 
@@ -2836,7 +2871,11 @@ export const fr: LocaleCatalog = {
 		many: 'Prochains appels à {tool} ({count}) : {mode}.',
 		other: 'Prochains appels à {tool} ({count}) : {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} restants',
+	'console.demo.armed_left': {
+		one: '{mode} × {count} restant',
+		many: '{mode} × {count} restants',
+		other: '{mode} × {count} restants',
+	},
 	'console.demo.no_faults': 'Aucune panne armée.',
 	'console.demo.reset.title': 'Réinitialiser toutes les données de démo',
 	'console.demo.seed': 'Graine',

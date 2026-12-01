@@ -107,7 +107,10 @@ export const de: LocaleCatalog = {
 	'ui.not_found.body': 'Unter {path} gibt es keine Admin-Seite.',
 	'ui.not_found.dashboard': 'Zum Dashboard',
 	'ui.json.copy_failed': 'Kopieren fehlgeschlagen',
-	'ui.json.showing': 'Angezeigt: {shown} von {total} Zeichen',
+	'ui.json.showing': {
+		one: 'Angezeigt: {shown} von {total} Zeichen',
+		other: 'Angezeigt: {shown} von {total} Zeichen',
+	},
 	'ui.json.show_all': 'Alle anzeigen',
 	'ui.reconcile.check_again': 'Erneut prüfen',
 	'ui.line_chart.view_data': 'Daten anzeigen: {label}',
@@ -896,9 +899,14 @@ export const de: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Liest die Seiten, die eine sitemap.xml auflistet',
 
 	// Quellen: Validierungs- und Ergebnismeldungen (sources.ts).
-	'knowledge.source.documents': { one: '{count} Dokument', other: '{count} Dokumente' },
-	'knowledge.source.deleted_with': 'Quelle samt ihren Dokumenten gelöscht ({documents}).',
-	'knowledge.source.deleted_kept': 'Quelle gelöscht. {documents} in strata_rag behalten.',
+	'knowledge.source.deleted_with': {
+		one: 'Quelle samt ihrem {count} Dokument gelöscht.',
+		other: 'Quelle samt ihren {count} Dokumenten gelöscht.',
+	},
+	'knowledge.source.deleted_kept': {
+		one: 'Quelle gelöscht. {count} Dokument in strata_rag behalten.',
+		other: 'Quelle gelöscht. {count} Dokumente in strata_rag behalten.',
+	},
 	'knowledge.source.resync_started': 'Erneute Synchronisierung gestartet.',
 	'knowledge.source.resync_completed': 'Erneute Synchronisierung abgeschlossen.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -999,7 +1007,10 @@ export const de: LocaleCatalog = {
 	'knowledge.source.test_truncated': ' · Antworttext bei 256 KB gekürzt',
 	'knowledge.source.discovered': 'Erkannte Felder: {fields}',
 	'knowledge.source.no_fields': 'Im Beispieldatensatz wurden keine Felder erkannt.',
-	'knowledge.source.preview': '{rows} Zeilen · Spalten: {columns}',
+	'knowledge.source.preview': {
+		one: '{count} Zeile · Spalten: {columns}',
+		other: '{count} Zeilen · Spalten: {columns}',
+	},
 	'knowledge.source.secret_looks_like_key_title': 'Das sieht nach einem Schlüssel aus',
 	'knowledge.source.secret_looks_like_key_body':
 		'Legen Sie Schlüssel und Tokens in das Feld „Anmeldedaten“; diese Einstellungen werden im Klartext gespeichert.',
@@ -1073,7 +1084,10 @@ export const de: LocaleCatalog = {
 		one: 'Angezeigt wird der neueste {count} Job.',
 		other: 'Angezeigt werden die neuesten {count} Jobs.',
 	},
-	'knowledge.jobs.polling': 'Laufende Jobs: Diese Liste wird alle {seconds} Sekunden aktualisiert.',
+	'knowledge.jobs.polling': {
+		one: 'Laufende Jobs: Diese Liste wird alle {count} Sekunde aktualisiert.',
+		other: 'Laufende Jobs: Diese Liste wird alle {count} Sekunden aktualisiert.',
+	},
 	'knowledge.jobs.search_label': 'Ingest-Jobs durchsuchen',
 	'knowledge.jobs.search_placeholder': 'Job, Quelle oder Status suchen',
 	'knowledge.jobs.no_match': 'Keine Ingest-Jobs entsprechen „{search}“.',
@@ -1159,7 +1173,14 @@ export const de: LocaleCatalog = {
 	'knowledge.stores.intro': 'Der Speicherbaum von strata_rag, seine Dokumente und eine Live-Suchvorschau.',
 	'knowledge.stores.label': 'Speicher',
 	'knowledge.stores.tree_empty': 'Noch keine Speicher in strata_rag.',
-	'knowledge.stores.chunks_tokens': '{chunks} Chunks · {tokens} Tokens',
+	'knowledge.stores.size_chunks': {
+		one: '{chunks} Chunk',
+		other: '{chunks} Chunks',
+	},
+	'knowledge.stores.size_tokens': {
+		one: '{tokens} Token',
+		other: '{tokens} Tokens',
+	},
 	'knowledge.stores.new_name': 'Name des neuen Speichers',
 	'knowledge.stores.kind': 'Art',
 	'knowledge.stores.kind_leaf': 'Blatt (enthält Dokumente)',
@@ -1190,7 +1211,6 @@ export const de: LocaleCatalog = {
 	'knowledge.stores.router_empty':
 		'Ein Router enthält keine Dokumente: Er leitet Abfragen an die darunterliegenden Speicher weiter.',
 	'knowledge.stores.empty': 'Dieser Speicher enthält keine Dokumente.',
-	'knowledge.stores.doc_counts': '{tokens} Tokens · {chunks} Chunks',
 	'knowledge.stores.doc_deleted': 'Dokument aus strata_rag gelöscht.',
 	'knowledge.stores.load_more_error': 'Weitere Dokumente konnten nicht geladen werden: {message}',
 	'knowledge.stores.untitled': 'Dokument ohne Titel',
@@ -1353,7 +1373,10 @@ export const de: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Laya-Routing',
 	'knowledge.eval.mode.hybrid': 'Hybrid',
 	'knowledge.eval.mode.flat': 'Flach (kein Routing)',
-	'knowledge.eval.progress': '{done} / {total} Suchen',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} Suche',
+		other: '{done} / {count} Suchen',
+	},
 	'knowledge.eval.rank.miss': 'Kein Treffer',
 	'knowledge.eval.rank.hit': 'Treffer #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2656,8 +2679,14 @@ export const de: LocaleCatalog = {
 	'console.trace.all_cases': 'Alle Fälle ({count})',
 	'console.trace.note':
 		'Der Agentenstatus wird aus den hier sichtbaren Ereignissen und den Consumer-Group-Metriken abgeleitet, nicht von den Agenten gemeldet.',
-	'console.trace.trimmed':
-		'Angezeigt werden die letzten {shown} Ereignisse je Bus; {hidden} ältere werden nicht angezeigt (',
+	'console.trace.trimmed_shown': {
+		one: 'Angezeigt wird das letzte {count} Ereignis je Bus',
+		other: 'Angezeigt werden die letzten {count} Ereignisse je Bus',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} älteres Ereignis wird nicht angezeigt (',
+		other: '{count} ältere Ereignisse werden nicht angezeigt (',
+	},
 	'console.trace.open_case': 'den Fall öffnen',
 	'console.trace.trimmed_tail': ' für den vollständigen Trace).',
 
@@ -2772,7 +2801,10 @@ export const de: LocaleCatalog = {
 		one: 'Nächster Aufruf von {tool}: {count} × {mode}.',
 		other: 'Nächste Aufrufe von {tool}: {count} × {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} übrig',
+	'console.demo.armed_left': {
+		one: '{mode} × {count} übrig',
+		other: '{mode} × {count} übrig',
+	},
 	'console.demo.no_faults': 'Keine Fehler scharfgeschaltet.',
 	'console.demo.reset.title': 'Alle Demo-Daten zurücksetzen',
 	'console.demo.seed': 'Seed',
