@@ -30,12 +30,16 @@ describe('i18n plurals delivery item', () => {
 		expect(text).toMatch(/^Feature: Counts and language names follow the tenant's language$/m);
 		const list = scenarios(text);
 		expect(list.map((s) => s.tag).sort()).toEqual([
+			'i18n-plurals::all-locales',
 			'i18n-plurals::catalog',
+			'i18n-plurals::embedded-count',
 			'i18n-plurals::english-default',
 			'i18n-plurals::language-names',
 			'i18n-plurals::live',
 			'i18n-plurals::no-hacks',
+			'i18n-plurals::rule-general',
 			'i18n-plurals::selection',
+			'i18n-plurals::two-counts',
 		]);
 		for (const s of list) expect(s.steps[0]).toMatch(/^Given /);
 		for (const s of list) expect(s.steps.some((x) => /^Then /.test(x))).toBe(true);

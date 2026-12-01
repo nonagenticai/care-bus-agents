@@ -177,7 +177,12 @@ export const pl: LocaleCatalog = {
 	'ui.not_found.body': 'Nie istnieje strona administracyjna pod adresem {path}.',
 	'ui.not_found.dashboard': 'Przejdź do pulpitu',
 	'ui.json.copy_failed': 'Kopiowanie nie powiodło się',
-	'ui.json.showing': 'Pokazano {shown} z {total} znaków',
+	'ui.json.showing': {
+		one: 'Pokazano {shown} z {total} znaku',
+		few: 'Pokazano {shown} z {total} znaków',
+		many: 'Pokazano {shown} z {total} znaków',
+		other: 'Pokazano {shown} z {total} znaku',
+	},
 	'ui.json.show_all': 'Pokaż wszystko',
 	'ui.reconcile.check_again': 'Sprawdź ponownie',
 	'ui.line_chart.view_data': 'Pokaż dane: {label}',
@@ -913,14 +918,18 @@ export const pl: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Odczytuje strony wymienione w sitemap.xml',
 
 	// Źródła: komunikaty walidacji i wyników (sources.ts).
-	'knowledge.source.documents': {
-		one: '{count} dokument',
-		few: '{count} dokumenty',
-		many: '{count} dokumentów',
-		other: '{count} dokumentu',
+	'knowledge.source.deleted_with': {
+		one: 'Źródło usunięto wraz z jego {count} dokumentem.',
+		few: 'Źródło usunięto wraz z jego {count} dokumentami.',
+		many: 'Źródło usunięto wraz z jego {count} dokumentami.',
+		other: 'Źródło usunięto wraz z jego {count} dokumentu.',
 	},
-	'knowledge.source.deleted_with': 'Źródło usunięto wraz z dokumentami ({documents}).',
-	'knowledge.source.deleted_kept': 'Źródło usunięto. W strata_rag zachowano: {documents}.',
+	'knowledge.source.deleted_kept': {
+		one: 'Źródło usunięto. W strata_rag zachowano {count} dokument.',
+		few: 'Źródło usunięto. W strata_rag zachowano {count} dokumenty.',
+		many: 'Źródło usunięto. W strata_rag zachowano {count} dokumentów.',
+		other: 'Źródło usunięto. W strata_rag zachowano {count} dokumentu.',
+	},
 	'knowledge.source.resync_started': 'Rozpoczęto ponowną synchronizację.',
 	'knowledge.source.resync_completed': 'Ponowna synchronizacja zakończona.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1392,7 +1401,12 @@ export const pl: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Routing Laya',
 	'knowledge.eval.mode.hybrid': 'Hybrydowy',
 	'knowledge.eval.mode.flat': 'Płaski (bez routingu)',
-	'knowledge.eval.progress': '{done} / {total} wyszukiwań',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} wyszukiwanie',
+		few: '{done} / {count} wyszukiwania',
+		many: '{done} / {count} wyszukiwań',
+		other: '{done} / {count} wyszukiwania',
+	},
 	'knowledge.eval.rank.miss': 'brak',
 	'knowledge.eval.rank.hit': 'trafienie #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2708,8 +2722,18 @@ export const pl: LocaleCatalog = {
 	'console.trace.all_cases': 'Wszystkie sprawy ({count})',
 	'console.trace.note':
 		'Status agentów jest wnioskowany ze zdarzeń widocznych tutaj i metryk grup konsumentów, a nie zgłaszany przez samych agentów.',
-	'console.trace.trimmed':
-		'Pokazywane są ostatnie {shown} zdarzeń na magistralę; starszych ({hidden}) nie pokazano (',
+	'console.trace.trimmed_shown': {
+		one: 'Pokazywane jest ostatnie {count} zdarzenie na magistralę',
+		few: 'Pokazywane są ostatnie {count} zdarzenia na magistralę',
+		many: 'Pokazywane jest ostatnie {count} zdarzeń na magistralę',
+		other: 'Pokazywane jest ostatnie {count} zdarzenia na magistralę',
+	},
+	'console.trace.trimmed_hidden': {
+		one: 'starszego ({count}) nie pokazano',
+		few: 'starszych ({count}) nie pokazano',
+		many: 'starszych ({count}) nie pokazano',
+		other: 'starszych ({count}) nie pokazano',
+	},
 	'console.trace.open_case': 'otwórz sprawę',
 	'console.trace.trimmed_tail': ', aby zobaczyć pełny ślad).',
 	'console.activity.aria': 'Aktywność sprawy',

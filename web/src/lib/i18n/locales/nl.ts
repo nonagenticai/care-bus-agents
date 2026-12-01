@@ -106,7 +106,10 @@ export const nl: LocaleCatalog = {
 	'ui.not_found.dashboard': 'Naar het dashboard',
 	// Gedeelde UI-componenten: JsonView.
 	'ui.json.copy_failed': 'Kopiëren mislukt',
-	'ui.json.showing': 'Weergegeven: {shown} van {total} tekens',
+	'ui.json.showing': {
+		one: 'Weergegeven: {shown} van {total} teken',
+		other: 'Weergegeven: {shown} van {total} tekens',
+	},
 	'ui.json.show_all': 'Alles tonen',
 	// Gedeelde UI-componenten: ReconcileStatus.
 	'ui.reconcile.check_again': 'Opnieuw controleren',
@@ -897,9 +900,14 @@ export const nl: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Lees de pagina’s die een sitemap.xml vermeldt',
 
 	// Bronnen: validatie- en uitkomstmeldingen (sources.ts)
-	'knowledge.source.documents': { one: '{count} document', other: '{count} documenten' },
-	'knowledge.source.deleted_with': 'Bron verwijderd, inclusief {documents}.',
-	'knowledge.source.deleted_kept': 'Bron verwijderd. {documents} behouden in strata_rag.',
+	'knowledge.source.deleted_with': {
+		one: 'Bron verwijderd, inclusief {count} document.',
+		other: 'Bron verwijderd, inclusief {count} documenten.',
+	},
+	'knowledge.source.deleted_kept': {
+		one: 'Bron verwijderd. {count} document behouden in strata_rag.',
+		other: 'Bron verwijderd. {count} documenten behouden in strata_rag.',
+	},
 	'knowledge.source.resync_started': 'Hersynchronisatie gestart.',
 	'knowledge.source.resync_completed': 'Hersynchronisatie voltooid.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1349,7 +1357,10 @@ export const nl: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Laya-routing',
 	'knowledge.eval.mode.hybrid': 'Hybride',
 	'knowledge.eval.mode.flat': 'Vlak (geen routing)',
-	'knowledge.eval.progress': '{done} / {total} zoekopdrachten',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} zoekopdracht',
+		other: '{done} / {count} zoekopdrachten',
+	},
 	'knowledge.eval.rank.miss': 'mis',
 	'knowledge.eval.rank.hit': 'treffer #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2625,8 +2636,14 @@ export const nl: LocaleCatalog = {
 	'console.trace.all_cases': 'Alle zaken ({count})',
 	'console.trace.note':
 		'Agentstatus wordt afgeleid uit de hier zichtbare gebeurtenissen en de statistieken van de consumergroepen, niet door de agenten gemeld.',
-	'console.trace.trimmed':
-		'De laatste {shown} gebeurtenissen per bus worden getoond; {hidden} oudere worden niet getoond (',
+	'console.trace.trimmed_shown': {
+		one: 'De laatste {count} gebeurtenis per bus wordt getoond',
+		other: 'De laatste {count} gebeurtenissen per bus worden getoond',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} oudere gebeurtenis wordt niet getoond',
+		other: '{count} oudere gebeurtenissen worden niet getoond',
+	},
 	'console.trace.open_case': 'de zaak openen',
 	'console.trace.trimmed_tail': ' voor de volledige trace).',
 

@@ -99,7 +99,11 @@ export const es: LocaleCatalog = {
 	'ui.not_found.body': 'No hay ninguna página de administración en {path}.',
 	'ui.not_found.dashboard': 'Ir al panel',
 	'ui.json.copy_failed': 'No se pudo copiar',
-	'ui.json.showing': 'Mostrando {shown} de {total} caracteres',
+	'ui.json.showing': {
+		one: 'Mostrando {shown} de {total} carácter',
+		many: 'Mostrando {shown} de {total} caracteres',
+		other: 'Mostrando {shown} de {total} caracteres',
+	},
 	'ui.json.show_all': 'Mostrar todo',
 	'ui.reconcile.check_again': 'Comprobar de nuevo',
 	'ui.line_chart.view_data': 'Ver datos: {label}',
@@ -910,13 +914,16 @@ export const es: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Lee las páginas que enumera un sitemap.xml',
 
 	// Fuentes: validación y mensajes de resultado (sources.ts).
-	'knowledge.source.documents': {
-		one: '{count} documento',
-		many: '{count} documentos',
-		other: '{count} documentos',
+	'knowledge.source.deleted_with': {
+		one: 'Fuente eliminada junto con su {count} documento.',
+		many: 'Fuente eliminada junto con sus {count} documentos.',
+		other: 'Fuente eliminada junto con sus {count} documentos.',
 	},
-	'knowledge.source.deleted_with': 'Fuente eliminada junto con {documents}.',
-	'knowledge.source.deleted_kept': 'Fuente eliminada. Se conserva en strata_rag lo siguiente: {documents}.',
+	'knowledge.source.deleted_kept': {
+		one: 'Fuente eliminada. Se conserva {count} documento en strata_rag.',
+		many: 'Fuente eliminada. Se conservan {count} documentos en strata_rag.',
+		other: 'Fuente eliminada. Se conservan {count} documentos en strata_rag.',
+	},
 	'knowledge.source.resync_started': 'Resincronización iniciada.',
 	'knowledge.source.resync_completed': 'Resincronización completada.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1378,7 +1385,11 @@ export const es: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Enrutamiento Laya',
 	'knowledge.eval.mode.hybrid': 'Híbrido',
 	'knowledge.eval.mode.flat': 'Plano (sin enrutamiento)',
-	'knowledge.eval.progress': '{done} / {total} búsquedas',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} búsqueda',
+		many: '{done} / {count} búsquedas',
+		other: '{done} / {count} búsquedas',
+	},
 	'knowledge.eval.rank.miss': 'sin acierto',
 	'knowledge.eval.rank.hit': 'acierto #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2701,8 +2712,16 @@ export const es: LocaleCatalog = {
 	'console.trace.all_cases': 'Todos los casos ({count})',
 	'console.trace.note':
 		'El estado de los agentes se deduce de los eventos vistos aquí y de las métricas de los grupos de consumidores, no lo notifican los propios agentes.',
-	'console.trace.trimmed':
-		'Se muestran los últimos {shown} eventos por bus; {hidden} anteriores no se muestran (',
+	'console.trace.trimmed_shown': {
+		one: 'Se muestra el último {count} evento por bus',
+		many: 'Se muestran los últimos {count} eventos por bus',
+		other: 'Se muestran los últimos {count} eventos por bus',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} anterior no se muestra',
+		many: '{count} anteriores no se muestran',
+		other: '{count} anteriores no se muestran',
+	},
 	'console.trace.open_case': 'abrir el caso',
 	'console.trace.trimmed_tail': ' para ver su traza completa).',
 

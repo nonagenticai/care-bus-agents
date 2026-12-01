@@ -60,7 +60,14 @@ export const enConsole = {
 	'console.trace.all_cases': 'All cases ({count})',
 	'console.trace.note':
 		'Agent status is derived from the events seen here and consumer-group metrics, not reported by the agents.',
-	'console.trace.trimmed': 'Showing the last {shown} events per bus; {hidden} older not shown (',
+	'console.trace.trimmed_shown': {
+		one: 'Showing the last {count} event per bus',
+		other: 'Showing the last {count} events per bus',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} older event not shown',
+		other: '{count} older events not shown',
+	},
 	'console.trace.open_case': 'open the case',
 	'console.trace.trimmed_tail': ' for its full trace).',
 

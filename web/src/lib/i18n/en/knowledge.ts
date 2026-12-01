@@ -66,9 +66,14 @@ export const enKnowledge = {
 	'knowledge.source.mode.sitemap_hint': 'Read the pages a sitemap.xml lists',
 
 	// Sources: validation and outcome messages (sources.ts).
-	'knowledge.source.documents': { one: '{count} document', other: '{count} documents' },
-	'knowledge.source.deleted_with': 'Source deleted with its {documents}.',
-	'knowledge.source.deleted_kept': 'Source deleted. {documents} kept in strata_rag.',
+	'knowledge.source.deleted_with': {
+		one: 'Source deleted with its {count} document.',
+		other: 'Source deleted with its {count} documents.',
+	},
+	'knowledge.source.deleted_kept': {
+		one: 'Source deleted. {count} document kept in strata_rag.',
+		other: 'Source deleted. {count} documents kept in strata_rag.',
+	},
 	'knowledge.source.resync_started': 'Re-sync started.',
 	'knowledge.source.resync_completed': 'Re-sync completed.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -502,7 +507,10 @@ export const enKnowledge = {
 	'knowledge.eval.mode.laya': 'Laya routing',
 	'knowledge.eval.mode.hybrid': 'Hybrid',
 	'knowledge.eval.mode.flat': 'Flat (no routing)',
-	'knowledge.eval.progress': '{done} / {total} searches',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} search',
+		other: '{done} / {count} searches',
+	},
 	'knowledge.eval.rank.miss': 'miss',
 	'knowledge.eval.rank.hit': 'hit #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',

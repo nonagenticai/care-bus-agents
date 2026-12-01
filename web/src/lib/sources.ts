@@ -231,10 +231,11 @@ export const headerNameOk = (h: string) =>
 	!FORBIDDEN_HEADERS.includes(h.toLowerCase());
 
 export function deleteMessage(r: SourceDeleted): string {
-	const n = (c: number) => tp('knowledge.source.documents', c);
+	// The count is the family's own `{count}`: embedding a pre-rendered "3 documents" phrase
+	// would freeze English word order into every locale.
 	return r.purged
-		? t('knowledge.source.deleted_with', { documents: n(r.documents_deleted) })
-		: t('knowledge.source.deleted_kept', { documents: n(r.documents_kept) });
+		? tp('knowledge.source.deleted_with', r.documents_deleted)
+		: tp('knowledge.source.deleted_kept', r.documents_kept);
 }
 
 export function draftErrors(d: SourceDraft): string[] {

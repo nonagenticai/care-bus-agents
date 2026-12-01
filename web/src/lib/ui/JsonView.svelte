@@ -21,7 +21,7 @@
 </script>
 
 <script lang="ts">
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 
 	let { value, cap = JSON_CAP }: { value: unknown; cap?: number } = $props();
 	let showAll = $state(false);
@@ -55,7 +55,7 @@
 	{#if truncated}
 		<div class="json-tools">
 			<span>
-				{t('ui.json.showing', {
+				{tp('ui.json.showing', text.length, {
 					shown: cap.toLocaleString('en'),
 					total: text.length.toLocaleString('en'),
 				})}

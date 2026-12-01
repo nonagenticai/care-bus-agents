@@ -179,7 +179,11 @@ export const he: LocaleCatalog = {
 	'ui.not_found.body': 'אין דף ניהול בכתובת {path}.',
 	'ui.not_found.dashboard': 'מעבר ללוח הבקרה',
 	'ui.json.copy_failed': 'ההעתקה נכשלה',
-	'ui.json.showing': 'מוצגים {shown} מתוך {total} תווים',
+	'ui.json.showing': {
+		one: 'מוצג {shown} מתוך {total} תו',
+		two: 'מוצגים {shown} מתוך {total} תווים',
+		other: 'מוצגים {shown} מתוך {total} תווים',
+	},
 	'ui.json.show_all': 'הצג הכול',
 	'ui.reconcile.check_again': 'בדוק שוב',
 	'ui.line_chart.view_data': 'הצג נתונים: {label}',
@@ -867,13 +871,16 @@ export const he: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'קריאת העמודים שמפת sitemap.xml מפרטת',
 
 	// מקורות: הודעות ולידציה ותוצאה (sources.ts)
-	'knowledge.source.documents': {
-		one: '{count} מסמך',
-		two: '{count} מסמכים',
-		other: '{count} מסמכים',
+	'knowledge.source.deleted_with': {
+		one: 'המקור נמחק יחד עם {count} מסמך שלו.',
+		two: 'המקור נמחק יחד עם {count} מסמכים שלו.',
+		other: 'המקור נמחק יחד עם {count} מסמכים שלו.',
 	},
-	'knowledge.source.deleted_with': 'המקור נמחק יחד עם {documents} שלו.',
-	'knowledge.source.deleted_kept': 'המקור נמחק. {documents} נשמרו ב-strata_rag.',
+	'knowledge.source.deleted_kept': {
+		one: 'המקור נמחק. {count} מסמך נשמר ב-strata_rag.',
+		two: 'המקור נמחק. {count} מסמכים נשמרו ב-strata_rag.',
+		other: 'המקור נמחק. {count} מסמכים נשמרו ב-strata_rag.',
+	},
 	'knowledge.source.resync_started': 'סנכרון מחדש החל.',
 	'knowledge.source.resync_completed': 'הסנכרון מחדש הושלם.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1316,7 +1323,11 @@ export const he: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'ניתוב Laya',
 	'knowledge.eval.mode.hybrid': 'היברידי',
 	'knowledge.eval.mode.flat': 'שטוח (ללא ניתוב)',
-	'knowledge.eval.progress': '{done} / {total} חיפושים',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} חיפוש',
+		two: '{done} / {count} חיפושים',
+		other: '{done} / {count} חיפושים',
+	},
 	'knowledge.eval.rank.miss': 'החמצה',
 	'knowledge.eval.rank.hit': 'פגיעה #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2552,7 +2563,16 @@ export const he: LocaleCatalog = {
 	'console.trace.all_cases': 'כל המקרים ({count})',
 	'console.trace.note':
 		'סטטוס הסוכנים נגזר מהאירועים הנראים כאן וממדדי קבוצות צרכנים, ולא מדיווח של הסוכנים.',
-	'console.trace.trimmed': 'מוצגים {shown} האירועים האחרונים בכל אפיק; {hidden} ישנים יותר אינם מוצגים (',
+	'console.trace.trimmed_shown': {
+		one: 'מוצג {count} האירוע האחרון בכל אפיק',
+		two: 'מוצגים {count} האירועים האחרונים בכל אפיק',
+		other: 'מוצגים {count} האירועים האחרונים בכל אפיק',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} ישן יותר אינו מוצג',
+		two: '{count} ישנים יותר אינם מוצגים',
+		other: '{count} ישנים יותר אינם מוצגים',
+	},
 	'console.trace.open_case': 'פתח את המקרה',
 	'console.trace.trimmed_tail': ' כדי לראות את המעקב המלא).',
 	'console.activity.aria': 'פעילות המקרה',

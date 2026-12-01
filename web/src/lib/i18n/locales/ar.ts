@@ -188,7 +188,14 @@ export const ar: LocaleCatalog = {
 	'ui.not_found.dashboard': 'الانتقال إلى لوحة المعلومات',
 	// Shared UI components: JsonView.
 	'ui.json.copy_failed': 'فشل النسخ',
-	'ui.json.showing': 'يُعرض {shown} من {total} حرفًا',
+	'ui.json.showing': {
+		zero: 'يُعرض {shown} من {total} حرف',
+		one: 'يُعرض {shown} من {total} حرف',
+		two: 'يُعرض {shown} من {total} حرف',
+		few: 'يُعرض {shown} من {total} أحرف',
+		many: 'يُعرض {shown} من {total} حرفًا',
+		other: 'يُعرض {shown} من {total} حرف',
+	},
 	'ui.json.show_all': 'إظهار الكل',
 	// Shared UI components: ReconcileStatus.
 	'ui.reconcile.check_again': 'إعادة التحقق',
@@ -918,16 +925,22 @@ export const ar: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'اقرأ الصفحات التي تسردها خريطة sitemap.xml',
 
 	// Sources: validation and outcome messages (sources.ts).
-	'knowledge.source.documents': {
-		zero: '{count} مستند',
-		one: '{count} مستند واحد',
-		two: '{count} مستندان',
-		few: '{count} مستندات',
-		many: '{count} مستندًا',
-		other: '{count} مستند',
+	'knowledge.source.deleted_with': {
+		zero: 'حُذف المصدر مع {count} مستند.',
+		one: 'حُذف المصدر مع {count} مستند واحد.',
+		two: 'حُذف المصدر مع {count} مستندين.',
+		few: 'حُذف المصدر مع {count} مستندات.',
+		many: 'حُذف المصدر مع {count} مستندًا.',
+		other: 'حُذف المصدر مع {count} مستند.',
 	},
-	'knowledge.source.deleted_with': 'حُذف المصدر مع {documents}.',
-	'knowledge.source.deleted_kept': 'حُذف المصدر، مع بقاء {documents} في strata_rag.',
+	'knowledge.source.deleted_kept': {
+		zero: 'حُذف المصدر، مع بقاء {count} مستند في strata_rag.',
+		one: 'حُذف المصدر، مع بقاء {count} مستند واحد في strata_rag.',
+		two: 'حُذف المصدر، مع بقاء {count} مستندان في strata_rag.',
+		few: 'حُذف المصدر، مع بقاء {count} مستندات في strata_rag.',
+		many: 'حُذف المصدر، مع بقاء {count} مستندًا في strata_rag.',
+		other: 'حُذف المصدر، مع بقاء {count} مستند في strata_rag.',
+	},
 	'knowledge.source.resync_started': 'بدأت إعادة المزامنة.',
 	'knowledge.source.resync_completed': 'اكتملت إعادة المزامنة.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1406,7 +1419,14 @@ export const ar: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'توجيه Laya',
 	'knowledge.eval.mode.hybrid': 'مختلط',
 	'knowledge.eval.mode.flat': 'مسطّح (بلا توجيه)',
-	'knowledge.eval.progress': '{done} / {total} من عمليات البحث',
+	'knowledge.eval.progress': {
+		zero: '{done} / {count} عملية بحث',
+		one: '{done} / {count} عملية بحث',
+		two: '{done} / {count} عمليتا بحث',
+		few: '{done} / {count} عمليات بحث',
+		many: '{done} / {count} عملية بحث',
+		other: '{done} / {count} عملية بحث',
+	},
 	'knowledge.eval.rank.miss': 'دون إصابة',
 	'knowledge.eval.rank.hit': 'إصابة #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2720,7 +2740,22 @@ export const ar: LocaleCatalog = {
 	'console.trace.all_cases': 'كل الحالات ({count})',
 	'console.trace.note':
 		'تُستنتج حالة الوكلاء من الأحداث الظاهرة هنا ومقاييس مجموعات المستهلكين، ولا يبلّغ بها الوكلاء أنفسهم.',
-	'console.trace.trimmed': 'يُعرض آخر {shown} حدثًا لكل ناقل؛ ولا تُعرض {hidden} من الأحداث الأقدم (',
+	'console.trace.trimmed_shown': {
+		zero: 'يُعرض آخر {count} حدث لكل ناقل',
+		one: 'يُعرض آخر {count} حدث لكل ناقل',
+		two: 'يُعرض آخر {count} حدث لكل ناقل',
+		few: 'تُعرض آخر {count} أحداث لكل ناقل',
+		many: 'يُعرض آخر {count} حدثًا لكل ناقل',
+		other: 'يُعرض آخر {count} حدث لكل ناقل',
+	},
+	'console.trace.trimmed_hidden': {
+		zero: 'و{count} من الأحداث الأقدم لا تُعرض',
+		one: 'و{count} من الأحداث الأقدم لا تُعرض',
+		two: 'و{count} من الأحداث الأقدم لا تُعرض',
+		few: 'و{count} من الأحداث الأقدم لا تُعرض',
+		many: 'و{count} من الأحداث الأقدم لا تُعرض',
+		other: 'و{count} من الأحداث الأقدم لا تُعرض',
+	},
 	'console.trace.open_case': 'افتح الحالة',
 	'console.trace.trimmed_tail': ' لعرض أثرها الكامل).',
 

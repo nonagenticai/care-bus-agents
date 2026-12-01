@@ -1,0 +1,115 @@
+//! The proof's repo-side contract: every proof scenario carries an `@verify` tag and a `# Verify:`
+//! path that exists, the corpus meets its approved floors, and the runner's default app key
+//! matches the Job's. `proof/run.mjs` enforces the same floors at run time; this test catches the
+//! drift at PR time, before anything is deployed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The repo root: `crates/carebus/` is two levels below it.
+fn repo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(rel: &str) -> String {
+    let path = repo().join(rel);
+    fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+}
+
+/// One scenario: the `@verify` tag that precedes it and the `# Verify:` line inside it.
+struct Scenario {
+    tag: Option<String>,
+    verify: Option<String>,
+}
+
+/// The scenarios of a feature document, in order.
+fn scenarios(feature: &str) -> Vec<Scenario> {
+    let mut out = Vec::new();
+    let mut tag: Option<String> = None;
+    let mut current: Option<Scenario> = None;
+    for raw in feature.lines() {
+        let line = raw.trim();
+        if let Some(t) = line.strip_prefix("@verify=") {
+            tag = Some(t.trim().to_string());
+        } else if line.starts_with("Scenario:") {
+            if let Some(done) = current.take() {
+                out.push(done);
+            }
+            current = Some(Scenario {
+                tag: tag.take(),
+                verify: None,
+            });
+        } else if let Some(v) = line.strip_prefix("# Verify:") {
+            if let Some(c) = current.as_mut() {
+                c.verify = Some(v.trim().to_string());
+            }
+        }
+    }
+    if let Some(done) = current {
+        out.push(done);
+    }
+    out
+}
+
+#[test]
+fn every_proof_scenario_carries_a_verify_tag_and_a_live_verify_path() {
+    for file in [
+        "proof/features/website-chat.feature",
+        "proof/features/proof-integrity.feature",
+    ] {
+        let text = read(file);
+        let list = scenarios(&text);
+        assert!(!list.is_empty(), "{file} carries no scenarios");
+        for s in list {
+            let tag = s
+                .tag
+                .unwrap_or_else(|| panic!("{file}: a scenario has no @verify tag"));
+            let verify = s
+                .verify
+                .unwrap_or_else(|| panic!("{file}: {tag} has no `# Verify:` line"));
+            let path = verify
+                .split([' ', '('])
+                .next()
+                .expect("a Verify line names a path");
+            assert!(
+                repo().join(path).exists(),
+                "{tag}: the Verify path {path} does not exist"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_corpus_meets_its_approved_floors() {
+    let raw = read("proof/vectors/carebus-vectors.json");
+    let vectors: serde_json::Value = serde_json::from_str(&raw).expect("the corpus parses as JSON");
+    for (kind, floor) in [("strip", 24), ("newlines", 8), ("faq", 8)] {
+        let n = vectors[kind].as_array().map(Vec::len).unwrap_or(0);
+        assert!(
+            n >= floor,
+            "{kind}: {n} vectors, the approved floor is {floor} (proof/run.mjs VECTOR_FLOORS)"
+        );
+    }
+}
+
+#[test]
+fn the_runner_default_matches_the_jobs_bundle_app() {
+    let runner = read("proof/run.mjs");
+    let default = runner
+        .lines()
+        .find(|l| l.contains("env('MINT_APP'"))
+        .and_then(|l| l.split("env('MINT_APP', '").nth(1))
+        .and_then(|s| s.split('\'').next())
+        .expect("proof/run.mjs declares a MINT_APP default");
+    let job = read("proof/k8s/job.yaml");
+    let app = job
+        .lines()
+        .find(|l| l.contains("name: MINT_APP"))
+        .and_then(|l| l.split("value: \"").nth(1))
+        .and_then(|s| s.split('"').next())
+        .expect("proof/k8s/job.yaml sets MINT_APP");
+    assert_eq!(
+        default, app,
+        "the runner's default MINT_APP and the Job's must name the same app key"
+    );
+}

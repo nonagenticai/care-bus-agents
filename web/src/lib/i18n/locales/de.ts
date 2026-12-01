@@ -107,7 +107,10 @@ export const de: LocaleCatalog = {
 	'ui.not_found.body': 'Unter {path} gibt es keine Admin-Seite.',
 	'ui.not_found.dashboard': 'Zum Dashboard',
 	'ui.json.copy_failed': 'Kopieren fehlgeschlagen',
-	'ui.json.showing': 'Angezeigt: {shown} von {total} Zeichen',
+	'ui.json.showing': {
+		one: 'Angezeigt: {shown} von {total} Zeichen',
+		other: 'Angezeigt: {shown} von {total} Zeichen',
+	},
 	'ui.json.show_all': 'Alle anzeigen',
 	'ui.reconcile.check_again': 'Erneut prüfen',
 	'ui.line_chart.view_data': 'Daten anzeigen: {label}',
@@ -896,9 +899,14 @@ export const de: LocaleCatalog = {
 	'knowledge.source.mode.sitemap_hint': 'Liest die Seiten, die eine sitemap.xml auflistet',
 
 	// Quellen: Validierungs- und Ergebnismeldungen (sources.ts).
-	'knowledge.source.documents': { one: '{count} Dokument', other: '{count} Dokumente' },
-	'knowledge.source.deleted_with': 'Quelle samt ihren Dokumenten gelöscht ({documents}).',
-	'knowledge.source.deleted_kept': 'Quelle gelöscht. {documents} in strata_rag behalten.',
+	'knowledge.source.deleted_with': {
+		one: 'Quelle samt ihrem {count} Dokument gelöscht.',
+		other: 'Quelle samt ihren {count} Dokumenten gelöscht.',
+	},
+	'knowledge.source.deleted_kept': {
+		one: 'Quelle gelöscht. {count} Dokument in strata_rag behalten.',
+		other: 'Quelle gelöscht. {count} Dokumente in strata_rag behalten.',
+	},
 	'knowledge.source.resync_started': 'Erneute Synchronisierung gestartet.',
 	'knowledge.source.resync_completed': 'Erneute Synchronisierung abgeschlossen.',
 	'knowledge.source.resync_unsupported': '{label}: {message}',
@@ -1353,7 +1361,10 @@ export const de: LocaleCatalog = {
 	'knowledge.eval.mode.laya': 'Laya-Routing',
 	'knowledge.eval.mode.hybrid': 'Hybrid',
 	'knowledge.eval.mode.flat': 'Flach (kein Routing)',
-	'knowledge.eval.progress': '{done} / {total} Suchen',
+	'knowledge.eval.progress': {
+		one: '{done} / {count} Suche',
+		other: '{done} / {count} Suchen',
+	},
 	'knowledge.eval.rank.miss': 'Kein Treffer',
 	'knowledge.eval.rank.hit': 'Treffer #{rank}',
 	'knowledge.eval.rank.position': '#{rank}',
@@ -2656,8 +2667,14 @@ export const de: LocaleCatalog = {
 	'console.trace.all_cases': 'Alle Fälle ({count})',
 	'console.trace.note':
 		'Der Agentenstatus wird aus den hier sichtbaren Ereignissen und den Consumer-Group-Metriken abgeleitet, nicht von den Agenten gemeldet.',
-	'console.trace.trimmed':
-		'Angezeigt werden die letzten {shown} Ereignisse je Bus; {hidden} ältere werden nicht angezeigt (',
+	'console.trace.trimmed_shown': {
+		one: 'Angezeigt wird das letzte {count} Ereignis je Bus',
+		other: 'Angezeigt werden die letzten {count} Ereignisse je Bus',
+	},
+	'console.trace.trimmed_hidden': {
+		one: '{count} älteres Ereignis wird nicht angezeigt',
+		other: '{count} ältere Ereignisse werden nicht angezeigt',
+	},
 	'console.trace.open_case': 'den Fall öffnen',
 	'console.trace.trimmed_tail': ' für den vollständigen Trace).',
 

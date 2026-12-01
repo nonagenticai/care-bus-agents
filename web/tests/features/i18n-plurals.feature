@@ -20,7 +20,7 @@ Feature: Counts and language names follow the tenant's language
     Given the English and translated catalogs
     When the catalog lint runs
     Then no value contains "(s)" or "(es)"
-    And no plain string has {count} directly governing a word outside the reviewed label allowlist
+    And no plain string has a count placeholder directly governing a word outside the reviewed label allowlist
     # Verify: web/tests/unit/i18n.test.ts
 
   @verify=i18n-plurals::selection
@@ -52,3 +52,33 @@ Feature: Counts and language names follow the tenant's language
     When the operator switches it to pl, then ar, then clears it
     Then picker names follow the UI language, no "(s)" hack is visible, and en returns
     # Verify: web/tests/live/admin-i18n.spec.ts
+
+  @verify=i18n-plurals::two-counts
+  Scenario: the console trace note renders both counts in the locale's forms
+    Given a console whose trace dropped older events
+    When the trace note renders in Polish, Arabic or Hebrew
+    Then the shown count and the hidden count each select their own plural form
+    And the English rendering is byte-identical to "Showing the last 300 events per bus; 50 older not shown"
+    # Verify: web/tests/unit/i18n.test.ts + web/tests/e2e/frontend-review.spec.ts
+
+  @verify=i18n-plurals::embedded-count
+  Scenario: the source-deleted message is one plural family
+    Given a source deletion that kept 1 document and one that kept 3
+    When deleteMessage renders in a locale with more than two plural categories
+    Then each count selects its own form and no pre-rendered phrase is embedded
+    # Verify: web/tests/unit/i18n.test.ts
+
+  @verify=i18n-plurals::rule-general
+  Scenario: the lint governs every count-bearing placeholder, not just {count}
+    Given the English catalog and the reviewed placeholder set {count, shown, hidden, total, documents}
+    When the catalog lint runs
+    Then every placeholder followed by a word is a plural family, or is allowlisted with a written reason
+    # Verify: web/tests/unit/i18n.test.ts
+
+  @verify=i18n-plurals::all-locales
+  Scenario: every picker names languages in all 8 UI languages
+    Given a tenant in each of ar, de, en, es, fr, he, nl, pl
+    When the admin tenant picker renders
+    Then every option is non-empty and the locale's own name is its endonym
+    And ar and he set dir=rtl on the document
+    # Verify: web/tests/e2e/i18n.spec.ts

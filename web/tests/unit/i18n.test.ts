@@ -15,12 +15,26 @@ const PLURAL_CATEGORIES = ['zero', 'one', 'two', 'few', 'many', 'other'];
 const pluralKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => isFamily(en[k]));
 
 /**
- * Plain English strings where `{count}` is followed by a word but does NOT govern it: a label
- * ("N of M"), an adverb ("(N now)"). Every other count-then-word string must be a plural family.
+ * The placeholders that carry a runtime count the UI displays. A plain string in which one of
+ * these is followed by a word must be a plural family — the rule is not limited to `{count}`,
+ * which is how the console trace note (`{shown}`/`{hidden}`), the deleted-source messages
+ * (`{documents}`) and the JSON viewer / eval progress (`{total}`) escaped it.
+ *
+ * `{max}`/`{min}` are validation bounds, not display counts: every bound the UI shows is at
+ * least 20 (SPACE_LABEL_MAX/STORE_LABEL_MAX 120, MAX_PRECHECK 500, QUESTION_MAX 8000,
+ * STORES_MAX 20, MATTER_NAME_MAX 200, MATTER_REFERENCE_MAX 100), so no reachable value falls
+ * in a language's one/few band.
  */
-const COUNT_LABEL_ALLOW = new Set([
-	'knowledge.eval.questions_sub',
-	'jobs_content.research.err.question_long',
+const COUNT_PLACEHOLDERS = ['count', 'shown', 'hidden', 'total', 'documents'] as const;
+const COUNT_WORD = new RegExp(`\\{(${COUNT_PLACEHOLDERS.join('|')})\\}\\s+[A-Za-z]`);
+
+/** Plain English strings where a count is followed by a word but does NOT govern it: a label
+ * ("N of M"), an adverb ("(N now)"). Each entry states why it is not a governed noun. */
+const COUNT_LABEL_ALLOW = new Map([
+	['knowledge.eval.questions_sub', '"{count} of {max}" is a label; "of" is not a noun'],
+	['jobs_content.research.err.question_long', '"{count} now" is an adverb (a parenthetical)'],
+	['admin.onboarding.step_summary', '"{done}/{total} done" is a progress label; "done" is a participle'],
+	['knowledge.stores.result_summary', '"{total} total" is a modifier, not a governed noun'],
 ]);
 
 const LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
@@ -98,7 +112,7 @@ describe('admin i18n', () => {
 	});
 
 	it('selects the form by the locale CLDR rules', () => {
-		const key = 'knowledge.source.documents';
+		const key = 'knowledge.source.deleted_with';
 		const forms = (lang: (typeof LANGUAGES)[number]) => LOCALES[lang][key] as Record<string, string>;
 		/** The catalog form `count` selects, with `{count}` filled: what the UI should show. */
 		const form = (lang: (typeof LANGUAGES)[number], count: number) => {
@@ -106,10 +120,10 @@ describe('admin i18n', () => {
 			return (forms(lang)[category] ?? forms(lang).other!).replace('{count}', String(count));
 		};
 
-		expect(tpIn('en', key, 1)).toBe('1 document');
-		expect(tpIn('en', key, 2)).toBe('2 documents');
+		expect(tpIn('en', key, 1)).toBe('Source deleted with its 1 document.');
+		expect(tpIn('en', key, 2)).toBe('Source deleted with its 2 documents.');
 		// Unknown or missing language reads as English.
-		expect(tpIn('xx', key, 2)).toBe('2 documents');
+		expect(tpIn('xx', key, 2)).toBe('Source deleted with its 2 documents.');
 
 		// Polish: 1 = one, 2 = few, 5 = many, 22 = few, 25 = many.
 		expect(tpIn('pl', key, 1)).toBe(form('pl', 1));
@@ -154,9 +168,17 @@ describe('admin i18n', () => {
 			}
 		}
 		for (const [key, value] of Object.entries(en)) {
-			if (typeof value === 'string' && /\{count\}\s+[A-Za-z]/.test(value)) {
-				expect(COUNT_LABEL_ALLOW.has(key), `${key} must be a plural family (or allowlisted)`).toBe(true);
+			if (typeof value === 'string' && COUNT_WORD.test(value)) {
+				expect(
+					COUNT_LABEL_ALLOW.has(key),
+					`${key} must be a plural family (or allowlisted with a reason)`,
+				).toBe(true);
 			}
+		}
+		// Every allowlist entry must name a real key and carry a reason; a stale entry is a hole.
+		for (const [key, reason] of COUNT_LABEL_ALLOW) {
+			expect(typeof en[key as keyof typeof en], `${key} exists`).not.toBe('undefined');
+			expect(reason.length, `${key} states a reason`).toBeGreaterThan(10);
 		}
 	});
 
