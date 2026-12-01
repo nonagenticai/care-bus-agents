@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { AgentCard } from '$lib/console/bus';
+	import { agentName, type AgentCard } from '$lib/console/bus';
 	import { t } from '$lib/i18n/locale.svelte';
 	let {
 		cards,
@@ -40,7 +40,7 @@
 						onclick={() => onselect(a.id)}
 					>
 						<span class="dot"></span>
-						<span class="aname" dir="auto">{a.name}</span>
+						<span class="aname" dir="auto">{agentName(a.id, a.name)}</span>
 						<span class="pill">{t(STATUS[a.status])}</span>
 						<span class="aline">{a.line}</span>
 					</button>

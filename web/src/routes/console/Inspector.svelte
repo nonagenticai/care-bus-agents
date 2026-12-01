@@ -2,7 +2,16 @@
 	import type { BusEvent } from '$lib/api/types';
 	import { t } from '$lib/i18n/locale.svelte';
 	import { laneOf } from '$lib/console/console.svelte';
-	import { clock, eventOf, links, plain, summary, type AgentCard, type WorkItem } from '$lib/console/bus';
+	import {
+		agentName,
+		clock,
+		eventOf,
+		links,
+		plain,
+		summary,
+		type AgentCard,
+		type WorkItem,
+	} from '$lib/console/bus';
 	import { direction } from '$lib/console/console.svelte';
 	import JsonPre from './JsonPre.svelte';
 
@@ -68,7 +77,7 @@
 			<h3 dir="auto">{event.envelope.topic} · {event.entry_id}</h3>
 		{:else if agent}
 			<span class="label">{t('console.inspector.agent_kicker')}</span>
-			<h3 dir="auto">{agent.name}</h3>
+			<h3 dir="auto">{agentName(agent.id, agent.name)}</h3>
 		{:else}
 			<span class="label">{t('console.inspector.stream_entry')}</span>
 			<h3>{t('console.inspector.pick')}</h3>

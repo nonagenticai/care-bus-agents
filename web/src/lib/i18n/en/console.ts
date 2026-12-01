@@ -176,4 +176,16 @@ export const enConsole = {
 	'console.demo.reset_confirm': 'Cases in flight will end as failed. Reset now?',
 	'console.demo.yes_reset': 'Yes, reset',
 	'console.demo.reset_done': 'Demo data reset with seed {seed}.',
+
+	// Agent catalogue names (console/bus.ts CATALOGUE) and the interaction agent's holding line.
+	'console.agent.name.interaction': 'Interaction agent',
+	'console.agent.name.orchestrator': 'Orchestrator agent',
+	'console.agent.name.worker_crm': 'crm worker',
+	'console.agent.name.worker_order': 'order worker',
+	'console.agent.name.worker_delivery': 'delivery worker',
+	'console.agent.name.worker_faq': 'faq worker',
+	'console.agent.name.worker_business_rules': 'business-rules worker',
+	'console.agent.name.worker_procedures': 'procedures worker',
+	'console.agent.name.tool_executor': 'Tool executor (MCP bridge)',
+	'console.agent.holding_line': 'asked the customer for more detail',
 } as const;

@@ -1,4 +1,6 @@
 import type { AgentView, BusEvent, Entry } from '$lib/api/types';
+import type { AdminKey } from '$lib/i18n/messages';
+import { t } from '$lib/i18n/locale.svelte';
 import { busKey } from './console.svelte';
 
 /**
@@ -270,13 +272,32 @@ export interface AgentCard {
 export const CATALOGUE: Pick<AgentView, 'id' | 'name' | 'kind'>[] = [
 	{ id: 'interaction', name: 'Interaction agent', kind: 'front' },
 	{ id: 'orchestrator', name: 'Orchestrator agent', kind: 'coordination' },
-	...['crm', 'order', 'delivery', 'faq', 'business-rules', 'procedures'].map((t) => ({
-		id: `worker-${t}`,
-		name: `${t} worker`,
+	...['crm', 'order', 'delivery', 'faq', 'business-rules', 'procedures'].map((tool) => ({
+		id: `worker-${tool}`,
+		name: `${tool} worker`,
 		kind: 'worker' as const,
 	})),
 	{ id: 'tool-executor', name: 'Tool executor (MCP bridge)', kind: 'bridge' },
 ];
+
+/** The catalogue's ids and their display names in the catalog. The names above stay as the English fallback. */
+const AGENT_NAME_KEYS: Record<string, AdminKey> = {
+	interaction: 'console.agent.name.interaction',
+	orchestrator: 'console.agent.name.orchestrator',
+	'worker-crm': 'console.agent.name.worker_crm',
+	'worker-order': 'console.agent.name.worker_order',
+	'worker-delivery': 'console.agent.name.worker_delivery',
+	'worker-faq': 'console.agent.name.worker_faq',
+	'worker-business-rules': 'console.agent.name.worker_business_rules',
+	'worker-procedures': 'console.agent.name.worker_procedures',
+	'tool-executor': 'console.agent.name.tool_executor',
+};
+
+/** The agent's name in the current language; an id the catalogue does not know keeps `fallback`. */
+export function agentName(id: string, fallback: string): string {
+	const key = AGENT_NAME_KEYS[id];
+	return key ? t(key) : fallback;
+}
 
 /**
  * Agent cards for the strip. Status, most specific first: `working` (it consumes a forward event nobody has
@@ -313,7 +334,7 @@ export function agentCards(events: BusEvent[], views: AgentView[] | null, holdin
 			const out = producerOf(last.envelope.from) === a.id;
 			const s = summary(last);
 			line = `${out ? '→' : '←'} ${eventOf(last.envelope.topic) ?? last.envelope.topic}${s ? ` · ${s}` : ''}`;
-		} else if (a.id === 'interaction' && holding) line = 'asked the customer for more detail';
+		} else if (a.id === 'interaction' && holding) line = t('console.agent.holding_line');
 		return { id, name, kind, view, status, line, items: mine };
 	});
 }

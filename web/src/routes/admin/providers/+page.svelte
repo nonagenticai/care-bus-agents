@@ -6,7 +6,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
-		CHECKING_TEXT,
+		checkingText,
 		classifyWriteError,
 		compareProvider,
 		compareRemoved,
@@ -113,7 +113,7 @@
 		} catch (e) {
 			if (classifyWriteError(e) === 'uncertain') {
 				// No answer came back: re-read and compare instead of guessing. Never resubmits.
-				toast(CHECKING_TEXT, 'err');
+				toast(checkingText(), 'err');
 				pending = { capability, compare };
 				busy = false;
 				await verify();

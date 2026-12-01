@@ -162,4 +162,18 @@ export const enCommon = {
 	// The job layout (routes/admin/jobs/[job]).
 	'jobs.layout.unknown_job': 'Unknown job',
 	'jobs.layout.no_job': 'This tenant has no job “{job}”. Choose one of its jobs.',
+	// Write outcomes (write-outcome.ts) and the app-wide write guard (app.svelte.ts).
+	'common.write.checking': 'No answer came back. Checking whether the change was saved…',
+	'common.write.not_saved': 'Not saved — your changes are still here; you can save again.',
+	'common.write.unreachable': "Still can't reach the server; your changes are kept.",
+	'common.write.saved': 'Saved — confirmed after reloading.',
+	'common.write.saved_unchecked':
+		'Saved — confirmed after reloading. Only the non-secret fields could be checked; the {fields} is never shown back.',
+	'common.write.unchecked.api_key': 'API key',
+	'common.write.unchecked.credentials': 'credentials secret',
+	'common.list.and': ' and ',
+	'common.write.needs_admin': 'Needs the tenant_admin role.',
+	'common.write.needs_admin_toast': 'You need the tenant_admin role to do this.',
+	'common.write.uncertain':
+		'The write outcome is uncertain: no answer came back. Reload before trying again; the server may have accepted it.',
 } as const;

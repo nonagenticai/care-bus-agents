@@ -2,9 +2,9 @@ import type { Api } from './api/client';
 import { ApiError, DEFAULT_JOB } from './api/client';
 import type { JobSummary, Me, TenantSummary } from './api/types';
 import { session, type User } from './auth/session.svelte';
-import { setLocale } from './i18n/locale.svelte';
+import { setLocale, t } from './i18n/locale.svelte';
 import { toast } from './ui/toaster.svelte';
-import { CHECKING_TEXT, classifyWriteError, type WriteOutcome } from './write-outcome';
+import { checkingText, classifyWriteError, type WriteOutcome } from './write-outcome';
 
 /**
  * Why the app cannot show its pages for this caller: `not_provisioned` (no care-bus tenant, not a super_admin),
@@ -176,9 +176,6 @@ export async function switchTenant(tenantId: string): Promise<string | null> {
 	return null;
 }
 
-const UNCERTAIN_TEXT =
-	'The write outcome is uncertain: no answer came back. Reload before trying again; the server may have accepted it.';
-
 /**
  * Runs a write, reports it as a toast and says what happened: `ok`, `rejected` (the server refused it; nothing
  * changed) or `uncertain` (no answer came back; it may have been stored). With `reconcile: true` the caller
@@ -188,7 +185,7 @@ const UNCERTAIN_TEXT =
 export async function guardOutcome(
 	action: () => Promise<unknown>,
 	okMsg: string | (() => string),
-	failPrefix = 'Not saved',
+	failPrefix?: string,
 	opts: { reconcile?: boolean } = {},
 ): Promise<WriteOutcome> {
 	try {
@@ -197,14 +194,14 @@ export async function guardOutcome(
 		return { kind: 'ok' };
 	} catch (e) {
 		if (e instanceof ApiError && e.status === 403) {
-			toast('You need the tenant_admin role to do this.', 'err');
+			toast(t('common.write.needs_admin_toast'), 'err');
 			return { kind: 'rejected', error: e };
 		}
 		if (classifyWriteError(e) === 'uncertain') {
-			toast(opts.reconcile ? CHECKING_TEXT : UNCERTAIN_TEXT, 'err');
+			toast(opts.reconcile ? checkingText() : t('common.write.uncertain'), 'err');
 			return { kind: 'uncertain', error: e };
 		}
-		toast(`${failPrefix}: ${(e as Error).message}`, 'err');
+		toast(`${failPrefix ?? t('common.not_saved')}: ${(e as Error).message}`, 'err');
 		return { kind: 'rejected', error: e };
 	}
 }
@@ -216,7 +213,7 @@ export async function guardOutcome(
 export async function guard(
 	action: () => Promise<unknown>,
 	okMsg: string | (() => string),
-	failPrefix = 'Not saved',
+	failPrefix?: string,
 ): Promise<boolean> {
 	return (await guardOutcome(action, okMsg, failPrefix)).kind === 'ok';
 }

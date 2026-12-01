@@ -3,10 +3,8 @@ import { ApiError } from '../../src/lib/api/client';
 import { guard, guardOutcome } from '../../src/lib/app.svelte';
 import { toastState } from '../../src/lib/ui/toaster.svelte';
 import {
-	CHECKING_TEXT,
 	CONNECTOR_FAULTS,
-	NOT_SAVED_TEXT,
-	UNREACHABLE_TEXT,
+	checkingText,
 	classifyWriteError,
 	compareConnector,
 	compareProvider,
@@ -14,10 +12,12 @@ import {
 	compareSource,
 	faultyMappingRows,
 	fieldFault,
+	notSavedText,
 	orNull,
 	reconcile,
 	reconcileText,
 	sameValue,
+	unreachableText,
 } from '../../src/lib/write-outcome';
 import { draftOf, inputOf } from '../../src/lib/sources';
 import type { Connector, Source } from '../../src/lib/api/types';
@@ -57,7 +57,7 @@ describe('guardOutcome', () => {
 	});
 	it('says a check is running when the caller reconciles', async () => {
 		await guardOutcome(fail(504, 'http_504'), 'Saved.', 'Not saved', { reconcile: true });
-		expect(toastState.msg).toBe(CHECKING_TEXT);
+		expect(toastState.msg).toBe(checkingText());
 	});
 	it('keeps the boolean guard() working', async () => {
 		expect(await guard(async () => 1, 'Saved.')).toBe(true);
@@ -98,8 +98,8 @@ describe('reconcile', () => {
 		expect(reconcileText({ kind: 'confirmed', unchecked: ['API key'] })).toMatch(
 			/Only the non-secret fields could be checked; the API key is never shown back/,
 		);
-		expect(reconcileText({ kind: 'not_saved', differs: [] })).toBe(NOT_SAVED_TEXT);
-		expect(reconcileText({ kind: 'unreachable' })).toBe(UNREACHABLE_TEXT);
+		expect(reconcileText({ kind: 'not_saved', differs: [] })).toBe(notSavedText());
+		expect(reconcileText({ kind: 'unreachable' })).toBe(unreachableText());
 	});
 });
 
