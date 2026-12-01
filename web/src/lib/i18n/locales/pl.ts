@@ -2723,10 +2723,10 @@ export const pl: LocaleCatalog = {
 	'console.trace.note':
 		'Status agentów jest wnioskowany ze zdarzeń widocznych tutaj i metryk grup konsumentów, a nie zgłaszany przez samych agentów.',
 	'console.trace.trimmed_shown': {
-		one: 'Pokazywane jest ostatnie {count} zdarzenie na magistralę',
-		few: 'Pokazywane są ostatnie {count} zdarzenia na magistralę',
-		many: 'Pokazywane jest ostatnie {count} zdarzeń na magistralę',
-		other: 'Pokazywane jest ostatnie {count} zdarzenia na magistralę',
+		one: 'Pokazywane jest {count} ostatnie zdarzenie na magistralę',
+		few: 'Pokazywane są {count} ostatnie zdarzenia na magistralę',
+		many: 'Pokazywane jest {count} ostatnich zdarzeń na magistralę',
+		other: 'Pokazywane jest {count} ostatniego zdarzenia na magistralę',
 	},
 	'console.trace.trimmed_hidden': {
 		one: 'starszego ({count}) nie pokazano',
