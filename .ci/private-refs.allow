@@ -18,3 +18,5 @@ crates/carebus-api/tests/it/llm_providers.rs:\.internal|\.svc\.cluster\.local|10
 crates/carebus-api/tests/it/source_test_connection.rs:\.internal|100\.   # fixtures asserting a private source URL is refused
 web/src/lib/api/providers.ts:\.internal   # client-side mirror of the netguard rule and its message
 web/tests/unit/providers.test.ts:\.internal|\.svc\.cluster\.local|100\.   # fixtures asserting the client refuses a private host
+web/src/lib/i18n/en/*.ts:\.internal|\.svc\.cluster\.local   # the provider URL refusal message (admin.providers.url.internal), user-facing copy naming the patterns the netguard rule refuses
+web/src/lib/i18n/locales/*.ts:\.internal|\.svc\.cluster\.local   # translations of that same refusal message; no hostnames, only the refused patterns
