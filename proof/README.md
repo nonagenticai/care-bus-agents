@@ -68,8 +68,9 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   `the_proof_vectors_are_what_the_code_does` asserts the same JSON for
   `without_citation_markers`, `unescaped_newlines` and `compose_reply`, asserts
   every strip output is a fixpoint, and checks citation stripping exhaustively
-  over every short shape, so the Lean model cannot drift from the shipped code
-  without one of the two sides failing.
+  over every string of up to seven characters from `[ ] 1 2 a space` at bounds
+  0–3, so the Lean model cannot drift from the shipped code without one of the
+  two sides failing.
 - **Idempotence**: `strip_idempotent` proves `strip (strip x) = strip x` for
   every input in the Lean model, including adjacent brackets that a single
   scan would turn into a new marker.
@@ -88,6 +89,6 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   Job. Telegram and the other channels are not covered.
 - The citation stripper is a fixpoint in both the Rust loop and the Lean model;
   `strip_idempotent` proves the model's result is stable for every input, and
-  the Rust test checks the corpus plus every short shape exhaustively. The
-  fixed point collapses pathological adjacent-bracket prose (`[[1]2]` → empty)
-  rather than leaking a synthesized marker.
+  the Rust test checks the corpus plus that same six-character, length-7 domain
+  exhaustively. The fixed point collapses pathological adjacent-bracket prose
+  (`[[1]2]` → empty) rather than leaking a synthesized marker.
