@@ -1,22 +1,32 @@
 <script lang="ts">
 	import type { AgentCard } from '$lib/console/bus';
+	import { t } from '$lib/i18n/locale.svelte';
 	let {
 		cards,
 		selected,
 		onselect,
 	}: { cards: AgentCard[]; selected: string | null; onselect: (id: string) => void } = $props();
 	const GROUPS = [
-		{ kind: 'front', label: 'Front', cls: '' },
-		{ kind: 'coordination', label: 'Coordination', cls: '' },
-		{ kind: 'worker', label: 'Worker agents · one per tool', cls: 'wk' },
-		{ kind: 'bridge', label: 'MCP bridge', cls: '' },
+		{ kind: 'front', label: 'console.agents.front', cls: '' },
+		{ kind: 'coordination', label: 'console.agents.coordination', cls: '' },
+		{ kind: 'worker', label: 'console.agents.workers', cls: 'wk' },
+		{ kind: 'bridge', label: 'console.agents.bridge', cls: '' },
 	] as const;
+	const STATUS = {
+		working: 'console.agent.working',
+		waiting: 'console.agent.waiting',
+		holding: 'console.agent.holding',
+		ready: 'console.agent.ready',
+		backlog: 'console.agent.backlog',
+		offline: 'console.agent.offline',
+		unknown: 'console.agent.unknown',
+	} as const satisfies Record<AgentCard['status'], string>;
 </script>
 
-<section class="panel agents" aria-label="Agents">
+<section class="panel agents" aria-label={t('console.agents.aria')}>
 	{#each GROUPS as g (g.kind)}
 		<div class="group {g.cls}">
-			<span class="label">{g.label}</span>
+			<span class="label">{t(g.label)}</span>
 			<div class:workers={g.kind === 'worker'}>
 				{#each cards.filter((c) => c.kind === g.kind) as a (a.id)}
 					<button
@@ -30,8 +40,8 @@
 						onclick={() => onselect(a.id)}
 					>
 						<span class="dot"></span>
-						<span class="aname">{a.name}</span>
-						<span class="pill">{a.status}</span>
+						<span class="aname" dir="auto">{a.name}</span>
+						<span class="pill">{t(STATUS[a.status])}</span>
 						<span class="aline">{a.line}</span>
 					</button>
 				{/each}
