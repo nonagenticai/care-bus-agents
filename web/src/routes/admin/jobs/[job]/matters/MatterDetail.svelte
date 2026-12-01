@@ -90,7 +90,7 @@
 	function why(err: unknown): string {
 		if (err instanceof ApiError)
 			return t('jobs_content.matters.detail.failed', {
-				message: matterProblem(err.code) ?? err.message,
+				message: matterProblem(err.code, t) ?? err.message,
 				code: err.code,
 			});
 		return err instanceof Error ? err.message : String(err);
@@ -208,7 +208,7 @@
 			pairs={[
 				[
 					t('jobs_content.matters.detail.your_role'),
-					m.my_role ? MATTER_ROLE_LABEL[m.my_role] : t('jobs_content.matters.detail.not_member'),
+					m.my_role ? t(MATTER_ROLE_LABEL[m.my_role]) : t('jobs_content.matters.detail.not_member'),
 				],
 				[
 					t('jobs_content.matters.detail.state'),
@@ -294,10 +294,10 @@
 										);
 									}}
 								>
-									{#each MATTER_ROLES as r (r)}<option value={r}>{MATTER_ROLE_LABEL[r]}</option>{/each}
+									{#each MATTER_ROLES as r (r)}<option value={r}>{t(MATTER_ROLE_LABEL[r])}</option>{/each}
 								</select>
 							{:else}
-								{MATTER_ROLE_LABEL[x.role]}
+								{t(MATTER_ROLE_LABEL[x.role])}
 							{/if}
 						</td>
 						<td>{when(x.added_at)}</td>
@@ -344,7 +344,7 @@
 				<label class="field">
 					<span class="label">{t('common.role')}</span>
 					<select class="input" bind:value={newRole}>
-						{#each MATTER_ROLES as r (r)}<option value={r}>{MATTER_ROLE_LABEL[r]}</option>{/each}
+						{#each MATTER_ROLES as r (r)}<option value={r}>{t(MATTER_ROLE_LABEL[r])}</option>{/each}
 					</select>
 				</label>
 				<div class="actions">

@@ -50,7 +50,7 @@
 	const canWrite = $derived(session.can('tenant_admin'));
 	const rows = $derived(
 		layers.value.state === 'ok'
-			? sideBySide(object, layers.value.data.base, layers.value.data.tenant, conflicts)
+			? sideBySide(object, layers.value.data.base, layers.value.data.tenant, conflicts, t)
 			: [],
 	);
 	let busy = $state('');
@@ -61,7 +61,7 @@
 		busy = `${row.keyText}:${op}`;
 		const ok = await guard(
 			() => api().refine(op, row.object, row.key),
-			`${ACTION_LABEL[op]}: ${row.keyText}.`,
+			`${t(ACTION_LABEL[op])}: ${row.keyText}.`,
 			t('jobs_content.refinements.table.not_changed'),
 		);
 		busy = '';
@@ -96,7 +96,7 @@
 						<tr data-key={row.keyText}>
 							<td class="mono" data-label={t('common.key')} dir="auto">{row.keyText}</td>
 							<td data-label={t('jobs_content.refinements.table.state')}>
-								<Chip text={STATE_LABEL[row.state]} variant={VARIANT[row.state]} />
+								<Chip text={t(STATE_LABEL[row.state])} variant={VARIANT[row.state]} />
 								{#if row.conflict}<Chip
 										text={t('jobs_content.refinements.table.release_conflict')}
 										variant="err"
@@ -119,7 +119,7 @@
 								</td>
 							{:else if row.state === 'base'}
 								<td class="mono" data-label={t('jobs_content.refinements.table.base')} dir="auto">
-									{fmtValue(summary(row.base!))}
+									{fmtValue(summary(row.base!), t)}
 								</td>
 								<td class="muted" data-label={t('jobs_content.refinements.table.yours')}>
 									{t('jobs_content.refinements.table.uses_base')}
@@ -129,11 +129,11 @@
 									{t('jobs_content.refinements.table.not_in_release')}
 								</td>
 								<td class="mono" data-label={t('jobs_content.refinements.table.yours')} dir="auto">
-									{fmtValue(summary(row.tenant!))}
+									{fmtValue(summary(row.tenant!), t)}
 								</td>
 							{:else}
 								<td class="mono" data-label={t('jobs_content.refinements.table.base')} dir="auto">
-									{row.base ? fmtValue(summary(row.base)) : t('jobs_content.refinements.table.gone')}
+									{row.base ? fmtValue(summary(row.base), t) : t('jobs_content.refinements.table.gone')}
 								</td>
 								<td class="muted" data-label={t('jobs_content.refinements.table.yours')}>
 									{t('jobs_content.refinements.table.hidden')}
@@ -159,7 +159,7 @@
 										title={canWrite ? '' : t('jobs_content.refinements.table.needs_admin')}
 										onclick={() => act(row, op)}
 									>
-										{ACTION_LABEL[op]}
+										{t(ACTION_LABEL[op])}
 									</button>
 								{/each}
 							</td>

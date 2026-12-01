@@ -7,6 +7,7 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import {
 		CONFLICT_ACTION_LABEL,
+		CONFLICT_KIND_LABEL,
 		OBJECT_LABEL,
 		conflictActions,
 		conflictKeyText,
@@ -43,13 +44,28 @@
 	const canWrite = $derived(session.can('tenant_admin'));
 	let busy = $state(false);
 	const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB') : '—');
+	/** An object name for people; an unknown object passes its code through. */
+	const objectLabel = (object: string) => {
+		const key = OBJECT_LABEL[object];
+		return key ? t(key) : object;
+	};
+	/** A conflict kind for people; an unknown kind reads as its code. */
+	const kindLabel = (kind: string) => {
+		const key = CONFLICT_KIND_LABEL[kind];
+		return key ? t(key) : kind.replaceAll('_', ' ');
+	};
+	/** A resolution's label; the record only names the two a conflict offers. */
+	const actionLabel = (op: RefinementOp) => {
+		const key = CONFLICT_ACTION_LABEL[op];
+		return key ? t(key) : op;
+	};
 
 	async function resolve(c: ReleaseConflict, op: RefinementOp) {
 		if (busy) return;
 		busy = true;
 		const ok = await guard(
 			() => api().refine(op, c.object, c.key),
-			`${CONFLICT_ACTION_LABEL[op]}: ${conflictKeyText(c)}.`,
+			`${actionLabel(op)}: ${conflictKeyText(c)}.`,
 			t('jobs_content.release.not_resolved'),
 		);
 		busy = false;
@@ -95,7 +111,7 @@
 					t('jobs_content.release.label.objects'),
 					Object.entries(r.counts)
 						.filter(([, n]) => n > 0)
-						.map(([k, n]) => `${k.replaceAll('_', ' ')} ${n}`)
+						.map(([k, n]) => `${OBJECT_LABEL[k] ? t(OBJECT_LABEL[k]) : k.replaceAll('_', ' ')} ${n}`)
 						.join(' · ') || '—',
 				],
 			]}
@@ -138,11 +154,11 @@
 				<tbody>
 					{#each conflicts.value.data.items as c (c.id)}
 						<tr data-conflict={c.id}>
-							<td data-label={t('jobs_content.release.col.object')}>{OBJECT_LABEL[c.object] ?? c.object}</td>
+							<td data-label={t('jobs_content.release.col.object')}>{objectLabel(c.object)}</td>
 							<td class="mono" data-label={t('common.key')} dir="auto">{conflictKeyText(c)}</td>
 							<td data-label={t('jobs_content.release.col.conflict')}>
-								<Chip text={c.kind.replaceAll('_', ' ')} variant={c.resolved_at ? 'muted' : 'warn'} />
-								<span dir="auto">{conflictText(c)}</span>
+								<Chip text={kindLabel(c.kind)} variant={c.resolved_at ? 'muted' : 'warn'} />
+								<span dir="auto">{conflictText(c, t)}</span>
 								{#if c.base_hash_before || c.base_hash_after}<span class="cell-sub mono" dir="auto">
 										{t('jobs_content.release.base_hash', {
 											before: c.base_hash_before ? c.base_hash_before.slice(0, 10) : '—',
@@ -171,7 +187,7 @@
 										title={canWrite ? '' : t('jobs_content.release.needs_admin')}
 										onclick={() => resolve(c, op)}
 									>
-										{CONFLICT_ACTION_LABEL[op]}
+										{actionLabel(op)}
 									</button>
 								{/each}
 							</td>

@@ -73,7 +73,7 @@
 	let touched = $state(false);
 	let creating = $state(false);
 	let failure = $state('');
-	const errors = $derived(validateMatterDraft(draft));
+	const errors = $derived(validateMatterDraft(draft, t));
 	const msg = (f: keyof MatterDraft) => (touched ? (errors[f] ?? '') : '');
 
 	async function create(e: Event) {
@@ -94,7 +94,7 @@
 			failure =
 				err instanceof ApiError
 					? t('jobs_content.matters.create_failed', {
-							message: matterProblem(err.code) ?? err.message,
+							message: matterProblem(err.code, t) ?? err.message,
 							code: err.code,
 						})
 					: err instanceof Error
@@ -212,7 +212,7 @@
 							<td data-label={t('jobs_content.matters.col.reference')} dir="auto">{r.reference ?? '—'}</td>
 							<td data-label={t('jobs_content.matters.col.role')}>
 								{r.my_role
-									? MATTER_ROLE_LABEL[r.my_role]
+									? t(MATTER_ROLE_LABEL[r.my_role])
 									: isAdmin
 										? t('jobs_content.matters.admin_no_access')
 										: '—'}

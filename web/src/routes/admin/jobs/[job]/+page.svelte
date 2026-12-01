@@ -59,7 +59,7 @@
 {:else if overview.value.state === 'ok'}
 	{@const o = overview.value.data}
 	<div class="kpis">
-		{#each overviewKpis(o) as k}
+		{#each overviewKpis(o, t) as k}
 			<Kpi
 				label={k.label}
 				value={show(k)}

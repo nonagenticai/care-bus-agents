@@ -39,6 +39,9 @@ The shell sets `<html lang>`/`dir` (`ar`/`he` are RTL).
 
 ## Tests
 
-- `web/tests/unit/i18n.test.ts`: normalization, fallback, placeholder parity, RTL.
+- `node scripts/i18n-keys.mjs <lang>` compares a locale with the English source: a complete
+  locale has 0 missing and 0 extra keys.
+- `web/tests/unit/i18n.test.ts`: normalization, fallback, placeholder parity, RTL and the
+  complete-key-set check.
 - `web/tests/e2e/i18n.spec.ts`: the shell in pl/ar/en and the super_admin tenant switch.
 - Existing e2e specs must stay green in English (the mock's tenant settings default to null).

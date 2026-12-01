@@ -7,7 +7,6 @@
 	import { jobPath } from '$lib/scope';
 	import { analyticsKpis, kpiDelta, toolBudgetMs, toSeries, type KpiView } from './series';
 	import type { Analytics } from '$lib/api/types';
-	import type { AdminKey } from '$lib/i18n/messages';
 	import { t } from '$lib/i18n/locale.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -33,37 +32,6 @@
 		const row = v.data.by_type[i];
 		if (row) void goto(jobPath(job, `/cases?request_type=${encodeURIComponent(row.request_type)}`));
 	}
-	/** The series labels are built in series.ts; map each to its catalog key at render. */
-	const KPI_LABEL: Record<string, AdminKey> = {
-		Cases: 'jobs.analytics.cases',
-		'Resolved by agents': 'jobs.analytics.outcome.resolved',
-		'Not eligible': 'jobs.analytics.outcome.not_eligible',
-		'Handed to a person': 'jobs.analytics.outcome.handed',
-		Retries: 'jobs.analytics.retries',
-	};
-	const kpiLabel = (label: string) => {
-		const key = KPI_LABEL[label];
-		return key ? t(key) : label;
-	};
-	const UNAVAILABLE: Record<string, AdminKey> = {
-		'no cases in this period': 'jobs.analytics.unavailable.no_cases_period',
-		'no cases yet': 'jobs.analytics.unavailable.no_cases_yet',
-		'no resolved cases yet': 'jobs.analytics.unavailable.no_resolved',
-	};
-	const unavailableText = (reason: string) => {
-		const key = UNAVAILABLE[reason];
-		return key ? t(key) : reason;
-	};
-	const SERIES_LABEL: Record<string, AdminKey> = {
-		completed: 'jobs.analytics.outcome.resolved',
-		not_eligible: 'jobs.analytics.outcome.not_eligible',
-		failed: 'jobs.analytics.outcome.handed',
-	};
-	const translatedSeries = (a: Analytics) =>
-		toSeries(a).map((s) => {
-			const key = SERIES_LABEL[s.key];
-			return key ? { ...s, label: t(key) } : s;
-		});
 	const OUTCOMES = [
 		{ cls: 's-ok', key: 'jobs.analytics.outcome.resolved' },
 		{ cls: 's-warn', key: 'jobs.analytics.outcome.not_eligible' },
@@ -104,21 +72,21 @@
 {:else}
 	{@const a = data.value.data}
 	<div class="kpis">
-		{#each analyticsKpis(a) as k}
+		{#each analyticsKpis(a, t) as k}
 			<Kpi
-				label={kpiLabel(k.label)}
+				label={k.label}
 				value={show(k)}
 				delta={kpiDelta(k)}
 				good={k.good ?? 'up'}
-				unavailable={unavailableText(k.unavailable)}
-				note={k.label === 'Retries' ? t('jobs.analytics.retries_note') : ''}
+				unavailable={k.unavailable}
+				note={k.key === 'retries' ? t('jobs.analytics.retries_note') : ''}
 			/>
 		{/each}
 	</div>
 	<Card title={t('jobs.analytics.cases_chart')} sub={t('jobs.analytics.cases_chart_sub')}>
 		<LineChart
 			labels={a.days.map((d) => d.day.slice(5))}
-			series={translatedSeries(a)}
+			series={toSeries(a, t)}
 			ariaLabel={t('jobs.analytics.cases_chart')}
 		/>
 	</Card>

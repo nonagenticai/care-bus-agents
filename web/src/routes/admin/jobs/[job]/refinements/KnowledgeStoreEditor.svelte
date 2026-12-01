@@ -34,7 +34,7 @@
 	// The form starts from the current values; the page remounts the editor per row.
 	let draft = $state<StoreDraft>(untrack(() => storeDraft(tenant ?? base!)));
 	const changed = $derived(storeDirty(current, draft));
-	const errors = $derived(storeFormErrors(draft));
+	const errors = $derived(storeFormErrors(draft, t));
 	$effect(() => {
 		dirty = changed;
 	});

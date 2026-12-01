@@ -89,7 +89,7 @@
 									</span>{/if}
 							</td>
 							<td data-label={t('jobs_content.refinements.settings.base')} dir="auto">
-								{fmtValue(v.base[k])}
+								{fmtValue(v.base[k], t)}
 							</td>
 							<td data-label={t('jobs_content.refinements.settings.yours')}>
 								{#if k === 'starters' || k === 'preamble'}
@@ -156,7 +156,7 @@
 									? v.effective[k]
 										? languageName(v.effective[k])
 										: t('jobs_content.refinements.settings.english_default')
-									: fmtValue(v.effective[k])}
+									: fmtValue(v.effective[k], t)}
 							</td>
 							<td class="r" data-label="">
 								<button

@@ -355,4 +355,77 @@ export const enJobsContent = {
 	'jobs_content.release.resolved_by': '{resolution} by {who}',
 	'jobs_content.release.open': 'Open',
 	'jobs_content.release.needs_admin': 'Needs the tenant_admin role',
+
+	// The dashboard KPIs (routes/admin/jobs/[job]/analytics/series.ts); the other KPI labels and the
+	// unavailable reasons reuse the jobs.analytics.* keys.
+	'jobs_content.dashboard.kpi.cases_today': 'Cases today',
+	'jobs_content.dashboard.kpi.median_answer': 'Median time to answer',
+
+	// Refinements helpers (src/lib/refinements.ts): values, row actions, row states, space fields and
+	// the editors' client-side errors
+	'jobs_content.refinements.value.not_set': 'not set',
+	'jobs_content.refinements.value.none': 'none',
+	'jobs_content.refinements.action.revert': 'Revert to base',
+	'jobs_content.refinements.action.rebase': 'Keep mine',
+	'jobs_content.refinements.action.hide': 'Hide',
+	'jobs_content.refinements.action.unhide': 'Unhide',
+	'jobs_content.refinements.state.base': 'From the release',
+	'jobs_content.refinements.state.override': 'Refined',
+	'jobs_content.refinements.state.extension': 'Added by you',
+	'jobs_content.refinements.state.tombstone': 'Hidden',
+	'jobs_content.refinements.space.field.label': 'Label',
+	'jobs_content.refinements.space.field.required': 'Required fields',
+	'jobs_content.refinements.space.field.entities': 'Entities',
+	'jobs_content.refinements.space.field.key': 'Key',
+	'jobs_content.refinements.space.field.area': 'Area',
+	'jobs_content.refinements.space.field.request_type': 'Request type',
+	'jobs_content.refinements.space.field.procedure': 'Procedure',
+	'jobs_content.refinements.err.label_required': 'Label is required.',
+	'jobs_content.refinements.err.label_long': 'Label is at most {max} characters.',
+	'jobs_content.refinements.space.err.required_snake': 'Required fields are snake_case names (not {bad}).',
+	'jobs_content.refinements.space.err.required_dup': 'Each required field once.',
+
+	// Release conflicts (src/lib/conflicts.ts): what each kind means, its chip label, the resolutions
+	// and the release object names
+	'jobs_content.release.conflict.base_changed': 'The release changed this; your refinement still applies.',
+	'jobs_content.release.conflict.base_removed':
+		'The release removed this; your refinement has nothing under it.',
+	'jobs_content.release.conflict.base_added':
+		'The release now defines this too; yours wins until you choose.',
+	'jobs_content.release.conflict.parent_missing': 'What this belongs to is gone from the release.',
+	'jobs_content.release.conflict.base_shadowed': 'Your published version shadows a changed release version.',
+	'jobs_content.release.kind.base_changed': 'base changed',
+	'jobs_content.release.kind.base_removed': 'base removed',
+	'jobs_content.release.kind.base_added': 'base added',
+	'jobs_content.release.kind.parent_missing': 'parent missing',
+	'jobs_content.release.kind.base_shadowed': 'base shadowed',
+	'jobs_content.release.action.accept_base': 'Accept base',
+	'jobs_content.release.action.keep_mine': 'Keep mine',
+	'jobs_content.release.object.context_space': 'Context space',
+	'jobs_content.release.object.ontology_entity': 'Entity',
+	'jobs_content.release.object.ontology_attribute': 'Attribute',
+	'jobs_content.release.object.ontology_relation': 'Relation',
+	'jobs_content.release.object.procedure': 'Procedure',
+	'jobs_content.release.object.connector': 'Connector',
+	'jobs_content.release.object.connector_field_mapping': 'Field mapping',
+	'jobs_content.release.object.knowledge_store': 'Knowledge store',
+	'jobs_content.release.object.job_setting': 'Job setting',
+
+	// Legal matters helpers (src/lib/api/legal.ts): roles, draft validation and refusal codes
+	'jobs_content.matters.role.lead': 'Lead',
+	'jobs_content.matters.role.member': 'Member',
+	'jobs_content.matters.err.name_required': 'Name the matter.',
+	'jobs_content.matters.err.max': 'At most {max} characters.',
+	'jobs_content.matters.problem.reference_taken': 'Another matter of this job already has that reference.',
+	'jobs_content.matters.problem.last_lead': 'A matter needs at least one lead: make someone else lead first.',
+	'jobs_content.matters.problem.matter_has_runs':
+		'Research runs are filed under this matter; close it instead of deleting it.',
+	'jobs_content.matters.problem.matter_has_stores':
+		'Stores are attached to this matter; detach them before deleting it.',
+	'jobs_content.matters.problem.store_in_other_matter':
+		'That store (or one above or below it) already belongs to another matter.',
+	'jobs_content.matters.problem.matter_closed': 'This matter is closed. Reopen it first.',
+	'jobs_content.matters.problem.unknown_user': 'That person is not a user of this tenant.',
+	'jobs_content.matters.problem.unknown_store': 'That store is no longer a knowledge store of this job.',
+	'jobs_content.matters.problem.not_a_tenant_user': 'Only a user of this tenant can lead a matter.',
 } as const;

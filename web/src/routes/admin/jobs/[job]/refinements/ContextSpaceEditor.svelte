@@ -36,7 +36,7 @@
 	// The form starts from the current values; the page remounts the editor per row.
 	let draft = $state<SpaceDraft>(untrack(() => spaceDraft((tenant ?? base)!)));
 	const patch = $derived(spacePatch(current, draft));
-	const errors = $derived(spaceFormErrors(draft));
+	const errors = $derived(spaceFormErrors(draft, t));
 	$effect(() => {
 		dirty = Object.keys(patch).length > 0;
 	});
@@ -93,25 +93,25 @@
 			<tbody>
 				{#each SPACE_ROUTING as f}
 					<tr>
-						<td>{SPACE_FIELD_LABEL[f]}</td>
-						<td class="mono" dir="auto">{fmtValue(base?.[f])}</td>
+						<td>{t(SPACE_FIELD_LABEL[f])}</td>
+						<td class="mono" dir="auto">{fmtValue(base?.[f], t)}</td>
 						<td class="muted" title={t('jobs_content.refinements.space.routing_title')}>
-							<span class="mono" dir="auto">{fmtValue(current[f])}</span>{t(
+							<span class="mono" dir="auto">{fmtValue(current[f], t)}</span>{t(
 								'jobs_content.refinements.space.from_release',
 							)}
 						</td>
 					</tr>
 				{/each}
 				<tr>
-					<td><label for="cs-label">{SPACE_FIELD_LABEL.label}</label></td>
-					<td dir="auto">{fmtValue(base?.label)}</td>
+					<td><label for="cs-label">{t(SPACE_FIELD_LABEL.label)}</label></td>
+					<td dir="auto">{fmtValue(base?.label, t)}</td>
 					<td>
 						<input id="cs-label" class="input" bind:value={draft.label} autocomplete="off" dir="auto" />
 					</td>
 				</tr>
 				<tr>
-					<td><label for="cs-required">{SPACE_FIELD_LABEL.required}</label></td>
-					<td class="mono" dir="auto">{fmtValue(base?.required)}</td>
+					<td><label for="cs-required">{t(SPACE_FIELD_LABEL.required)}</label></td>
+					<td class="mono" dir="auto">{fmtValue(base?.required, t)}</td>
 					<td>
 						<input
 							id="cs-required"
@@ -125,10 +125,10 @@
 					</td>
 				</tr>
 				<tr>
-					<td>{SPACE_FIELD_LABEL.entities}</td>
-					<td class="mono" dir="auto">{fmtValue(base?.entities)}</td>
+					<td>{t(SPACE_FIELD_LABEL.entities)}</td>
+					<td class="mono" dir="auto">{fmtValue(base?.entities, t)}</td>
 					<td>
-						<fieldset class="choices" aria-label={SPACE_FIELD_LABEL.entities}>
+						<fieldset class="choices" aria-label={t(SPACE_FIELD_LABEL.entities)}>
 							{#each choices as name (name)}
 								<label class="choice">
 									<input
