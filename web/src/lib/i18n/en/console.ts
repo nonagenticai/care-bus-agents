@@ -64,9 +64,11 @@ export const enConsole = {
 		one: 'Showing the last {count} event per bus',
 		other: 'Showing the last {count} events per bus',
 	},
+	// English elides the noun ("50 older not shown"), so its two forms read the same; a locale
+	// whose adjective/noun inflects supplies its own forms. The count is still the family's key.
 	'console.trace.trimmed_hidden': {
-		one: '{count} older event not shown',
-		other: '{count} older events not shown',
+		one: '{count} older not shown',
+		other: '{count} older not shown',
 	},
 	'console.trace.open_case': 'open the case',
 	'console.trace.trimmed_tail': ' for its full trace).',
