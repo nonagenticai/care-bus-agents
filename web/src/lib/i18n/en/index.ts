@@ -2,6 +2,7 @@ import { enAdmin } from './admin';
 import { enCommon } from './common';
 import { enConsole } from './console';
 import { enJobs } from './jobs';
+import { enJobsContent } from './jobs_content';
 import { enKnowledge } from './knowledge';
 import { enOntology } from './ontology';
 import { enShell } from './shell';
@@ -16,6 +17,7 @@ export const en = {
 	...enAdmin,
 	...enKnowledge,
 	...enJobs,
+	...enJobsContent,
 	...enOntology,
 	...enConsole,
 } as const;

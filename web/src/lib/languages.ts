@@ -14,6 +14,18 @@ export const LANGUAGE_NAMES: Record<Language, string> = {
 	nl: 'Dutch',
 	pl: 'Polish',
 };
+
+/** The language's own name, used in selectors whatever the UI language is. */
+export const LANGUAGE_ENDONYMS: Record<Language, string> = {
+	ar: 'العربية',
+	de: 'Deutsch',
+	en: 'English',
+	es: 'Español',
+	fr: 'Français',
+	he: 'עברית',
+	nl: 'Nederlands',
+	pl: 'Polski',
+};
 export const DEFAULT_LANGUAGE: Language = 'en';
 
 /** The English name of a stored value; an unknown value reads as English, as it does on the server. */
