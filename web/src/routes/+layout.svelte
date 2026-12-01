@@ -15,6 +15,7 @@
 	import Toast from '$lib/ui/Toast.svelte';
 	import TenantPicker from '$lib/ui/TenantPicker.svelte';
 	import { tenantName } from '$lib/tenants';
+	import { dir, i18n, t } from '$lib/i18n/locale.svelte';
 
 	let { children } = $props();
 	const missing = missingConfig(env);
@@ -42,12 +43,12 @@
 	);
 	const roleLabel = $derived(
 		session.superAdmin
-			? 'Super admin'
+			? t('shell.role_super_admin')
 			: session.can('tenant_admin')
-				? 'Tenant admin'
+				? t('shell.role_tenant_admin')
 				: session.can('tenant_user')
-					? 'Tenant user'
-					: 'No role',
+					? t('shell.role_tenant_user')
+					: t('shell.role_none'),
 	);
 	function navigationToggle() {
 		if (narrow) navOpen = !navOpen;
@@ -58,75 +59,77 @@
 	const J = (sub = '') => jobPath(app.job, sub);
 	const NAV: [string, [string, string, string][]][] = $derived([
 		[
-			'Live',
+			t('nav.group.live'),
 			[
-				['/console', 'Console', 'console'],
-				['/chat', 'Customer chat', 'chat'],
+				['/console', t('nav.console'), 'console'],
+				['/chat', t('nav.chat'), 'chat'],
 			],
 		],
 		[
-			'Overview',
+			t('nav.group.overview'),
 			[
-				[J(), 'Dashboard', 'dashboard'],
-				[J('/analytics'), 'Analytics', 'analytics'],
+				[J(), t('nav.dashboard'), 'dashboard'],
+				[J('/analytics'), t('nav.analytics'), 'analytics'],
 			],
 		],
 		[
-			'Runtime',
+			t('nav.group.runtime'),
 			[
-				[J('/agents'), 'Agents', 'agents'],
-				[J('/buses'), 'Buses & topics', 'buses'],
-				[J('/cases'), 'Cases', 'cases'],
-				[J('/tasks'), 'Tasks', 'jobs'],
-				...(RESEARCH_ENABLED ? ([[J('/research'), 'Research', 'search']] as [string, string, string][]) : []),
+				[J('/agents'), t('nav.agents'), 'agents'],
+				[J('/buses'), t('nav.buses'), 'buses'],
+				[J('/cases'), t('nav.cases'), 'cases'],
+				[J('/tasks'), t('nav.tasks'), 'jobs'],
+				...(RESEARCH_ENABLED
+					? ([[J('/research'), t('nav.research'), 'search']] as [string, string, string][])
+					: []),
 				...(MATTERS_ENABLED
-					? ([[J('/matters'), 'Legal matters', 'cases']] as [string, string, string][])
+					? ([[J('/matters'), t('nav.matters'), 'cases']] as [string, string, string][])
 					: []),
 			],
 		],
 		[
-			'Knowledge',
+			t('nav.group.knowledge'),
 			[
-				[J('/ontology'), 'Ontology', 'ontology'],
-				[J('/procedures'), 'Procedures', 'procedures'],
-				[J('/knowledge'), 'Sources', 'knowledge'],
-				['/admin/knowledge/stores', 'Stores', 'stores'],
-				['/admin/knowledge/jobs', 'Ingest jobs', 'jobs'],
-				['/admin/knowledge/eval', 'RAG eval', 'analytics'],
+				[J('/ontology'), t('nav.ontology'), 'ontology'],
+				[J('/procedures'), t('nav.procedures'), 'procedures'],
+				[J('/knowledge'), t('nav.sources'), 'knowledge'],
+				['/admin/knowledge/stores', t('nav.stores'), 'stores'],
+				['/admin/knowledge/jobs', t('nav.ingest_jobs'), 'jobs'],
+				['/admin/knowledge/eval', t('nav.rag_eval'), 'analytics'],
 			],
 		],
 		[
-			'Integrations',
+			t('nav.group.integrations'),
 			[
-				[J('/tools'), 'MCP tools', 'tools'],
-				[J('/backends'), 'Backend systems', 'backends'],
-				[J('/gates'), 'Laya gates', 'audit'],
-				['/admin/providers', 'Providers', 'models'],
+				[J('/tools'), t('nav.tools'), 'tools'],
+				[J('/backends'), t('nav.backends'), 'backends'],
+				[J('/gates'), t('nav.gates'), 'audit'],
+				['/admin/providers', t('nav.providers'), 'models'],
 			],
 		],
 		[
-			'Release',
+			t('nav.group.release'),
 			[
-				[J('/refinements'), 'Base & refinements', 'procedures'],
-				[J('/release'), 'Release & conflicts', 'audit'],
+				[J('/refinements'), t('nav.refinements'), 'procedures'],
+				[J('/release'), t('nav.release'), 'audit'],
 			],
 		],
-		['Demo', [['/demo', 'Demo data', 'demo']]],
-		['Governance', [['/admin/audit', 'Audit log', 'audit']]],
+		[t('nav.group.demo'), [['/demo', t('nav.demo'), 'demo']]],
+		[t('nav.group.governance'), [['/admin/audit', t('nav.audit'), 'audit']]],
 		// Platform: Onboarding is super_admin only (routes::signups answers 403 to everyone else); Users was
 		// reachable only by typing its URL and is the tenant_admin's own user list, so both roles see it.
 		...(session.superAdmin || session.can('tenant_admin')
 			? ([
 					[
-						'Platform',
+						t('nav.group.platform'),
 						[
 							...(session.superAdmin
-								? ([['/admin/onboarding', 'Onboarding', 'onboarding']] as [string, string, string][])
+								? ([['/admin/onboarding', t('nav.onboarding'), 'onboarding']] as [string, string, string][])
 								: []),
 							...(session.can('tenant_admin')
 								? ([
-										['/admin/users', 'Users', 'agents'],
-										['/admin/tenant', 'Tenant settings', 'procedures'],
+										['/admin/users', t('nav.users'), 'agents'],
+										['/admin/tenant', t('nav.tenant'), 'procedures'],
 									] as [string, string, string][])
 								: []),
 						],
@@ -177,6 +180,13 @@
 		};
 	});
 
+	// The tenant's language sets the document language and writing direction (ar/he are RTL).
+	$effect(() => {
+		const root = document.documentElement;
+		root.lang = i18n.lang;
+		root.dir = dir();
+	});
+
 	if (!missing.length) {
 		const cfg = readConfig(env);
 		initAuth(cfg)
@@ -210,7 +220,9 @@
 	}
 </script>
 
-<svelte:head><title>{pageLabel ? `${pageLabel} · Care Bus` : 'Care Bus'}</title></svelte:head>
+<svelte:head>
+	<title>{pageLabel ? t('shell.page_title', { page: pageLabel }) : t('shell.title')}</title>
+</svelte:head>
 
 {#snippet navigation()}
 	<nav class="nav">
@@ -236,68 +248,63 @@
 	<main class="content">
 		<div class="view">
 			<div class="callout err">
-				<strong>This deployment is not configured</strong>
-				<span>
-					Missing runtime settings: {missing.join(', ')}. Set them in the pod's environment and restart; no
-					rebuild is needed.
-				</span>
+				<strong>{t('shell.config_missing_title')}</strong>
+				<span>{t('shell.config_missing_body', { missing: missing.join(', ') })}</span>
 			</div>
 		</div>
 	</main>
 {:else if authError}
 	<main class="content">
 		<div class="view">
-			<div class="callout err"><strong>Sign-in failed</strong><span>{authError}</span></div>
+			<div class="callout err"><strong>{t('shell.signin_failed')}</strong><span>{authError}</span></div>
 		</div>
 	</main>
 {:else if !app.ready}
-	<main class="content"><div class="view"><p class="muted">Signing in…</p></div></main>
+	<main class="content"><div class="view"><p class="muted">{t('shell.signing_in')}</p></div></main>
 {:else if app.blocked === 'not_provisioned'}
 	<main class="content">
 		<div class="view">
 			<div class="callout err" data-testid="not-provisioned">
-				<strong>Your account has no care-bus tenant yet</strong>
+				<strong>{t('shell.not_provisioned_title')}</strong>
 				<span>
-					You are signed in as {session.user?.name || session.me?.actor}, but care-bus has no tenant for this
-					account. Ask your organisation's administrator to add you, then sign in again.
+					{t('shell.not_provisioned_body', { actor: session.user?.name || session.me?.actor || '' })}
 				</span>
 			</div>
-			<button class="btn" type="button" onclick={() => logout()}>Sign out</button>
+			<button class="btn" type="button" onclick={() => logout()}>{t('shell.sign_out')}</button>
 		</div>
 	</main>
 {:else if app.blocked === 'tenant_suspended'}
 	<main class="content">
 		<div class="view">
 			<div class="callout err">
-				<strong>Your tenant is suspended</strong>
+				<strong>{t('shell.suspended_title')}</strong>
 				<span>
-					Care-bus is switched off for {session.me?.tenant?.name ?? 'your tenant'}. Contact your
-					administrator.
+					{t('shell.suspended_body', {
+						tenant: session.me?.tenant?.name ?? t('shell.your_tenant'),
+					})}
 				</span>
 			</div>
-			<button class="btn" type="button" onclick={() => logout()}>Sign out</button>
+			<button class="btn" type="button" onclick={() => logout()}>{t('shell.sign_out')}</button>
 		</div>
 	</main>
 {:else if app.blocked === 'pick_tenant'}
 	<main class="content">
 		<div class="view">
 			<div class="callout info">
-				<strong>Choose a tenant to act in</strong>
-				<span>
-					You are a super admin without a tenant of your own. Every page acts in the tenant you name here.
-				</span>
+				<strong>{t('shell.pick_tenant_title')}</strong>
+				<span>{t('shell.pick_tenant_body')}</span>
 			</div>
 			<TenantPicker />
-			<button class="btn" type="button" onclick={() => logout()}>Sign out</button>
+			<button class="btn" type="button" onclick={() => logout()}>{t('shell.sign_out')}</button>
 		</div>
 	</main>
 {:else}
 	<div class="shell" class:nav-collapsed={collapsed && !narrow}>
 		{#if !narrow}
-			<aside class="side" id="main-navigation" aria-label="Main navigation">
+			<aside class="side" id="main-navigation" aria-label={t('shell.main_navigation')}>
 				<div class="brand">
 					<span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-					<div><b>Care Bus</b><span>{job}</span></div>
+					<div><b>Care Bus</b><span dir="auto">{job}</span></div>
 				</div>
 				{@render navigation()}
 			</aside>
@@ -307,21 +314,25 @@
 				<button
 					class="icon-btn menu-btn"
 					type="button"
-					aria-label={narrow ? 'Open navigation' : collapsed ? 'Show navigation' : 'Hide navigation'}
+					aria-label={narrow
+						? t('shell.open_navigation')
+						: collapsed
+							? t('shell.show_navigation')
+							: t('shell.hide_navigation')}
 					aria-expanded={narrow ? navOpen : !collapsed}
 					aria-controls={narrow ? 'mobile-navigation' : 'main-navigation'}
 					onclick={navigationToggle}
 				>
 					<Icon name="menu" />
 				</button>
-				<span class="deployment">
+				<span class="deployment" dir="auto">
 					{#if environment}{environment} ·
 					{/if}{job}
 				</span>
 				{#if app.jobs.length > 1}
 					<select
 						class="input job-pick"
-						aria-label="Job"
+						aria-label={t('shell.job')}
 						value={app.job}
 						onchange={(e) => chooseJob(e.currentTarget.value)}
 					>
@@ -332,7 +343,7 @@
 					<button
 						class="icon-btn"
 						type="button"
-						aria-label={dark ? 'Switch to light mode' : 'Switch to dark mode'}
+						aria-label={dark ? t('shell.theme_light') : t('shell.theme_dark')}
 						onclick={toggleTheme}
 					>
 						<Icon name={dark ? 'sun' : 'moon'} />
@@ -341,14 +352,14 @@
 						<button
 							class="btn sm"
 							type="button"
-							title="The tenant every page acts in (X-Active-Tenant-Id)"
+							title={t('shell.tenant_button_title')}
 							onclick={() => (tenantOpen = true)}
 						>
-							Tenant: {tenantLabel}
+							<span dir="auto">{t('shell.tenant_button', { tenant: tenantLabel ?? '' })}</span>
 						</button>
 					{/if}
-					<span>{session.user?.name} · {roleLabel}</span>
-					<button class="btn sm" type="button" onclick={() => logout()}>Sign out</button>
+					<span dir="auto">{session.user?.name} · {roleLabel}</span>
+					<button class="btn sm" type="button" onclick={() => logout()}>{t('shell.sign_out')}</button>
 				</div>
 			</div>
 			<main class="content">
@@ -359,12 +370,12 @@
 		</div>
 	</div>
 	{#if session.superAdmin}
-		<Drawer bind:open={tenantOpen} title="Act in tenant">
+		<Drawer bind:open={tenantOpen} title={t('shell.act_in_tenant')}>
 			{#if tenantOpen}<TenantPicker onpicked={() => (tenantOpen = false)} />{/if}
 		</Drawer>
 	{/if}
 	{#if narrow}
-		<Drawer bind:open={navOpen} title="Navigation">
+		<Drawer bind:open={navOpen} title={t('shell.navigation')}>
 			<div id="mobile-navigation">{@render navigation()}</div>
 		</Drawer>
 	{/if}

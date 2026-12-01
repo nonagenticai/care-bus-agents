@@ -2,6 +2,7 @@ import type { Api } from './api/client';
 import { ApiError, DEFAULT_JOB } from './api/client';
 import type { JobSummary, Me, TenantSummary } from './api/types';
 import { session, type User } from './auth/session.svelte';
+import { setLocale } from './i18n/locale.svelte';
 import { toast } from './ui/toaster.svelte';
 import { CHECKING_TEXT, classifyWriteError, type WriteOutcome } from './write-outcome';
 
@@ -103,6 +104,18 @@ export async function loadTenants(): Promise<string | null> {
 }
 
 /**
+ * The tenant's answer language, which the Admin/console UI follows. Null, an unknown code or a
+ * failed read (a caller with no active tenant, a suspended tenant) means English.
+ */
+async function loadLocale(a: Api): Promise<void> {
+	try {
+		setLocale((await a.tenantSettings()).language);
+	} catch {
+		setLocale(null);
+	}
+}
+
+/**
  * After sign-in: who the caller is (`GET /api/me`), which tenant a super_admin acts in (the one kept in
  * sessionStorage, if it still exists), and which job (`GET /api/jobs`). Sets `app.blocked` instead of throwing
  * for the three states a caller can be in without access.
@@ -120,6 +133,9 @@ export async function bootstrapScope(a: Api, user: User): Promise<void> {
 		}
 	}
 	session.set(user, me);
+	// The tenant's language drives the Admin/console UI; resolve it before `ready` so no page
+	// renders in the previous language. A failure falls back to English.
+	await loadLocale(a);
 	// Keep `blocked` set until the job list is known: clearing it first lets LegacyRedirect run with the
 	// bootstrap job (`DEFAULT_JOB`) and an empty list, landing a picked tenant on a job it does not have.
 	let blocked = blockedFor(me);
@@ -151,6 +167,7 @@ export async function switchTenant(tenantId: string): Promise<string | null> {
 	}
 	writeStored(TENANT_KEY, id);
 	session.set(session.user, me);
+	await loadLocale(a);
 	// Same ordering as bootstrapScope: the new tenant's jobs must be known before the shell renders, or a
 	// pick from the tenant picker can still route to the previous/default job.
 	let blocked = blockedFor(me);

@@ -3,6 +3,7 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { LANGUAGES, LANGUAGE_NAMES, languageName } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
+	import { setLocale } from '$lib/i18n/locale.svelte';
 	import type { TenantSettings } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
@@ -28,6 +29,8 @@
 		);
 		busy = false;
 		if (ok) {
+			// The Admin UI follows the tenant language: switch immediately, then re-read the resource.
+			setLocale(selected || null);
 			choice = null;
 			await settings.refresh();
 		}

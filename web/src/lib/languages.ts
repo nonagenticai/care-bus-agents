@@ -21,3 +21,9 @@ export function languageName(code: string | null | undefined): string {
 	if (!code) return LANGUAGE_NAMES[DEFAULT_LANGUAGE];
 	return LANGUAGE_NAMES[code as Language] ?? LANGUAGE_NAMES[DEFAULT_LANGUAGE];
 }
+
+/** The primary subtag of a language tag, when it is one we write; unknown values read as English. */
+export function languageCode(value: string | null | undefined): Language {
+	const primary = (value ?? '').trim().toLowerCase().split(/[-_]/)[0];
+	return (LANGUAGES as readonly string[]).includes(primary ?? '') ? (primary as Language) : DEFAULT_LANGUAGE;
+}

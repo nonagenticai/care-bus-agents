@@ -343,7 +343,8 @@ function llmProviderStore() {
  * Mocks carebus-api. `down` lists path prefixes that answer 503 so pages must show "Unavailable".
  * `override` replaces the body served for an exact path (e.g. an overview with no resolved cases); both name
  * job routes without the job prefix. `role` is the tenant role `GET /api/me` reports (default `tenant_admin`);
- * `me` replaces that body entirely (super_admin, unprovisioned). A job route requested without the
+ * `me` replaces that body entirely (super_admin, unprovisioned); a function receives the request's
+ * `x-active-tenant-id`, so a super_admin's tenant switch can be exercised. A job route requested without the
  * `/api/jobs/{job}` prefix answers 404, like carebus-api.
  */
 export async function mockApi(
@@ -352,7 +353,7 @@ export async function mockApi(
 		down?: string[];
 		override?: Record<string, unknown>;
 		role?: 'tenant_admin' | 'tenant_user';
-		me?: Record<string, unknown>;
+		me?: Record<string, unknown> | ((tenant: string | null) => Record<string, unknown>);
 		/** `GET /api/jobs` items (default: the bootstrap job only). */
 		jobs?: { key: string; label: string; on_bus?: boolean }[];
 		/** `GET /api/jobs/{job}/settings` (default: the demo customer and the five demo starters). */
@@ -361,6 +362,11 @@ export async function mockApi(
 			override?: Record<string, string | null>;
 			effective?: Record<string, string | null>;
 		};
+		/**
+		 * `GET /api/tenant/settings` (default: no language, i.e. English). A function receives the
+		 * request's `x-active-tenant-id`, so a super_admin's tenant switch can vary the language.
+		 */
+		tenantSettings?: { language: string | null } | ((tenant: string | null) => { language: string | null });
 	} = {},
 ): Promise<Sent[]> {
 	const starters = [
@@ -375,7 +381,7 @@ export async function mockApi(
 		override: {},
 		effective: { demo_customer: 'C-10482', starters },
 	};
-	const me = opts.me ?? {
+	const defaultMe = {
 		sub: E2E_ACTOR,
 		actor: E2E_ACTOR,
 		super_admin: false,
@@ -383,6 +389,8 @@ export async function mockApi(
 		tenant: { id: E2E_TENANT, name: 'Bootstrap tenant', role: opts.role ?? 'tenant_admin', status: 'active' },
 		active_tenant: E2E_TENANT,
 	};
+	const meFor = (tenant: string | null): Record<string, unknown> =>
+		typeof opts.me === 'function' ? opts.me(tenant) : (opts.me ?? defaultMe);
 	const sent: Sent[] = [];
 	const sse: string[] = [];
 	// Ontology relations are stateful so a write shows up on the next GET, like routes::ontology.
@@ -408,7 +416,20 @@ export async function mockApi(
 		const parts = p.split('/').filter(Boolean); // ['api', 'streams', ...]
 		if (!scoped && JOB_ROUTES.has(parts[1] ?? ''))
 			return ok(route, { error: { code: 'not_found', message: `route not found: ${url.pathname}` } }, 404);
-		if (p === '/api/me' && method === 'GET') return ok(route, me);
+		if (p === '/api/me' && method === 'GET')
+			return ok(route, meFor(route.request().headers()['x-active-tenant-id'] ?? null));
+		if (p === '/api/tenant/settings' && method === 'GET') {
+			const tenant = route.request().headers()['x-active-tenant-id'] ?? null;
+			const body =
+				typeof opts.tenantSettings === 'function'
+					? opts.tenantSettings(tenant)
+					: (opts.tenantSettings ?? { language: null });
+			return ok(route, body);
+		}
+		if (p === '/api/tenant/settings' && method === 'PUT') {
+			const body = route.request().postDataJSON() as { language?: string | null } | null;
+			return ok(route, { language: body?.language ?? null });
+		}
 		if (p === '/api/jobs' && method === 'GET')
 			return ok(route, {
 				items: (opts.jobs ?? [{ key: E2E_JOB, label: 'Customer care' }]).map((j) => ({
