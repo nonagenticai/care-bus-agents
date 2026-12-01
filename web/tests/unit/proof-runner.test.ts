@@ -1,8 +1,11 @@
 // web/tests/unit/proof-runner.test.ts
 // The proof Job is manual, so nothing in carebus CI used to exercise proof/run.mjs itself: its
-// corpus floor could be deleted and every other gate stays green. This runs the runner on a
-// weakened corpus and asserts it fails before any prover or BDD call. It lives under web/ because
-// that is the only Node test runner the repo's CI executes.
+// corpus floor could be deleted or lowered and every other gate stays green. This runs the runner
+// on a weakened corpus — one kind at a time — and asserts it fails before any prover or BDD call.
+//
+// The floors below are the APPROVED POLICY, pinned here on purpose: a corpus one vector short of
+// any kind must fail the runner, so lowering a floor in proof/run.mjs (or removing the gate) is a
+// red test, not a silent weakening. Raising the policy passes only once the corpus has the vectors.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,34 +17,54 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REPO = join(WEB, '..');
 const VECTORS = join(REPO, 'proof', 'vectors', 'carebus-vectors.json');
 
-describe('the proof runner refuses a weakened corpus', () => {
-	it('fails with verdict FAIL before any service call', () => {
-		const dir = mkdtempSync(join(tmpdir(), 'carebus-proof-'));
-		const corpus = JSON.parse(readFileSync(VECTORS, 'utf8')) as { strip: unknown[] };
-		corpus.strip = corpus.strip.slice(0, corpus.strip.length - 1);
-		writeFileSync(join(dir, 'carebus-vectors.json'), JSON.stringify(corpus));
-		const started = Date.now();
-		const run = spawnSync('node', [join(REPO, 'proof', 'run.mjs')], {
-			encoding: 'utf8',
-			timeout: 30_000,
-			// A PROOF_ROOT with only the corpus: the floor check must stop the run before it reads
-			// the model or calls the prover, so there is nothing else to serve. The four service
-			// URLs are required at module load; discard-port dummies prove none is ever dialled.
-			env: {
-				...process.env,
-				PROOF_ROOT: dir,
-				WORK_DIR: join(dir, 'work'),
-				BDD_URL: 'http://127.0.0.1:9',
-				LEAN_URL: 'http://127.0.0.1:9',
-				KEYCLOAK_TOKEN_URL: 'http://127.0.0.1:9',
-				LICENSES_URL: 'http://127.0.0.1:9',
-			},
-		});
-		expect(run.status, run.stderr).toBe(1);
-		expect(run.stdout).toContain('"verdict":"FAIL"');
-		expect(run.stdout).toContain('approved floor is 24');
-		expect(run.stdout).not.toContain('"lean"');
-		expect(run.stdout).not.toContain('"bdd"');
-		expect(Date.now() - started).toBeLessThan(15_000);
+const FLOORS = { strip: 24, newlines: 8, faq: 8 } as const;
+type Kind = keyof typeof FLOORS;
+
+type Corpus = Record<Kind, unknown[]> & Record<string, unknown>;
+
+/** Run the proof runner against `corpus` in a throwaway PROOF_ROOT. */
+function runProof(corpus: Corpus) {
+	const dir = mkdtempSync(join(tmpdir(), 'carebus-proof-'));
+	writeFileSync(join(dir, 'carebus-vectors.json'), JSON.stringify(corpus));
+	const started = Date.now();
+	const run = spawnSync('node', [join(REPO, 'proof', 'run.mjs')], {
+		encoding: 'utf8',
+		timeout: 30_000,
+		// The four service URLs are required at module load; discard-port dummies prove none is
+		// dialled before the corpus check exits.
+		env: {
+			...process.env,
+			PROOF_ROOT: dir,
+			WORK_DIR: join(dir, 'work'),
+			BDD_URL: 'http://127.0.0.1:9',
+			LEAN_URL: 'http://127.0.0.1:9',
+			KEYCLOAK_TOKEN_URL: 'http://127.0.0.1:9',
+			LICENSES_URL: 'http://127.0.0.1:9',
+		},
 	});
+	return { ...run, elapsedMs: Date.now() - started };
+}
+
+describe('the proof runner refuses a weakened corpus', () => {
+	const real = JSON.parse(readFileSync(VECTORS, 'utf8')) as Corpus;
+
+	it('holds the approved corpus', () => {
+		for (const kind of Object.keys(FLOORS) as Kind[]) {
+			expect(real[kind].length, `${kind} vectors`).toBeGreaterThanOrEqual(FLOORS[kind]);
+		}
+	});
+
+	for (const kind of Object.keys(FLOORS) as Kind[]) {
+		it(`fails on ${FLOORS[kind] - 1} ${kind} vectors, before any service call`, () => {
+			const corpus: Corpus = { ...real, [kind]: real[kind].slice(0, FLOORS[kind] - 1) };
+			const run = runProof(corpus);
+			expect(run.status, run.stderr).toBe(1);
+			expect(run.stdout).toContain('"verdict":"FAIL"');
+			expect(run.stdout).toContain(`approved floor is ${FLOORS[kind]}`);
+			// No prover, no BDD: the corpus is checked first.
+			expect(run.stdout).not.toContain('"lean"');
+			expect(run.stdout).not.toContain('"bdd"');
+			expect(run.elapsedMs).toBeLessThan(15_000);
+		});
+	}
 });
