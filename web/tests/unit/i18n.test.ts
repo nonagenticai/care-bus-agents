@@ -46,6 +46,16 @@ describe('admin i18n', () => {
 		}
 	});
 
+	it('every locale translates every key', () => {
+		for (const [lang, messages] of Object.entries(LOCALES)) {
+			const missing = Object.keys(en).filter((k) => messages[k as keyof typeof en] === undefined);
+			expect(
+				missing,
+				`${lang} is missing ${missing.length} key(s): ${missing.slice(0, 10).join(', ')}`,
+			).toEqual([]);
+		}
+	});
+
 	it('has an object for every supported language', () => {
 		expect(Object.keys(LOCALES).sort()).toEqual(['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl']);
 	});

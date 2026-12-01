@@ -6,6 +6,7 @@ import type { Api } from '../../src/lib/api/client';
 import type { TenantSettings } from '../../src/lib/api/types';
 import { app } from '../../src/lib/app.svelte';
 import { session } from '../../src/lib/auth/session.svelte';
+import { setLocale } from '../../src/lib/i18n/locale.svelte';
 import { meAs } from './me';
 import TenantSettingsPage from '../../src/routes/admin/tenant/+page.svelte';
 
@@ -14,6 +15,8 @@ const stored = (language: string | null): TenantSettings => ({ language });
 afterEach(() => {
 	cleanup();
 	app.api = null;
+	// A save applies the tenant language to the UI; reset it so the next test renders English.
+	setLocale('en');
 });
 
 async function flush() {

@@ -9,10 +9,10 @@ import { nl } from './nl';
 import { pl } from './pl';
 
 /**
- * Every supported locale. A locale may be partial while translations are in flight; `tIn`
- * falls back to `en` for a missing key. The catalogue test requires a complete set.
+ * Every supported locale, complete: each translates every English key (compile-enforced per
+ * locale). `tIn` still falls back to `en` as a safety net.
  */
-export const LOCALES: Record<Language, Partial<Record<AdminKey, string>>> = {
+export const LOCALES: Record<Language, Record<AdminKey, string>> = {
 	ar,
 	de,
 	en,
