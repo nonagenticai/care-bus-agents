@@ -56,7 +56,8 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   matches an entry in `known-generated-defects.json` (spec title + error
   substring, with the evidence). Any unmatched generated failure fails the Job.
 - **Lean** (`lean4-prover`, ns `lean4-prover`): `CareBusModel.lean`, extended
-  with one named theorem per vector in `vectors/carebus-vectors.json`, is
+  with one named theorem per vector in `vectors/carebus-vectors.json` (the
+  marker-strip fixpoint, the newline unescaper and the faq arm), is
   kernel-checked through `POST /api/check`; `NegativeControl.lean` must be
   refused, so the check is non-vacuous.
 - **Soundness of that check**: the prover's `valid` is "exit 0 and no error" and
@@ -64,9 +65,15 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   theorem (refusing `sorryAx` and any axiom outside Lean's three core admits)
   and refuses a `sorry`/`admit` token in the source.
 - **Corpus agreement**: the Rust unit test
-  `the_proof_vectors_are_what_the_code_does` asserts the same JSON, so the Lean
-  model cannot drift from the shipped `without_citation_markers` /
-  `compose_reply` without one of the two sides failing.
+  `the_proof_vectors_are_what_the_code_does` asserts the same JSON for
+  `without_citation_markers`, `unescaped_newlines` and `compose_reply`, asserts
+  every strip output is a fixpoint, and checks citation stripping exhaustively
+  over every string of up to seven characters from `[ ] 1 2 a space` at bounds
+  0–3, so the Lean model cannot drift from the shipped code without one of the
+  two sides failing.
+- **Idempotence**: `strip_idempotent` proves `strip (strip x) = strip x` for
+  every input in the Lean model, including adjacent brackets that a single
+  scan would turn into a new marker.
 - **Latency**: each acceptance answer's measured time is recorded and gated at
   120 s, the same bound the scenarios state. The local models are expected to be
   slow; raise `LATENCY_BUDGET_MS` deliberately, never to make a red run green.
@@ -74,12 +81,19 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
 ## What it does not prove
 
 - The Lean model is not a universal refinement of the Rust code: it is checked
-  against a shared, Rust-asserted corpus and a length theorem. A Rust change
-  outside the corpus is not caught by the model.
-- `unescaped_newlines` is out of the Lean model (covered by the Rust tests).
+  against a shared, Rust-asserted corpus, the length theorems and the fixpoint
+  idempotence theorem. A Rust change outside what those functions model is not
+  caught by the model.
+- The corpus does not cover two parser edges: Rust's `parse::<usize>()` accepts a
+  leading `+` (`[+1]` is stripped by Rust, kept by the Lean model), and `str::trim`
+  strips Unicode whitespace while the model's `trim` handles ASCII only. Neither
+  shape is produced by the answer models today; the corpus pins the shapes they do
+  produce.
 - The admin case page is proven by the live Playwright spec under
   `web/tests/live/` (both viewports), which is host-run, not attested by the
   Job. Telegram and the other channels are not covered.
-- One pathological input is stated, not hidden: adjacent brackets can synthesise
-  a new marker, so the one-pass stripper is not idempotent on `[[1]2]`. The
-  citation shapes the models produce never place `[` directly against `[`.
+- The citation stripper is a fixpoint in both the Rust loop and the Lean model;
+  `strip_idempotent` proves the model's result is stable for every input, and
+  the Rust test checks the corpus plus that same six-character, length-7 domain
+  exhaustively. The fixed point collapses pathological adjacent-bracket prose
+  (`[[1]2]` → empty) rather than leaking a synthesized marker.

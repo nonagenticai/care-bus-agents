@@ -1,5 +1,5 @@
 {
-  "about": "One corpus, two consumers: the Rust unit test in crates/carebus/src/interaction.rs asserts without_citation_markers/compose_reply against it, and proof/run.mjs turns it into Lean theorems that lean4-prover decides. Drift on either side fails.",
+  "about": "One corpus, two consumers: the Rust unit test in crates/carebus/src/interaction.rs asserts without_citation_markers/unescaped_newlines/compose_reply against it, and proof/run.mjs turns it into Lean theorems that lean4-prover decides. Drift on either side fails.",
   "strip": [
     { "text": "word[1] next", "max": 1, "expected": "word next" },
     { "text": "word [1] next", "max": 1, "expected": "word next" },
@@ -10,12 +10,25 @@
     { "text": "Open source [1, 2] and public [1].", "max": 2, "expected": "Open source and public." },
     { "text": "a claim [1, 9]", "max": 2, "expected": "a claim [1, 9]" },
     { "text": "The 2026 [5] review covers the rest.", "max": 4, "expected": "The 2026 [5] review covers the rest." },
-    { "text": "[[1]2]", "max": 2, "expected": "[2]" },
+    { "text": "[[1]2]", "max": 2, "expected": "" },
+    { "text": "[[1]]", "max": 2, "expected": "[]" },
+    { "text": "a[[1]2]b", "max": 2, "expected": "ab" },
+    { "text": "[[1]2] tail", "max": 2, "expected": "tail" },
     { "text": "channels [1][2][3][4]. Prices [2].", "max": 4, "expected": "channels. Prices." },
     { "text": "marker [1]", "max": 0, "expected": "marker [1]" },
     { "text": "€5 [1] pricing", "max": 1, "expected": "€5 pricing" },
     { "text": "", "max": 3, "expected": "" },
     { "text": "   ", "max": 3, "expected": "" }
+  ],
+  "newlines": [
+    { "text": "Care Bus is open source.\\n\\nhttps://example.test [1]", "expected": "Care Bus is open source.\n\nhttps://example.test [1]" },
+    { "text": "a\\nb", "expected": "a\nb" },
+    { "text": "a\\r\\nb", "expected": "a\nb" },
+    { "text": "a\\rb", "expected": "a\nb" },
+    { "text": "a\\\\nb", "expected": "a\\\nb" },
+    { "text": "no escapes", "expected": "no escapes" },
+    { "text": "\\r\\n", "expected": "\n" },
+    { "text": "trailing\\n", "expected": "trailing\n" }
   ],
   "faq": [
     {
@@ -64,6 +77,13 @@
       "sources": [],
       "kind": "answer",
       "expected": ""
+    },
+    {
+      "answer": "Care Bus is open source.\\n\\nhttps://example.test [1]",
+      "citations": ["a"],
+      "sources": [],
+      "kind": "answer",
+      "expected": "Care Bus is open source.\n\nhttps://example.test"
     }
   ]
 }
