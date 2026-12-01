@@ -39,3 +39,10 @@ Feature: The proof cannot silently weaken
     When run.mjs is invoked without MINT_APP
     Then it mints for the same app key
     # Verify: crates/carebus/tests/proof_contract.rs
+
+  @verify=proof-integrity::no-carveout
+  Scenario: no generated failure is tolerated
+    Given the known-generated-defects list is empty
+    When the generated suite reports a failure
+    Then the Job fails with the unclassified-failure message instead of classifying it
+    # Verify: crates/carebus/tests/proof_contract.rs

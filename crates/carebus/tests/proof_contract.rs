@@ -149,3 +149,19 @@ fn the_runner_default_matches_the_jobs_bundle_app() {
         "the runner's default MINT_APP and the Job's must name the same app key"
     );
 }
+
+/// The proof tolerates no generated failure: `known-generated-defects.json` may not grow a
+/// carve-out again without this test failing in review. The list is empty because the
+/// inspection fix (`bdd_playwright_service` fef9fc0) removed its only cause.
+#[test]
+fn no_generated_failure_is_tolerated() {
+    let raw = read("proof/known-generated-defects.json");
+    let defects: serde_json::Value =
+        serde_json::from_str(&raw).expect("known-generated-defects.json parses");
+    let n = defects["generated"].as_array().map(Vec::len);
+    assert_eq!(
+        n,
+        Some(0),
+        "a generated-failure carve-out exists; fix the generator or justify it in review"
+    );
+}
