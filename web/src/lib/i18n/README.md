@@ -9,9 +9,9 @@ The shell sets `<html lang>`/`dir` (`ar`/`he` are RTL).
 - `en/` holds the English source, one fragment per extraction slice (`common`, `shell`, `admin`,
   `knowledge`, `jobs`, `ontology`, `console`). `en/index.ts` merges them; `AdminKey` is
   `keyof typeof en`. A slice adds its keys to its own fragment only.
-- `locales/<lang>.ts` holds translations as `Partial<Record<AdminKey, string>>`. A missing key
-  falls back to English. The final catalogue test requires every key in every language and equal
-  placeholder sets.
+- `locales/<lang>.ts` holds a COMPLETE catalog typed `Record<AdminKey, string>` (compile-enforced).
+  `LOCALES` is `Record<Language, Record<AdminKey, string>>`; `tIn` still falls back to English as a
+  safety net. The catalogue test asserts every key in every language and equal placeholder sets.
 - Keys are flat and namespaced by slice: `common.*`, `shell.*`, `nav.*`, `admin.*`,
   `knowledge.*`, `jobs.*`, `ontology.*`, `console.*`.
 
