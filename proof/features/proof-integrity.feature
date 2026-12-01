@@ -18,6 +18,14 @@ Feature: The proof cannot silently weaken
     Then run.mjs fails the attestation in seconds, before any prover or BDD call
     # Verify: proof/run.mjs
 
+  @verify=proof-integrity::floor-per-kind
+  Scenario: a lowered floor for any vector kind fails CI
+    Given the approved floors 24/8/8 pinned in the spawn test
+    When any kind is one vector short of its floor
+    Then the runner exits 1 with that kind's floor message before any service call
+    And the real corpus is asserted to meet every floor
+    # Verify: web/tests/unit/proof-runner.test.ts
+
   @verify=proof-integrity::feature-contract
   Scenario: every proof scenario carries a verify tag and a live Verify line
     Given both feature files under proof/features
