@@ -40,10 +40,10 @@ Feature: Counts and language names follow the tenant's language
     # Verify: web/tests/e2e/i18n.spec.ts + web/tests/unit/i18n.test.ts
 
   @verify=i18n-plurals::english-default
-  Scenario: English stays unchanged
+  Scenario: English stays the default and the existing suite is unchanged
     Given a tenant with no language
     When the full e2e suite runs
-    Then every existing assertion passes and the UI is identical English
+    Then every existing assertion passes and English remains the default UI language
     # Verify: web/tests/e2e/i18n.spec.ts
 
   @verify=i18n-plurals::live

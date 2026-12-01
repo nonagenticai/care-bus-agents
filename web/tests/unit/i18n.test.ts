@@ -148,7 +148,8 @@ describe('admin i18n', () => {
 				const forms = typeof value === 'string' ? [value] : Object.values(value);
 				for (const form of forms) {
 					// "(s)"/"(es)" attached to a word is the plural hack; " (s)" after a space is a unit (seconds).
-					expect(form, `${lang}:${key} has an "(s)" hack`).not.toMatch(/[A-Za-z]\((?:s|es)\)/);
+					// \p{L} with /u so a non-ASCII word (e.g. "créé(s)") cannot slip through.
+					expect(form, `${lang}:${key} has an "(s)" hack`).not.toMatch(/[\p{L}]\((?:s|es)\)/u);
 				}
 			}
 		}
