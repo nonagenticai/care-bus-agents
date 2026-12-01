@@ -66,9 +66,11 @@ export const enConsole = {
 	},
 	// English elides the noun ("50 older not shown"), so its two forms read the same; a locale
 	// whose adjective/noun inflects supplies its own forms. The count is still the family's key.
+	// The " (" that opens the "(open the case …)" parenthetical ends this family, not the template,
+	// so the whole sentence is catalog-composed and a unit test can guard it (e2e is local-only).
 	'console.trace.trimmed_hidden': {
-		one: '{count} older not shown',
-		other: '{count} older not shown',
+		one: '{count} older not shown (',
+		other: '{count} older not shown (',
 	},
 	'console.trace.open_case': 'open the case',
 	'console.trace.trimmed_tail': ' for its full trace).',

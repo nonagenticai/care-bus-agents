@@ -79,15 +79,51 @@ fn every_proof_scenario_carries_a_verify_tag_and_a_live_verify_path() {
     }
 }
 
+/// The runner's approved floors, read from its own source so the two cannot drift: raising or
+/// lowering a floor in `proof/run.mjs` changes what this test enforces.
+fn runner_floors() -> Vec<(String, usize)> {
+    let runner = read("proof/run.mjs");
+    let line = runner
+        .lines()
+        .find(|l| l.contains("const VECTOR_FLOORS = {"))
+        .expect("proof/run.mjs declares VECTOR_FLOORS");
+    let body = line
+        .split('{')
+        .nth(1)
+        .expect("a VECTOR_FLOORS object")
+        .split('}')
+        .next()
+        .expect("a closed VECTOR_FLOORS object");
+    let floors: Vec<(String, usize)> = body
+        .split(',')
+        .filter_map(|pair| {
+            let (key, value) = pair.split_once(':')?;
+            let key = key.trim();
+            let value = value.trim().parse().ok()?;
+            if key.is_empty() {
+                None
+            } else {
+                Some((key.to_string(), value))
+            }
+        })
+        .collect();
+    assert_eq!(
+        floors.len(),
+        3,
+        "VECTOR_FLOORS names strip, newlines and faq"
+    );
+    floors
+}
+
 #[test]
 fn the_corpus_meets_its_approved_floors() {
     let raw = read("proof/vectors/carebus-vectors.json");
     let vectors: serde_json::Value = serde_json::from_str(&raw).expect("the corpus parses as JSON");
-    for (kind, floor) in [("strip", 24), ("newlines", 8), ("faq", 8)] {
-        let n = vectors[kind].as_array().map(Vec::len).unwrap_or(0);
+    for (kind, floor) in runner_floors() {
+        let n = vectors[kind.as_str()].as_array().map(Vec::len).unwrap_or(0);
         assert!(
             n >= floor,
-            "{kind}: {n} vectors, the approved floor is {floor} (proof/run.mjs VECTOR_FLOORS)"
+            "{kind}: {n} vectors, the runner's approved floor is {floor}"
         );
     }
 }

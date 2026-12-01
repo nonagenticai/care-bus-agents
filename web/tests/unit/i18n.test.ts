@@ -21,10 +21,11 @@ const pluralKeys = (Object.keys(en) as (keyof typeof en)[]).filter((k) => isFami
  * (`{documents}`), the JSON viewer / eval progress (`{total}`) and the store size chips
  * (`{chunks}`/`{tokens}`) escaped it.
  *
- * `{max}`/`{min}` are validation bounds, not display counts: every bound the UI shows is at
- * least 20 (SPACE_LABEL_MAX/STORE_LABEL_MAX 120, MAX_PRECHECK 500, QUESTION_MAX 8000,
- * STORES_MAX 20, MATTER_NAME_MAX 200, MATTER_REFERENCE_MAX 100), so no reachable value falls
- * in a language's one/few band.
+ * `{max}`/`{min}` are validation bounds, not display counts. The only bounds that govern a noun
+ * in the catalog are the "at most {max} characters / stores" messages, and every one of those is
+ * >= 20 (SPACE_LABEL_MAX/STORE_LABEL_MAX 120, MAX_PRECHECK 500, QUESTION_MAX 8000, STORES_MAX 20,
+ * MATTER_NAME_MAX 200, MATTER_REFERENCE_MAX 100), so no reachable value falls in a one/few band.
+ * The provider temperature and gate-score bounds govern no noun.
  */
 const COUNT_PLACEHOLDERS = [
 	'count',
@@ -37,6 +38,7 @@ const COUNT_PLACEHOLDERS = [
 	'rows',
 	'remaining',
 	'steps',
+	'seconds',
 ] as const;
 const COUNT_WORD = new RegExp(`\\{(${COUNT_PLACEHOLDERS.join('|')})\\}\\s+[A-Za-z]`);
 
@@ -49,6 +51,8 @@ const COUNT_LABEL_ALLOW = new Map([
 	['admin.onboarding.step_summary', '"{done}/{total} done" is a progress label; "done" is a participle'],
 	['knowledge.stores.result_summary', '"{total} total" is a modifier, not a governed noun'],
 	['admin.onboarding.steps_failed', '"{steps} failed" is a participle, not a governed noun'],
+	['jobs_content.research.detail.updating_every', '"{seconds} s" is a unit symbol, not a noun'],
+	['knowledge.eval.run_detail_took', '"{seconds} s" is a unit symbol, not a noun'],
 ]);
 
 const LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
@@ -177,10 +181,30 @@ describe('admin i18n', () => {
 			}
 		}
 		expect(tpIn('en', 'console.trace.trimmed_shown', 1)).toBe('Showing the last 1 event per bus');
-		expect(tpIn('en', 'console.trace.trimmed_hidden', 1)).toBe('1 older not shown');
+		expect(tpIn('en', 'console.trace.trimmed_hidden', 1)).toBe('1 older not shown (');
 		expect(tpIn('pl', 'console.trace.trimmed_shown', 2)).not.toBe(
 			tpIn('pl', 'console.trace.trimmed_shown', 5),
 		);
+	});
+
+	it('composes the trace note into the sentence the UI shows', () => {
+		// The template joins these keys and the link text; the " (" that opens the parenthetical is
+		// the hidden family's tail, so this composes the same string without a browser. (The e2e
+		// canary runs locally only, so this is the CI-side guard for the whole sentence.)
+		const sentence = (lang: (typeof LANGUAGES)[number], shown: number, hidden: number) =>
+			`${tpIn(lang, 'console.trace.trimmed_shown', shown)}; ${tpIn(lang, 'console.trace.trimmed_hidden', hidden)}${tIn(lang, 'console.trace.open_case')}${tIn(lang, 'console.trace.trimmed_tail')}`;
+		expect(sentence('en', 300, 50)).toBe(
+			'Showing the last 300 events per bus; 50 older not shown (open the case for its full trace).',
+		);
+		expect(sentence('en', 1, 1)).toBe(
+			'Showing the last 1 event per bus; 1 older not shown (open the case for its full trace).',
+		);
+		for (const lang of LANGUAGES) {
+			expect(
+				tpIn(lang, 'console.trace.trimmed_hidden', 5).endsWith('('),
+				`${lang}: the hidden form opens the parenthetical`,
+			).toBe(true);
+		}
 	});
 
 	it('fills {count} and the caller placeholders in the selected form', () => {

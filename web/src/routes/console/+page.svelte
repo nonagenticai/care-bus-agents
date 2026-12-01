@@ -414,7 +414,7 @@
 						{tp('console.trace.trimmed_shown', MAX_PER_LANE)}; {tp(
 							'console.trace.trimmed_hidden',
 							store.trimmed,
-						)} ({#if act}<a href={jobPath(app.job, `/cases/${encodeURIComponent(act.caseId)}`)}>
+						)}{#if act}<a href={jobPath(app.job, `/cases/${encodeURIComponent(act.caseId)}`)}>
 								{t('console.trace.open_case')}
 							</a>{:else}{t('console.trace.open_case')}{/if}{t('console.trace.trimmed_tail')}
 					</span>

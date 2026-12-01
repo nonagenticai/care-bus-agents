@@ -1084,7 +1084,10 @@ export const de: LocaleCatalog = {
 		one: 'Angezeigt wird der neueste {count} Job.',
 		other: 'Angezeigt werden die neuesten {count} Jobs.',
 	},
-	'knowledge.jobs.polling': 'Laufende Jobs: Diese Liste wird alle {seconds} Sekunden aktualisiert.',
+	'knowledge.jobs.polling': {
+		one: 'Laufende Jobs: Diese Liste wird alle {count} Sekunde aktualisiert.',
+		other: 'Laufende Jobs: Diese Liste wird alle {count} Sekunden aktualisiert.',
+	},
 	'knowledge.jobs.search_label': 'Ingest-Jobs durchsuchen',
 	'knowledge.jobs.search_placeholder': 'Job, Quelle oder Status suchen',
 	'knowledge.jobs.no_match': 'Keine Ingest-Jobs entsprechen „{search}“.',
@@ -2681,8 +2684,8 @@ export const de: LocaleCatalog = {
 		other: 'Angezeigt werden die letzten {count} Ereignisse je Bus',
 	},
 	'console.trace.trimmed_hidden': {
-		one: '{count} älteres Ereignis wird nicht angezeigt',
-		other: '{count} ältere Ereignisse werden nicht angezeigt',
+		one: '{count} älteres Ereignis wird nicht angezeigt (',
+		other: '{count} ältere Ereignisse werden nicht angezeigt (',
 	},
 	'console.trace.open_case': 'den Fall öffnen',
 	'console.trace.trimmed_tail': ' für den vollständigen Trace).',

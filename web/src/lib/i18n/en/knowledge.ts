@@ -241,7 +241,10 @@ export const enKnowledge = {
 		one: 'Showing the newest {count} job.',
 		other: 'Showing the newest {count} jobs.',
 	},
-	'knowledge.jobs.polling': 'Jobs in progress: this list refreshes every {seconds} seconds.',
+	'knowledge.jobs.polling': {
+		one: 'Jobs in progress: this list refreshes every {count} second.',
+		other: 'Jobs in progress: this list refreshes every {count} seconds.',
+	},
 	'knowledge.jobs.search_label': 'Search ingest jobs',
 	'knowledge.jobs.search_placeholder': 'Search job, source or status',
 	'knowledge.jobs.no_match': 'No ingest jobs match “{search}”.',

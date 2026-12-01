@@ -1081,7 +1081,10 @@ export const nl: LocaleCatalog = {
 		one: 'De {count} nieuwste taak wordt getoond.',
 		other: 'De {count} nieuwste taken worden getoond.',
 	},
-	'knowledge.jobs.polling': 'Taken die lopen: deze lijst wordt elke {seconds} seconden vernieuwd.',
+	'knowledge.jobs.polling': {
+		one: 'Taken die lopen: deze lijst wordt elke {count} seconde vernieuwd.',
+		other: 'Taken die lopen: deze lijst wordt elke {count} seconden vernieuwd.',
+	},
 	'knowledge.jobs.search_label': 'Ingestietaken zoeken',
 	'knowledge.jobs.search_placeholder': 'Zoek op taak, bron of status',
 	'knowledge.jobs.no_match': 'Geen ingestietaken die overeenkomen met “{search}”.',
@@ -2650,8 +2653,8 @@ export const nl: LocaleCatalog = {
 		other: 'De laatste {count} gebeurtenissen per bus worden getoond',
 	},
 	'console.trace.trimmed_hidden': {
-		one: '{count} oudere gebeurtenis wordt niet getoond',
-		other: '{count} oudere gebeurtenissen worden niet getoond',
+		one: '{count} oudere gebeurtenis wordt niet getoond (',
+		other: '{count} oudere gebeurtenissen worden niet getoond (',
 	},
 	'console.trace.open_case': 'de zaak openen',
 	'console.trace.trimmed_tail': ' voor de volledige trace).',
