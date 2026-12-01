@@ -63,7 +63,11 @@ test('the demo tenant admin UI follows pl and ar and returns to English', async 
 		await expect(page.locator('main select.input option[value="en"]')).toHaveText('Angielski', {
 			timeout: 60_000,
 		});
-		// The shipped catalogs carry no "(s)" hack on the rendered page.
+
+		// A counting surface renders the Polish form of the family (and no English "(s)" hack): the
+		// agents page shows "{count} consumer" through tp.
+		await page.goto(`/admin/jobs/${JOB}/agents`);
+		await expect(page.getByText(/konsument/).first()).toBeVisible({ timeout: 60_000 });
 		await expect(page.locator('main')).not.toContainText('(s)');
 
 		await setTenantLanguage(page, 'ar');

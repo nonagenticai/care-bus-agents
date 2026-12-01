@@ -142,12 +142,17 @@ describe('admin i18n', () => {
 	});
 
 	it('has no manual plural hack and no ungoverned count-word string', () => {
-		for (const [key, value] of Object.entries(en)) {
-			const forms = typeof value === 'string' ? [value] : Object.values(value);
-			for (const form of forms) {
-				// "(s)"/"(es)" attached to a word is the plural hack; " (s)" after a space is a unit (seconds).
-				expect(form, `${key} has an "(s)" hack`).not.toMatch(/[A-Za-z]\((?:s|es)\)/);
+		// The hack ban covers every locale, not just English: a translated "(s)" is the same defect.
+		for (const [lang, messages] of Object.entries(LOCALES)) {
+			for (const [key, value] of Object.entries(messages)) {
+				const forms = typeof value === 'string' ? [value] : Object.values(value);
+				for (const form of forms) {
+					// "(s)"/"(es)" attached to a word is the plural hack; " (s)" after a space is a unit (seconds).
+					expect(form, `${lang}:${key} has an "(s)" hack`).not.toMatch(/[A-Za-z]\((?:s|es)\)/);
+				}
 			}
+		}
+		for (const [key, value] of Object.entries(en)) {
 			if (typeof value === 'string' && /\{count\}\s+[A-Za-z]/.test(value)) {
 				expect(COUNT_LABEL_ALLOW.has(key), `${key} must be a plural family (or allowlisted)`).toBe(true);
 			}
