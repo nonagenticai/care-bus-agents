@@ -3,6 +3,7 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { isLastAdmin } from '$lib/tenants';
+	import { t } from '$lib/i18n/locale.svelte';
 	import type { Paged, TenantRole, TenantUser } from '$lib/api/types';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Card from '$lib/ui/Card.svelte';
@@ -17,7 +18,6 @@
 	/** A tenant admin may not remove or demote the last tenant_admin; a super_admin may (routes::tenancy). */
 	const guardLast = $derived(!session.superAdmin);
 	const list = $derived(users.value.state === 'ok' ? users.value.data.items : []);
-	const LAST = "The tenant's last tenant_admin. Add another tenant_admin first.";
 	let busy = $state(false);
 	let sub = $state('');
 	let displayName = $state('');
@@ -37,8 +37,8 @@
 		if (!s) return;
 		const ok = await run(
 			() => api().saveTenantUser(tenant, s, { tenant_role: role, display_name: displayName.trim() || null }),
-			`Added ${s}.`,
-			'Not added',
+			t('admin.users.added', { user: s }),
+			t('admin.users.not_added'),
 		);
 		if (ok) {
 			sub = '';
@@ -49,8 +49,8 @@
 	const setRole = (u: TenantUser, r: TenantRole) =>
 		run(
 			() => api().saveTenantUser(tenant, u.sub, { tenant_role: r, display_name: u.display_name }),
-			`${u.display_name ?? u.sub} is now ${r}.`,
-			'Role not changed',
+			t('admin.users.role_changed', { user: u.display_name ?? u.sub, role: r }),
+			t('admin.users.role_not_changed'),
 		);
 	/** Two-step removal: the first click arms the row, the second removes. */
 	let confirmSub = $state<string | null>(null);
@@ -62,8 +62,8 @@
 		confirmSub = null;
 		await run(
 			() => api().removeTenantUser(tenant, u.sub),
-			`Removed ${u.display_name ?? u.sub}.`,
-			'Not removed',
+			t('admin.users.removed', { user: u.display_name ?? u.sub }),
+			t('admin.users.not_removed'),
 		);
 	}
 	const lastAdmin = (u: TenantUser) => guardLast && isLastAdmin(list, u.sub);
@@ -72,71 +72,83 @@
 
 <header class="page-head">
 	<div>
-		<h1>Users</h1>
-		<p>
-			Who may use care-bus in this tenant. Users sign in with Keycloak; add them here by their Keycloak
-			subject (sub). A tenant_admin changes configuration, a tenant_user uses the console and reads the admin
-			pages.
-		</p>
+		<h1>{t('admin.users.title')}</h1>
+		<p>{t('admin.users.intro')}</p>
 	</div>
 </header>
 {#if !canWrite}
-	<Callout kind="info" title="Read only">
-		You can view the users. Managing them needs the tenant_admin role.
+	<Callout kind="info" title={t('admin.users.read_only')}>
+		{t('admin.users.read_only_body')}
 	</Callout>
 {/if}
 
 <Freshness resource={users} />
 {#if users.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if users.value.state === 'unavailable'}
 	<Unavailable reason={users.value.reason} retry={users.retry} />
 {:else if users.value.state === 'empty'}
-	<div class="empty">This tenant has no users yet.</div>
+	<div class="empty">{t('admin.users.empty')}</div>
 {:else}
 	<Card cls="flush">
 		<div class="tbl-wrap">
 			<table class="tbl stack-phone" data-testid="tenant-users">
 				<thead>
-					<tr><th>User</th><th>Name</th><th>Role</th><th>Updated</th><th aria-label="Actions"></th></tr>
+					<tr>
+						<th>{t('admin.users.col.user')}</th>
+						<th>{t('common.name')}</th>
+						<th>{t('common.role')}</th>
+						<th>{t('admin.users.col.updated')}</th>
+						<th aria-label={t('common.actions')}></th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each list as u (u.sub)}
 						<tr data-sub={u.sub}>
-							<td class="mono" data-label="User">{u.sub}</td>
-							<td data-label="Name">{u.display_name ?? '—'}</td>
-							<td data-label="Role">
+							<td class="mono" data-label={t('admin.users.col.user')} dir="auto">{u.sub}</td>
+							<td data-label={t('common.name')} dir="auto">{u.display_name ?? '—'}</td>
+							<td data-label={t('common.role')}>
 								<select
 									class="input"
-									aria-label={`Role of ${u.sub}`}
+									aria-label={t('admin.users.role_aria', { user: u.sub })}
 									value={u.tenant_role}
 									disabled={!canWrite || busy || lastAdmin(u)}
-									title={!canWrite ? 'Needs the tenant_admin role' : lastAdmin(u) ? LAST : ''}
+									title={!canWrite
+										? t('admin.users.needs_admin')
+										: lastAdmin(u)
+											? t('admin.users.last_admin')
+											: ''}
 									onchange={(e) => setRole(u, e.currentTarget.value as TenantRole)}
 								>
 									<option value="tenant_admin">tenant_admin</option>
 									<option value="tenant_user">tenant_user</option>
 								</select>
 							</td>
-							<td data-label="Updated">{when(u.updated_at)} · {u.updated_by}</td>
+							<td data-label={t('admin.users.col.updated')}>
+								{when(u.updated_at)} · <span dir="auto">{u.updated_by}</span>
+							</td>
 							<td class="r" data-label="">
 								{#if confirmSub === u.sub}
-									<span class="muted">Remove?</span>
+									<span class="muted">{t('admin.users.confirm_remove')}</span>
 									<button class="btn sm danger" type="button" disabled={busy} onclick={() => remove(u)}>
-										Remove
+										{t('common.remove')}
 									</button>
 									<button class="btn sm" type="button" disabled={busy} onclick={() => (confirmSub = null)}>
-										Keep
+										{t('admin.users.keep')}
 									</button>
 								{:else}
 									<button
 										class="btn sm"
 										type="button"
 										disabled={!canWrite || busy || lastAdmin(u)}
-										title={!canWrite ? 'Needs the tenant_admin role' : lastAdmin(u) ? LAST : ''}
+										title={!canWrite
+											? t('admin.users.needs_admin')
+											: lastAdmin(u)
+												? t('admin.users.last_admin')
+												: ''}
 										onclick={() => (confirmSub = u.sub)}
 									>
-										Remove
+										{t('common.remove')}
 									</button>
 								{/if}
 							</td>
@@ -148,11 +160,11 @@
 	</Card>
 {/if}
 
-<Card title="Add a user">
+<Card title={t('admin.users.add_card')}>
 	<form class="add" onsubmit={add}>
 		<fieldset class="fields" disabled={!canWrite || busy}>
 			<label class="field">
-				<span class="label">Keycloak subject (sub)</span><input
+				<span class="label">{t('admin.users.sub_label')}</span><input
 					class="input mono"
 					autocomplete="off"
 					spellcheck="false"
@@ -160,10 +172,13 @@
 				/>
 			</label>
 			<label class="field">
-				<span class="label">Display name</span><input class="input" bind:value={displayName} />
+				<span class="label">{t('admin.users.display_name')}</span><input
+					class="input"
+					bind:value={displayName}
+				/>
 			</label>
 			<label class="field">
-				<span class="label">Role</span>
+				<span class="label">{t('common.role')}</span>
 				<select class="input" bind:value={role}>
 					<option value="tenant_user">tenant_user</option>
 					<option value="tenant_admin">tenant_admin</option>
@@ -174,9 +189,9 @@
 			class="btn primary"
 			type="submit"
 			disabled={!canWrite || busy || !sub.trim()}
-			title={canWrite ? '' : 'Needs the tenant_admin role'}
+			title={canWrite ? '' : t('admin.users.needs_admin')}
 		>
-			Add user
+			{t('admin.users.add')}
 		</button>
 	</form>
 </Card>

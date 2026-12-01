@@ -7,7 +7,8 @@
 	import { Resource } from '$lib/load.svelte';
 	import { debounce } from '$lib/debounce';
 	import type { AuditRow, Paged } from '$lib/api/types';
-	import { ACTOR_TYPES, RESOURCE_TYPES, actorTypeLabel, auditSummary, resourceTypeLabel } from './labels';
+	import { t } from '$lib/i18n/locale.svelte';
+	import { ACTOR_TYPES, RESOURCE_TYPES, actorTypeKey, auditSummary, resourceTypeKey } from './labels';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Status from '$lib/ui/Status.svelte';
@@ -65,6 +66,15 @@
 	let open = $state(false);
 	let sel = $state<AuditRow | null>(null);
 	const when = (iso: string) => iso.replace('T', ' ').slice(0, 19);
+	/** The label of an actor/resource type: the catalog's, else the raw value (as it always was). */
+	const actorText = (v: string) => {
+		const key = actorTypeKey(v);
+		return key ? t(key) : v.replaceAll('_', ' ');
+	};
+	const resourceText = (v: string) => {
+		const key = resourceTypeKey(v);
+		return key ? t(key) : v.replaceAll('_', ' ');
+	};
 	function select(r: AuditRow) {
 		sel = r;
 		open = true;
@@ -90,8 +100,8 @@
 
 <header class="page-head">
 	<div>
-		<h1>Audit log</h1>
-		<p>Admin changes and tool calls, newest first.</p>
+		<h1>{t('admin.audit.title')}</h1>
+		<p>{t('admin.audit.intro')}</p>
 	</div>
 	<div class="actions"><Freshness resource={res} /></div>
 </header>
@@ -103,65 +113,81 @@
 			class="input"
 			style="flex:1;min-width:180px"
 			bind:value={get_text, set_text}
-			placeholder="Search actor, action or resource"
-			aria-label="Search audit log"
+			placeholder={t('admin.audit.search_placeholder')}
+			aria-label={t('admin.audit.search_aria')}
 		/>
 		<!-- prettier-ignore -->
 		<select
 			class="input"
 			style="width:auto"
 			bind:value={get_actorType, set_actorType}
-			aria-label="Actor type"
+			aria-label={t('admin.audit.actor_aria')}
 		>
-			<option value="">All actors</option>
-			{#each ACTOR_TYPES as [k, l]}<option value={k}>{l}</option>{/each}
+			<option value="">{t('admin.audit.all_actors')}</option>
+			{#each ACTOR_TYPES as [k, l]}<option value={k}>{t(l)}</option>{/each}
 		</select>
 		<!-- prettier-ignore -->
-		<select class="input" style="width:auto" bind:value={get_status, set_status} aria-label="Status">
-			<option value="">All statuses</option>
-			<option value="success">Success</option>
-			<option value="failure">Failure</option>
+		<select
+			class="input"
+			style="width:auto"
+			bind:value={get_status, set_status}
+			aria-label={t('admin.audit.col.status')}
+		>
+			<option value="">{t('admin.audit.all_statuses')}</option>
+			<option value="success">{t('admin.audit.status.success')}</option>
+			<option value="failure">{t('admin.audit.status.failure')}</option>
 		</select>
 		<!-- prettier-ignore -->
 		<select
 			class="input"
 			style="width:auto"
 			bind:value={get_resourceType, set_resourceType}
-			aria-label="Resource type"
+			aria-label={t('admin.audit.resource_aria')}
 		>
-			<option value="">All resources</option>
-			{#each RESOURCE_TYPES as [k, l]}<option value={k}>{l}</option>{/each}
+			<option value="">{t('admin.audit.all_resources')}</option>
+			{#each RESOURCE_TYPES as [k, l]}<option value={k}>{t(l)}</option>{/each}
 		</select>
 		{#if app.jobs.length > 1}
 			<!-- prettier-ignore -->
-			<select class="input" style="width:auto" bind:value={get_job, set_job} aria-label="Job">
-				<option value="">All jobs</option>
+			<select
+				class="input"
+				style="width:auto"
+				bind:value={get_job, set_job}
+				aria-label={t('admin.audit.job_aria')}
+			>
+				<option value="">{t('admin.audit.all_jobs')}</option>
 				{#each app.jobs as j (j.key)}<option value={j.key}>{j.label}</option>{/each}
 			</select>
 		{/if}
-		{#if filtered}<button class="btn sm" type="button" onclick={clear}>Clear filters</button>{/if}
+		{#if filtered}<button class="btn sm" type="button" onclick={clear}>{t('admin.audit.clear')}</button>{/if}
 	</div>
 
 	{#if view.state === 'loading'}
-		<p class="muted" style="padding:0 16px 16px">Loading…</p>
+		<p class="muted" style="padding:0 16px 16px">{t('common.loading')}</p>
 	{:else if view.state === 'unavailable'}
 		<div style="padding:0 16px 16px">
 			<Unavailable reason={view.reason} retry={res.retry} />
 		</div>
 	{:else if view.state === 'empty'}
 		<div class="empty" style="padding:0 16px 16px">
-			{filtered ? 'No audit rows match these filters.' : 'No audit rows yet.'}
+			{filtered ? t('admin.audit.empty_filtered') : t('admin.audit.empty')}
 		</div>
 	{:else}
 		<div class="tbl-wrap">
 			<table class="tbl clickable dense stack-phone">
 				<thead>
-					<tr><th>When</th><th>Actor</th><th>Action</th><th>Resource</th><th>Status</th></tr>
+					<tr>
+						<th>{t('admin.audit.col.when')}</th>
+						<th>{t('admin.audit.col.actor')}</th>
+						<th>{t('admin.audit.col.action')}</th>
+						<th>{t('admin.audit.col.resource')}</th>
+						<th>{t('admin.audit.col.status')}</th>
+					</tr>
 				</thead>
 				<tbody>
 					{#each view.state === 'ok' ? view.data.items : [] as r (r.id)}
 						<tr onclick={() => select(r)}>
-							<td data-label="When">
+							<td data-label={t('admin.audit.col.when')}>
 								<button
 									type="button"
 									class="table-action mono"
@@ -173,15 +199,20 @@
 									{when(r.timestamp)}
 								</button>
 							</td>
-							<td data-label="Actor">
-								{actorTypeLabel(r.actor_type)}<span class="cell-sub mono">{r.actor_id}</span>
+							<td data-label={t('admin.audit.col.actor')}>
+								{actorText(r.actor_type)}<span class="cell-sub mono" dir="auto">{r.actor_id}</span>
 							</td>
-							<td class="mono" data-label="Action">{r.action_type}</td>
-							<td data-label="Resource">
-								{resourceTypeLabel(r.resource_type)}<span class="cell-sub mono">{r.resource_id}</span>
+							<td class="mono" data-label={t('admin.audit.col.action')} dir="auto">{r.action_type}</td>
+							<td data-label={t('admin.audit.col.resource')}>
+								{resourceText(r.resource_type)}<span class="cell-sub mono" dir="auto">{r.resource_id}</span>
 							</td>
-							<td data-label="Status">
-								<Status word={r.status} label={r.status === 'success' ? 'Success' : 'Failure'} />
+							<td data-label={t('admin.audit.col.status')}>
+								<Status
+									word={r.status}
+									label={r.status === 'success'
+										? t('admin.audit.status.success')
+										: t('admin.audit.status.failure')}
+								/>
 							</td>
 						</tr>
 					{/each}
@@ -197,12 +228,12 @@
 		busy={res.refreshing}
 	/>
 {:else if before && view.state !== 'loading'}<Pagination escape next={null} count={0} />{/if}
-<Drawer bind:open title={sel ? `${sel.action_type} · ${resourceTypeLabel(sel.resource_type)}` : ''}>
+<Drawer bind:open title={sel ? `${sel.action_type} · ${resourceText(sel.resource_type)}` : ''}>
 	{#if sel}
-		<KeyValues pairs={auditSummary(sel)} />
-		<h3>Details</h3>
+		<KeyValues pairs={auditSummary(sel, t)} />
+		<h3>{t('common.details')}</h3>
 		{#if Object.keys(sel.details ?? {}).length}<JsonView value={sel.details} />{:else}<p class="muted">
-				No details recorded.
+				{t('admin.audit.no_details')}
 			</p>{/if}
 	{/if}
 </Drawer>
