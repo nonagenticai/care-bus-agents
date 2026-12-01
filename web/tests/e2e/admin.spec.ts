@@ -68,7 +68,7 @@ test('an account with no care-bus tenant sees the not-provisioned state, no page
 	await page.goto('/admin');
 	await expect(page.getByText('Your account has no care-bus tenant yet')).toBeVisible();
 	await expect(page.getByRole('navigation')).toHaveCount(0);
-	expect(sent.map((r) => r.path)).toEqual(['/api/me']);
+	expect(sent.map((r) => r.path)).toEqual(['/api/me', '/api/tenant/settings']);
 });
 
 test('a super_admin without a tenant picks one; every call then names it', async ({ page }) => {

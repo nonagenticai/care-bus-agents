@@ -352,10 +352,11 @@
 						<button
 							class="btn sm"
 							type="button"
+							dir="auto"
 							title={t('shell.tenant_button_title')}
 							onclick={() => (tenantOpen = true)}
 						>
-							<span dir="auto">{t('shell.tenant_button', { tenant: tenantLabel ?? '' })}</span>
+							{t('shell.tenant_button', { tenant: tenantLabel ?? '' })}
 						</button>
 					{/if}
 					<span dir="auto">{session.user?.name} · {roleLabel}</span>
