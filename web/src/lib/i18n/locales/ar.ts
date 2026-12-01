@@ -2618,4 +2618,6 @@ export const ar: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'عامل الإجراءات',
 	'console.agent.name.tool_executor': 'منفّذ الأدوات (جسر MCP)',
 	'console.agent.holding_line': 'سأل العميل عن مزيد من التفاصيل',
+	'shell.tenant_switch.invalid_id': 'معرّف المستأجر هو uuid مثل aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'لا يوجد مستأجر بهذا المعرّف.',
 };

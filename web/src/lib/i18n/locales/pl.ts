@@ -2681,4 +2681,7 @@ export const pl: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'worker procedur',
 	'console.agent.name.tool_executor': 'Wykonawca narzędzi (mostek MCP)',
 	'console.agent.holding_line': 'poprosił klienta o więcej szczegółów',
+	'shell.tenant_switch.invalid_id':
+		'Identyfikator dzierżawy to uuid, np. aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'Nie ma dzierżawy o tym identyfikatorze.',
 };

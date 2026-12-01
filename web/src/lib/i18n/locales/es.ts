@@ -2712,4 +2712,7 @@ export const es: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'worker de procedimientos',
 	'console.agent.name.tool_executor': 'Ejecutor de herramientas (puente MCP)',
 	'console.agent.holding_line': 'pidió más detalles al cliente',
+	'shell.tenant_switch.invalid_id':
+		'El ID de un inquilino es un uuid como aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'No hay ningún inquilino con ese ID.',
 };

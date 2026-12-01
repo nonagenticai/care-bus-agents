@@ -2702,4 +2702,6 @@ export const nl: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'procedures-worker',
 	'console.agent.name.tool_executor': 'Toolexecutor (MCP-brug)',
 	'console.agent.holding_line': 'heeft de klant om meer gegevens gevraagd',
+	'shell.tenant_switch.invalid_id': 'Een tenant-id is een uuid zoals aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'Geen tenant met die id.',
 };

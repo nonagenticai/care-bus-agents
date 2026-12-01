@@ -119,7 +119,7 @@
 	function baseHint(f: ConnectorFaultField): string | null {
 		if (!draft?.overridden || !baseConn) return null;
 		const b = baseConn[f];
-		return JSON.stringify(b ?? null) === JSON.stringify(draft[f] ?? null) ? null : fmtValue(b);
+		return JSON.stringify(b ?? null) === JSON.stringify(draft[f] ?? null) ? null : fmtValue(b, t);
 	}
 	/** Drop this tenant's refinement: the connector is the release's again. */
 	async function revertToBase() {

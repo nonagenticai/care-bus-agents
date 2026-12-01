@@ -33,6 +33,8 @@ export const enShell = {
 	'shell.role_tenant_admin': 'Tenant admin',
 	'shell.role_tenant_user': 'Tenant user',
 	'shell.role_none': 'No role',
+	'shell.tenant_switch.invalid_id': 'A tenant id is a uuid such as aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'No tenant with that id.',
 	'shell.page_title': '{page} · Care Bus',
 	'shell.title': 'Care Bus',
 	'nav.group.live': 'Live',

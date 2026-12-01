@@ -39,6 +39,8 @@ test('English stays the default when the tenant sets no language', async ({ page
 });
 
 test('a super_admin tenant switch relabels the shell without a reload', async ({ page }) => {
+	const A = 'aaaaaaaa-0000-4000-8000-000000000001';
+	const B = 'aaaaaaaa-0000-4000-8000-000000000002';
 	await mockApi(page, {
 		me: (tenant) => ({
 			sub: 'e2e-super',
@@ -46,20 +48,26 @@ test('a super_admin tenant switch relabels the shell without a reload', async ({
 			super_admin: true,
 			release_writer: false,
 			tenant: null,
-			active_tenant: tenant ?? 'aaaaaaaa-0000-4000-8000-000000000001',
+			active_tenant: tenant ?? A,
 		}),
+		tenants: [
+			{ id: A, name: 'English tenant' },
+			{ id: B, name: 'Polish tenant' },
+		],
 		jobs: [{ key: 'website_chat', label: 'Website chat' }],
-		tenantSettings: (tenant) => ({ language: tenant?.endsWith('0002') ? 'pl' : 'en' }),
+		tenantSettings: (tenant) => ({ language: tenant === B ? 'pl' : 'en' }),
 	});
 	await page.goto('/console');
-	await openNav(page);
-	await expect(page.locator('nav')).toContainText('Console');
-	// The stored tenant is what bootstrapScope restores on reload; with it set, the shell follows
-	// the newly chosen tenant's language.
-	await page.evaluate(() =>
-		sessionStorage.setItem('carebus-active-tenant', 'aaaaaaaa-0000-4000-8000-000000000002'),
-	);
-	await page.reload();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+	// Pick the other tenant in the picker; switchTenant refetches the settings and relabels in place.
+	await page.getByRole('button', { name: /^Tenant: / }).click();
+	const picker = page.getByTestId('tenant-picker');
+	await expect(picker).toBeVisible();
+	await picker.getByRole('button', { name: /Polish tenant/ }).click();
+	await expect(page.locator('html')).toHaveAttribute('lang', 'pl');
+	await expect(page).toHaveTitle('Konsola · Care Bus');
 	await openNav(page);
 	await expect(page.locator('nav')).toContainText('Konsola');
+	const stored = await page.evaluate(() => sessionStorage.getItem('carebus-active-tenant'));
+	expect(stored).toBe(B);
 });

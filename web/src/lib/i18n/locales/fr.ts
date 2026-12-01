@@ -2728,4 +2728,7 @@ export const fr: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'worker procédures',
 	'console.agent.name.tool_executor': 'Exécuteur d’outils (pont MCP)',
 	'console.agent.holding_line': 'a demandé plus de détails au client',
+	'shell.tenant_switch.invalid_id':
+		'Un identifiant de locataire est un uuid tel que aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'Aucun locataire ne correspond à cet identifiant.',
 };

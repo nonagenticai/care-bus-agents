@@ -2724,4 +2724,7 @@ export const de: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'Prozedur-Worker',
 	'console.agent.name.tool_executor': 'Tool-Executor (MCP-Brücke)',
 	'console.agent.holding_line': 'Hat den Kunden um weitere Angaben gebeten',
+	'shell.tenant_switch.invalid_id':
+		'Eine Mandanten-ID ist eine UUID wie aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'Kein Mandant mit dieser ID.',
 };

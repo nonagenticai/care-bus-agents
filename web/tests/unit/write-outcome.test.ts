@@ -4,7 +4,6 @@ import { guard, guardOutcome } from '../../src/lib/app.svelte';
 import { toastState } from '../../src/lib/ui/toaster.svelte';
 import {
 	CONNECTOR_FAULTS,
-	checkingText,
 	classifyWriteError,
 	compareConnector,
 	compareProvider,
@@ -12,12 +11,10 @@ import {
 	compareSource,
 	faultyMappingRows,
 	fieldFault,
-	notSavedText,
 	orNull,
 	reconcile,
 	reconcileText,
 	sameValue,
-	unreachableText,
 } from '../../src/lib/write-outcome';
 import { draftOf, inputOf } from '../../src/lib/sources';
 import type { Connector, Source } from '../../src/lib/api/types';
@@ -57,7 +54,7 @@ describe('guardOutcome', () => {
 	});
 	it('says a check is running when the caller reconciles', async () => {
 		await guardOutcome(fail(504, 'http_504'), 'Saved.', 'Not saved', { reconcile: true });
-		expect(toastState.msg).toBe(checkingText());
+		expect(toastState.msg).toBe('No answer came back. Checking whether the change was saved…');
 	});
 	it('keeps the boolean guard() working', async () => {
 		expect(await guard(async () => 1, 'Saved.')).toBe(true);
@@ -98,8 +95,12 @@ describe('reconcile', () => {
 		expect(reconcileText({ kind: 'confirmed', unchecked: ['API key'] })).toMatch(
 			/Only the non-secret fields could be checked; the API key is never shown back/,
 		);
-		expect(reconcileText({ kind: 'not_saved', differs: [] })).toBe(notSavedText());
-		expect(reconcileText({ kind: 'unreachable' })).toBe(unreachableText());
+		expect(reconcileText({ kind: 'not_saved', differs: [] })).toBe(
+			'Not saved — your changes are still here; you can save again.',
+		);
+		expect(reconcileText({ kind: 'unreachable' })).toBe(
+			"Still can't reach the server; your changes are kept.",
+		);
 	});
 });
 

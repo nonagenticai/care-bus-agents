@@ -367,6 +367,8 @@ export async function mockApi(
 		 * request's `x-active-tenant-id`, so a super_admin's tenant switch can vary the language.
 		 */
 		tenantSettings?: { language: string | null } | ((tenant: string | null) => { language: string | null });
+		/** `GET /api/tenants` (default: one tenant, the bootstrap tenant). */
+		tenants?: { id: string; name: string; status?: string }[];
 	} = {},
 ): Promise<Sent[]> {
 	const starters = [
@@ -430,6 +432,13 @@ export async function mockApi(
 			const body = route.request().postDataJSON() as { language?: string | null } | null;
 			return ok(route, { language: body?.language ?? null });
 		}
+		if (p === '/api/tenants' && method === 'GET')
+			return ok(route, {
+				items: (opts.tenants ?? [{ id: E2E_TENANT, name: 'Bootstrap tenant', status: 'active' }]).map(
+					(t) => ({ status: 'active', ...t }),
+				),
+				next: null,
+			});
 		if (p === '/api/jobs' && method === 'GET')
 			return ok(route, {
 				items: (opts.jobs ?? [{ key: E2E_JOB, label: 'Customer care' }]).map((j) => ({

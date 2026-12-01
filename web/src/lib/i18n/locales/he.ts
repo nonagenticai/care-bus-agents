@@ -2540,4 +2540,6 @@ export const he: Record<AdminKey, string> = {
 	'console.agent.name.worker_procedures': 'עובד נהלים',
 	'console.agent.name.tool_executor': 'מבצע כלים (גשר MCP)',
 	'console.agent.holding_line': 'ביקש מהלקוח פרטים נוספים',
+	'shell.tenant_switch.invalid_id': 'מזהה דייר הוא uuid כגון aaaaaaaa-0000-4000-8000-000000000099.',
+	'shell.tenant_switch.not_found': 'אין דייר עם מזהה זה.',
 };

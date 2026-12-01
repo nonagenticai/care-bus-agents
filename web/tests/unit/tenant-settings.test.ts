@@ -6,7 +6,7 @@ import type { Api } from '../../src/lib/api/client';
 import type { TenantSettings } from '../../src/lib/api/types';
 import { app } from '../../src/lib/app.svelte';
 import { session } from '../../src/lib/auth/session.svelte';
-import { setLocale } from '../../src/lib/i18n/locale.svelte';
+import { setLocale, i18n } from '../../src/lib/i18n/locale.svelte';
 import { meAs } from './me';
 import TenantSettingsPage from '../../src/routes/admin/tenant/+page.svelte';
 
@@ -44,6 +44,8 @@ describe('tenant settings: the default answer language', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		await flush();
 		expect(saveTenantSettings).toHaveBeenCalledWith({ language: 'pl' });
+		// The save applies the stored language to the admin UI immediately.
+		expect(i18n.lang).toBe('pl');
 	});
 
 	it('is read-only without tenant_admin', async () => {
