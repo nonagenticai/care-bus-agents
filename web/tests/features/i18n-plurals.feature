@@ -70,7 +70,7 @@ Feature: Counts and language names follow the tenant's language
 
   @verify=i18n-plurals::rule-general
   Scenario: the lint governs every count-bearing placeholder, not just {count}
-    Given the English catalog and the reviewed placeholder set {count, shown, hidden, total, documents}
+    Given the English catalog and the reviewed placeholder set {count, shown, hidden, total, documents, chunks, tokens, rows, remaining, steps}
     When the catalog lint runs
     Then every placeholder followed by a word is a plural family, or is allowlisted with a written reason
     # Verify: web/tests/unit/i18n.test.ts
