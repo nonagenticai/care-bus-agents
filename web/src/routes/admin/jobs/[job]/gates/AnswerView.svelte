@@ -40,7 +40,7 @@
 				text={t('gates.answer.no_fire')}
 				variant="ok"
 			/>{:else}<Chip text={t('gates.answer.not_asked')} variant="muted" />{/if}
-		<span class="muted rule">{ruleSummary(q)}</span>
+		<span class="muted rule">{ruleSummary(q, t)}</span>
 	</div>
 	{#if text != null}
 		<div class="line">

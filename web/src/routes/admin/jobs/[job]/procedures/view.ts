@@ -5,6 +5,14 @@ import type {
 	ProcedureSummary,
 	VersionStatus,
 } from '$lib/api/types';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 // `plan` is typed `unknown` in the API types (orchestrator plan JSON); read it defensively.
 export interface PlanStep {
@@ -60,14 +68,18 @@ export interface FlowPhase {
 
 // Group detail steps into phases (ordered by phase, then step_number). A phase is gated when
 // any of its steps has gate=true; the gate name comes from the plan, else the gating step's action.
-export function groupPhases(steps: ProcedureStep[], plan?: unknown): FlowPhase[] {
+export function groupPhases(steps: ProcedureStep[], plan?: unknown, tr: Translate = english): FlowPhase[] {
 	const plans = planPhases(plan);
 	const order = [...new Set(steps.map((s) => s.phase))].sort((a, b) => a - b);
 	return order.map((phase, i) => {
 		const ps = steps.filter((s) => s.phase === phase).sort((a, b) => a.step_number - b.step_number);
 		const gating = ps.find((s) => s.gate);
 		const gate = gating ? (plans[i]?.gate ?? gating.action_type) : null;
-		return { phase, label: `Phase ${i + 1}${ps.length > 1 ? ' · parallel' : ''}`, steps: ps, gate };
+		const label =
+			ps.length > 1
+				? tr('procedures.phase.parallel', { number: i + 1 })
+				: tr('procedures.phase.one', { number: i + 1 });
+		return { phase, label, steps: ps, gate };
 	});
 }
 
@@ -87,20 +99,23 @@ export function paramBindings(step: ProcedureStep, plan?: unknown): [string, str
 }
 
 const STATUS_ORDER: VersionStatus[] = ['PUBLISHED', 'CANARY', 'DRAFT', 'ARCHIVED', 'DISCARDED'];
-const LABEL: Record<VersionStatus, string> = {
-	PUBLISHED: 'Published',
-	CANARY: 'Canary',
-	DRAFT: 'Draft',
-	ARCHIVED: 'Archived',
-	DISCARDED: 'Discarded',
+const STATUS_KEYS: Record<VersionStatus, AdminKey> = {
+	PUBLISHED: 'procedures.status.published',
+	CANARY: 'procedures.status.canary',
+	DRAFT: 'procedures.status.draft',
+	ARCHIVED: 'procedures.status.archived',
+	DISCARDED: 'procedures.status.discarded',
 };
 
 // Segmented filter: All (n) plus one entry per status that occurs, with counts.
-export function statusFilters(items: Pick<ProcedureSummary, 'version_status'>[]): [string, string][] {
-	const out: [string, string][] = [['all', `All (${items.length})`]];
+export function statusFilters(
+	items: Pick<ProcedureSummary, 'version_status'>[],
+	tr: Translate = english,
+): [string, string][] {
+	const out: [string, string][] = [['all', tr('procedures.filter.all', { count: items.length })]];
 	for (const s of STATUS_ORDER) {
 		const n = items.filter((p) => p.version_status === s).length;
-		if (n) out.push([s, `${LABEL[s]} (${n})`]);
+		if (n) out.push([s, tr('procedures.filter.status', { status: tr(STATUS_KEYS[s]), count: n })]);
 	}
 	return out;
 }
@@ -120,14 +135,19 @@ export function versionHistory<T extends Pick<ProcedureSummary, 'name' | 'versio
 }
 
 // One audit row of a version, in words.
-export function historyText(h: ProcedureHistoryEntry): string {
-	if (h.action === 'create') return 'Created as DRAFT';
-	if (h.action === 'approve') return 'Approved';
+export function historyText(h: ProcedureHistoryEntry, tr: Translate = english): string {
+	if (h.action === 'create') return tr('procedures.history.created');
+	if (h.action === 'approve') return tr('procedures.history.approved');
 	if (h.action !== 'transition') return h.action;
-	if (!h.ok) return `${h.from ?? '?'} → ${h.to ?? '?'} refused${h.reason ? ` (${h.reason})` : ''}`;
-	if (h.replaced_by) return `Archived: ${h.replaced_by} was published in its place`;
-	if (h.from === 'ARCHIVED' && h.to === 'PUBLISHED') return 'Rolled back to: re-published from ARCHIVED';
-	return `${h.from ?? '?'} → ${h.to ?? '?'}`;
+	const from = h.from ?? '?';
+	const to = h.to ?? '?';
+	if (!h.ok)
+		return h.reason
+			? tr('procedures.history.refused_reason', { from, to, reason: h.reason })
+			: tr('procedures.history.refused', { from, to });
+	if (h.replaced_by) return tr('procedures.history.archived', { version: h.replaced_by });
+	if (h.from === 'ARCHIVED' && h.to === 'PUBLISHED') return tr('procedures.history.rolled_back');
+	return tr('procedures.history.transition', { from, to });
 }
 
 // Next patch version for a "start from" copy: 1.3.0 -> 1.3.1, 1.4.0-beta -> 1.4.1.
@@ -213,11 +233,14 @@ export function errorField(code: string): FormField {
 }
 
 // JSON text from a textarea: the value, or a message saying where it does not parse.
-export function parseJson(text: string): { ok: true; value: unknown } | { ok: false; error: string } {
+export function parseJson(
+	text: string,
+	tr: Translate = english,
+): { ok: true; value: unknown } | { ok: false; error: string } {
 	try {
 		return { ok: true, value: JSON.parse(text) };
 	} catch (e) {
-		return { ok: false, error: `Not valid JSON: ${(e as Error).message}` };
+		return { ok: false, error: tr('procedures.err.json', { message: (e as Error).message }) };
 	}
 }
 

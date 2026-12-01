@@ -83,7 +83,7 @@
 	const departments = $derived(distinct(allEntities, 'department', filter.industry));
 	const shown = $derived(visibleEntities(allEntities, filter, allSpaces));
 	const graph = $derived(layout(shown, allRelations));
-	const head = $derived(heading(filter));
+	const head = $derived(heading(filter, t));
 	const hiddenCount = $derived(allEntities.filter((e) => e.hidden).length);
 
 	function pickIndustry(v: string) {
@@ -161,7 +161,7 @@
 
 	async function submitRelation() {
 		const input = { ...relDraft, predicate: relDraft.predicate.trim() };
-		relFormErrors = relationFormErrors(input, allEntities, allRelations);
+		relFormErrors = relationFormErrors(input, allEntities, allRelations, t);
 		relApiError = null;
 		if (relFormErrors.length) return;
 		savingRel = true;
@@ -255,7 +255,7 @@
 
 	async function submitEntity() {
 		const input = toInput(draft);
-		formErrors = entityFormErrors(input);
+		formErrors = entityFormErrors(input, t);
 		apiError = null;
 		if (formErrors.length) return;
 		saving = true;

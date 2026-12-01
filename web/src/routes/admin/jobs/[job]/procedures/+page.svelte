@@ -52,7 +52,7 @@
 	const all = $derived(procs.value.state === 'ok' ? procs.value.data.items : []);
 	const rows = $derived(filter === 'all' ? all : all.filter((p) => p.version_status === filter));
 	const history = $derived(sel ? versionHistory(all, sel.name) : []);
-	const flow = $derived(sel ? groupPhases(sel.steps, sel.plan) : []);
+	const flow = $derived(sel ? groupPhases(sel.steps, sel.plan, t) : []);
 	const day = (iso: string) => iso.slice(0, 10);
 	const latestDetail = new Latest();
 	async function show(p: Pick<ProcedureSummary, 'name' | 'version'>, keepTab = false) {
@@ -155,8 +155,8 @@
 	});
 	let formErr = $state<{ field: FormField; code: string; message: string } | null>(null);
 	let saving = $state(false);
-	const planJson = $derived(parseJson(form.plan));
-	const stepsJson = $derived(parseJson(form.steps));
+	const planJson = $derived(parseJson(form.plan, t));
+	const stepsJson = $derived(parseJson(form.steps, t));
 	const formDirty = $derived(form.name !== '' || form.plan !== EMPTY_PLAN || form.steps !== '[]');
 	function startNew() {
 		form = {
@@ -273,7 +273,7 @@
 	<div class="empty">{t('procedures.empty')}</div>
 {:else}
 	<div class="split pr-bar">
-		<Seg items={statusFilters(all)} bind:active={filter} />
+		<Seg items={statusFilters(all, t)} bind:active={filter} />
 		<span class="muted pr-hint">
 			{t('procedures.hint')}
 		</span>
@@ -299,7 +299,7 @@
 						{@const ok = successView(p.success_rate)}
 						<tr tabindex="0" onclick={() => show(p)} onkeydown={(e) => e.key === 'Enter' && show(p)}>
 							<td data-label={t('procedures.col.procedure')}>
-								<span class="cell-title mono">{p.name}</span><span class="cell-sub">
+								<span class="cell-title mono" dir="auto">{p.name}</span><span class="cell-sub">
 									{p.reviewers.length === 1
 										? t('procedures.sub.one', {
 												domain: p.domain,
@@ -398,7 +398,7 @@
 								<div class="pr-step">
 									<span class="pr-n">{s.step_number}</span>
 									<span class="mono pr-act">{s.action_type}</span>
-									<span class="cell-sub">{s.performed_by} → {s.mcp_tool}</span>
+									<span class="cell-sub" dir="auto">{s.performed_by} → {s.mcp_tool}</span>
 									{#if s.postconditions.length}
 										<span class="chips">
 											{#each s.postconditions as c}<Chip text={c} variant="ok" />{/each}
@@ -408,7 +408,7 @@
 							{/each}
 							{#if ph.gate}
 								<div class="pr-gate">
-									{t('procedures.flow.gate_before')}<span class="mono">{ph.gate}.eligible</span>{t(
+									{t('procedures.flow.gate_before')}<span class="mono" dir="auto">{ph.gate}.eligible</span>{t(
 										'procedures.flow.gate_after',
 									)}
 								</div>
@@ -436,7 +436,7 @@
 						{#each sel.steps as s (s.step_number)}
 							<tr>
 								<td class="r" data-label="#">{s.step_number}</td>
-								<td class="mono" data-label="action_type">
+								<td class="mono" data-label="action_type" dir="auto">
 									{s.action_type}{#if s.gate}
 										<Chip text={t('procedures.chip.gate')} variant="warn" />{/if}
 								</td>
@@ -459,7 +459,7 @@
 											{t('procedures.none')}
 										</span>{/each}
 								</td>
-								<td data-label={t('procedures.col.role')}>{s.performed_by}</td>
+								<td data-label={t('procedures.col.role')} dir="auto">{s.performed_by}</td>
 								<td data-label={t('procedures.col.tool')}><Chip text={s.mcp_tool} variant="tool" /></td>
 							</tr>
 						{/each}
@@ -489,7 +489,7 @@
 						{#each sel.history as h, i (i)}
 							<li class:pr-hist-bad={!h.ok}>
 								<span class="mono pr-hist-at">{h.at.replace('T', ' ').slice(0, 16)}</span>
-								<span dir="auto">{historyText(h)}</span>
+								<span dir="auto">{historyText(h, t)}</span>
 								<span class="muted" dir="auto">{t('procedures.history.by', { actor: h.actor })}</span>
 							</li>
 						{/each}

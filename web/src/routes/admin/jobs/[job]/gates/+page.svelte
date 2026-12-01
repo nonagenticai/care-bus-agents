@@ -154,6 +154,7 @@
 					draft,
 					creating,
 					questions.map((q) => q.key),
+					t,
 				)
 			: {},
 	);
@@ -290,7 +291,7 @@
 	async function evaluate() {
 		const point = pgPoint as GatePoint;
 		if (!canWrite || !pgText.trim() || pgBusy) return;
-		const details = parseDetails(pgDetails);
+		const details = parseDetails(pgDetails, t);
 		if (point === 'request' && pgType.trim() && typeof details === 'string') {
 			pgError = details;
 			return;
@@ -332,7 +333,7 @@
 		<p class="provider" data-testid="gates-provider">
 			<Status word="ok" label={t('gates.provider.bound')} />
 			<span class="muted">{t('gates.provider.model')}</span>
-			<span class="mono">{view.provider.model ?? t('gates.provider.default')}</span>
+			<span class="mono" dir="auto">{view.provider.model ?? t('gates.provider.default')}</span>
 			<a href="/admin/providers">{t('gates.providers')}</a>
 		</p>
 	{:else}
@@ -387,7 +388,7 @@
 												{q.instructions}
 											</td>
 											<td class="rule" data-label={t('gates.col.rule')}>
-												{ruleSummary(q)}{#if q.point === 'tool' && q.tools?.length}<div class="muted mono">
+												{ruleSummary(q, t)}{#if q.point === 'tool' && q.tools?.length}<div class="muted mono">
 														{t('gates.rule.tools')}
 														{q.tools.join(', ')}
 													</div>{/if}
@@ -799,7 +800,7 @@
 				<input type="checkbox" bind:checked={draft.enabled} />
 				{t('common.enabled')}
 			</label>
-			<p class="muted">{ruleSummary(draft)}</p>
+			<p class="muted">{ruleSummary(draft, t)}</p>
 		</fieldset>
 		{#if serverError}<Callout kind="err" title={t('common.not_saved')}>
 				<span dir="auto">{serverError}</span>

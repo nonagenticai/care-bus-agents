@@ -2,6 +2,14 @@
 // routes carebus-api serves under `/api/jobs/{job}/gates`; the pure helpers below (rule summary, fire evaluation,
 // criteria validation) are what the gates page renders and are unit-tested in tests/unit/gates.test.ts.
 import { ACTIVE_TENANT_HEADER, ApiError } from './client';
+import { tIn, type AdminKey } from '$lib/i18n/messages';
+
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+const english: Translate = (key, vars) => tIn('en', key, vars);
 
 export type GatePoint = 'request' | 'tool' | 'response';
 export type GateType = 'noul' | 'choice' | 'score';
@@ -146,23 +154,33 @@ export function setThreshold(t: number | null | undefined): number | null {
 /** `fires when noul ≥ 0.7 → handoff, fail-closed`; `fires when choice is yes with confidence ≥ 0.6 → block, …`. */
 export function ruleSummary(
 	q: Pick<GateQuestion, 'type' | 'fire_when' | 'threshold' | 'fire_values' | 'action' | 'fail' | 'criteria'>,
+	tr: Translate = english,
 ): string {
 	let cond: string;
 	if (q.fire_when === 'in') {
 		const vals = q.fire_values ?? [];
-		cond = vals.length === 1 ? `choice is ${vals[0]}` : `choice is one of {${vals.join(', ')}}`;
 		const min = setThreshold(q.threshold);
-		if (min != null) cond += ` with confidence ≥ ${min}`;
+		if (min != null) {
+			cond =
+				vals.length === 1
+					? tr('gates.rule.choice_is_confidence', { value: vals[0]!, min })
+					: tr('gates.rule.choice_one_of_confidence', { values: vals.join(', '), min });
+		} else {
+			cond =
+				vals.length === 1
+					? tr('gates.rule.choice_is', { value: vals[0]! })
+					: tr('gates.rule.choice_one_of', { values: vals.join(', ') });
+		}
 	} else {
-		const subject = q.type === 'choice' ? 'confidence' : q.type;
+		const subject = q.type === 'choice' ? tr('gates.fire.confidence') : q.type;
 		let t = q.threshold == null ? '?' : String(q.threshold);
 		if (q.type === 'score' && q.threshold != null) {
 			const label = scoreLevels(q.criteria)[q.threshold];
-			if (label) t = `${q.threshold} (${label})`;
+			if (label) t = tr('gates.rule.level_index', { index: q.threshold, label });
 		}
-		cond = `${subject} ${OP[q.fire_when]} ${t}`;
+		cond = tr('gates.rule.compare', { subject, op: OP[q.fire_when], threshold: t });
 	}
-	return `fires when ${cond} → ${q.action}, fail-${q.fail}`;
+	return tr('gates.rule.fires', { condition: cond, action: q.action, fail: q.fail });
 }
 
 /** The value a question's threshold is compared with, from its answer (spec §3 Firing). */
@@ -216,67 +234,68 @@ export type FieldErrors = Partial<
 const KEY_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** Criteria shape rules (laya 422s otherwise): noul exactly true/false, choice 2–255 options, score 2–10 levels. */
-export function validateCriteria(type: GateType, c: unknown): string | null {
+export function validateCriteria(type: GateType, c: unknown, tr: Translate = english): string | null {
 	if (type === 'noul') {
-		if (!c || typeof c !== 'object' || Array.isArray(c))
-			return 'A yes/no question needs a true and a false criterion.';
+		if (!c || typeof c !== 'object' || Array.isArray(c)) return tr('gates.err.noul_shape');
 		const keys = Object.keys(c).sort();
-		if (keys.join() !== 'false,true') return 'A yes/no question has exactly two criteria: true and false.';
+		if (keys.join() !== 'false,true') return tr('gates.err.noul_exact');
 		const n = c as Record<string, unknown>;
 		if (typeof n.true !== 'string' || !n.true.trim() || typeof n.false !== 'string' || !n.false.trim())
-			return 'Describe both the true and the false case.';
+			return tr('gates.err.noul_describe');
 		return null;
 	}
 	if (type === 'choice') {
-		if (!c || typeof c !== 'object' || Array.isArray(c)) return 'A choice question needs options.';
+		if (!c || typeof c !== 'object' || Array.isArray(c)) return tr('gates.err.choice_needs');
 		const opts = Object.entries(c as Record<string, unknown>);
-		if (opts.length < 2 || opts.length > 255)
-			return `A choice question has 2–255 options (now ${opts.length}).`;
-		if (opts.some(([k]) => !k.trim())) return 'Every option needs a name.';
-		if (opts.some(([, v]) => typeof v !== 'string' || !v.trim())) return 'Every option needs a description.';
+		if (opts.length < 2 || opts.length > 255) return tr('gates.err.choice_bounds', { count: opts.length });
+		if (opts.some(([k]) => !k.trim())) return tr('gates.err.choice_name');
+		if (opts.some(([, v]) => typeof v !== 'string' || !v.trim())) return tr('gates.err.choice_description');
 		return null;
 	}
-	if (!Array.isArray(c)) return 'A score question needs an ordered list of levels.';
-	if (c.length < 2 || c.length > 10) return `A score question has 2–10 levels (now ${c.length}).`;
-	if (c.some((l) => typeof l !== 'string' || !l.trim())) return 'Every level needs a label.';
-	if (new Set(c.map((l: string) => l.trim())).size !== c.length) return 'Level labels must be distinct.';
+	if (!Array.isArray(c)) return tr('gates.err.score_list');
+	if (c.length < 2 || c.length > 10) return tr('gates.err.score_bounds', { count: c.length });
+	if (c.some((l) => typeof l !== 'string' || !l.trim())) return tr('gates.err.level_label');
+	if (new Set(c.map((l: string) => l.trim())).size !== c.length) return tr('gates.err.level_distinct');
 	return null;
 }
 
 /** Field errors for a question about to be saved; empty when it may be sent. */
-export function validateQuestion(q: GateQuestion, isNew: boolean, existing: string[] = []): FieldErrors {
+export function validateQuestion(
+	q: GateQuestion,
+	isNew: boolean,
+	existing: string[] = [],
+	tr: Translate = english,
+): FieldErrors {
 	const e: FieldErrors = {};
-	if (!KEY_RE.test(q.key)) e.key = 'Key: lowercase letters, digits and _, starting with a letter (max 64).';
-	else if (isNew && existing.includes(q.key)) e.key = `A question named ${q.key} already exists.`;
-	if (!q.instructions.trim()) e.instructions = 'Write the instructions laya answers.';
-	const ce = validateCriteria(q.type, q.criteria);
+	if (!KEY_RE.test(q.key)) e.key = tr('gates.err.key_shape');
+	else if (isNew && existing.includes(q.key)) e.key = tr('gates.err.key_exists', { key: q.key });
+	if (!q.instructions.trim()) e.instructions = tr('gates.err.instructions');
+	const ce = validateCriteria(q.type, q.criteria, tr);
 	if (ce) e.criteria = ce;
 	if (q.fire_when === 'in') {
-		if (q.type !== 'choice') e.fire_values = '“in” only applies to choice questions.';
-		else if (!q.fire_values?.length) e.fire_values = 'Pick at least one option that fires.';
+		if (q.type !== 'choice') e.fire_values = tr('gates.err.in_choice_only');
+		else if (!q.fire_values?.length) e.fire_values = tr('gates.err.fire_values_pick');
 		else {
 			const opts = new Set(choiceOptions(q.criteria).map(([k]) => k));
 			const unknown = q.fire_values.filter((v) => !opts.has(v));
-			if (unknown.length) e.fire_values = `Not an option: ${unknown.join(', ')}.`;
+			if (unknown.length) e.fire_values = tr('gates.err.fire_values_unknown', { values: unknown.join(', ') });
 		}
 		const min = setThreshold(q.threshold);
-		if (min != null && (min < 0 || min > 1))
-			e.threshold = 'The minimum confidence is between 0 and 1 (blank: any).';
+		if (min != null && (min < 0 || min > 1)) e.threshold = tr('gates.err.min_confidence_range');
 	} else if (q.threshold == null || !Number.isFinite(q.threshold)) {
-		e.threshold = 'Set a threshold.';
+		e.threshold = tr('gates.err.threshold_required');
 	} else if (q.type === 'score') {
 		const n = scoreLevels(q.criteria).length;
 		if (!Number.isInteger(q.threshold) || q.threshold < 0 || q.threshold >= Math.max(n, 1))
-			e.threshold = `A score threshold is a level index 0–${Math.max(n - 1, 0)}.`;
+			e.threshold = tr('gates.err.score_threshold', { max: Math.max(n - 1, 0) });
 	} else if (q.threshold < 0 || q.threshold > 1) {
-		e.threshold = 'The threshold is a probability between 0 and 1.';
+		e.threshold = tr('gates.err.threshold_probability');
 	}
-	if (q.point !== 'tool' && q.tools?.length) e.tools = 'Tools apply to tool-point questions only.';
-	if (q.point !== 'request' && q.input === 'message')
-		e.input = 'Only request-point questions can read the customer message alone.';
+	if (q.point !== 'tool' && q.tools?.length) e.tools = tr('gates.err.tools_tool_point');
+	if (q.point !== 'request' && q.input === 'message') e.input = tr('gates.err.input_request_point');
 	// The pattern is Rust regex syntax (carebus-api compiles it on save); only its length is checked here.
 	if ((q.precheck ?? '').trim().length > MAX_PRECHECK)
-		e.precheck = `A precheck is at most ${MAX_PRECHECK} characters.`;
+		e.precheck = tr('gates.err.precheck_length', { max: MAX_PRECHECK });
 	return e;
 }
 
@@ -396,7 +415,7 @@ export function playgroundState(
 }
 
 /** Request details typed as JSON: an object, else an error message. Blank = `{}`. */
-export function parseDetails(s: string): Record<string, unknown> | string {
+export function parseDetails(s: string, tr: Translate = english): Record<string, unknown> | string {
 	if (!s.trim()) return {};
 	try {
 		const v: unknown = JSON.parse(s);
@@ -404,7 +423,7 @@ export function parseDetails(s: string): Record<string, unknown> | string {
 	} catch {
 		/* not JSON */
 	}
-	return 'Details are a JSON object, e.g. {"order_id": "ORD-1042"}.';
+	return tr('gates.rule.details_json');
 }
 
 export const OUTCOME_LABEL: Record<GateOutcome, string> = {
