@@ -885,16 +885,18 @@ fn unescaped_newlines(text: &str) -> String {
         .replace("\\r", "\n")
 }
 
-/// The answer without the citation markers `[1]`..`[max]`.
+/// One pass of [`without_citation_markers`]: scan the text and drop every citation marker this
+/// pass encounters.
 ///
-/// The answer stage's rules ask the model to cite the source of every statement, and the ids the answer stands on
-/// are kept in the case facts. The visitor has no source list to follow a marker to, so a marker left in the reply
-/// is a promise the UI cannot keep. ONLY numbers this answer actually cites are removed: a `[5]` on a four-source
-/// answer, or `[2026]`, is the prose's own bracket and stays. Both shapes the models actually produce count — a run
-/// (`[1][2][3][4]`) and the comma list (`[1, 2]`, measured from Gemma 4 on the answer prompt 2026-11-27). The space
-/// that separated a marker from its neighbours goes with it, so no sentence ends up with a double space or two
-/// words fused.
-fn without_citation_markers(text: &str, max: usize) -> String {
+/// The answer stage's rules ask the model to cite the source of every statement, and the ids the
+/// answer stands on are kept in the case facts. The visitor has no source list to follow a marker
+/// to, so a marker left in the reply is a promise the UI cannot keep. ONLY numbers this answer
+/// actually cites are removed: a `[5]` on a four-source answer, or `[2026]`, is the prose's own
+/// bracket and stays. Both shapes the models actually produce count — a run
+/// (`[1][2][3][4]`) and the comma list (`[1, 2]`, measured from Gemma 4 on the answer prompt
+/// 2026-11-27). The space that separated a marker from its neighbours goes with it, so no sentence
+/// ends up with a double space or two words fused.
+fn strip_once(text: &str, max: usize) -> String {
     let cited = |inner: &str| {
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
         !parts.is_empty()
@@ -928,6 +930,24 @@ fn without_citation_markers(text: &str, max: usize) -> String {
     // `trim`, not `trim_end`: a marker at the very start takes the space after it with it
     // ("[1] Leads" → "Leads"), which is the same rule as everywhere else — no sentence begins with a space.
     out.trim().to_string()
+}
+
+/// The answer without the citation markers `[1]`..`[max]`, at a fixpoint.
+///
+/// One pass is not idempotent on adjacent brackets: `[[1]2]` keeps the outer `[`, removes the
+/// inner `[1]`, and the pieces join into a NEW marker `[2]` that the visitor cannot resolve. The
+/// pass therefore repeats until it changes nothing. Every changing pass deletes at least one
+/// character and never adds one, so the text strictly shortens and the loop terminates; the Lean
+/// model's `strip_idempotent` theorem proves the result is a fixpoint for every input.
+fn without_citation_markers(text: &str, max: usize) -> String {
+    let mut current = text.to_string();
+    loop {
+        let next = strip_once(&current, max);
+        if next == current {
+            return next;
+        }
+        current = next;
+    }
 }
 
 /// Template replies in English, the default language. A rig agent can phrase these instead; the
@@ -1327,6 +1347,11 @@ mod tests {
             without_citation_markers("a [x] and [[2]] b [9]", 3),
             "a [x] and [] b [9]"
         );
+        // Adjacent brackets keep the outer `[` while the inner marker goes; the pieces would join
+        // into a new `[2]` in one pass, so the fixpoint removes it.
+        assert_eq!(without_citation_markers("[[1]2]", 2), "");
+        assert_eq!(without_citation_markers("[[1]]", 2), "[]");
+        assert_eq!(without_citation_markers("a[[1]2]b", 2), "ab");
     }
 
     #[test]
@@ -1359,10 +1384,26 @@ mod tests {
         for v in vectors["strip"].as_array().expect("strip vectors") {
             let text = v["text"].as_str().expect("text");
             let max = v["max"].as_u64().expect("max") as usize;
+            let expected = v["expected"].as_str().expect("expected");
             assert_eq!(
                 without_citation_markers(text, max),
-                v["expected"].as_str().expect("expected"),
+                expected,
                 "strip vector {text:?} (max {max})"
+            );
+            // The corpus's outputs are fixpoints: a second application changes nothing.
+            assert_eq!(
+                without_citation_markers(expected, max),
+                expected,
+                "strip vector {text:?} (max {max}) is not a fixpoint"
+            );
+        }
+
+        for v in vectors["newlines"].as_array().expect("newlines vectors") {
+            let text = v["text"].as_str().expect("text");
+            assert_eq!(
+                unescaped_newlines(text),
+                v["expected"].as_str().expect("expected"),
+                "newlines vector {text:?}"
             );
         }
 
@@ -1393,6 +1434,41 @@ mod tests {
                 other => panic!("unknown kind {other}"),
             }
         }
+    }
+
+    /// One pass is not idempotent on adjacent brackets; the fixpoint must be. Exhaustive over a
+    /// small alphabet and every length up to seven, so a regression on any short shape fails
+    /// deterministically, at every bound in the corpus.
+    #[test]
+    fn citation_stripping_is_idempotent_exhaustively() {
+        fn visit(text: &mut String, remaining: usize, max: usize, checked: &mut usize) {
+            let once = without_citation_markers(text, max);
+            assert_eq!(
+                without_citation_markers(&once, max),
+                once,
+                "strip is not idempotent for {text:?} (max {max})"
+            );
+            *checked += 1;
+            if remaining == 0 {
+                return;
+            }
+            for c in ['[', ']', '1', '2', 'a', ' '] {
+                text.push(c);
+                visit(text, remaining - 1, max, checked);
+                text.pop();
+            }
+        }
+
+        let mut checked = 0usize;
+        for max in [0usize, 1, 2, 3] {
+            let mut text = String::new();
+            visit(&mut text, 7, max, &mut checked);
+        }
+        assert_eq!(
+            checked,
+            4 * 335_923,
+            "every shape of length 0..=7 was checked"
+        );
     }
 
     #[test]

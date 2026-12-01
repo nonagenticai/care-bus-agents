@@ -82,7 +82,18 @@ const MODEL_THEOREMS = [
   'CareBus.dropTrailingSpace_length_le',
   'CareBus.takeUntilClose_snd_length_le',
   'CareBus.stripGo_length_le',
-  'CareBus.strip_length_le',
+  'CareBus.stripPass_length_le',
+  'CareBus.trimLeft_eq_or_shorter',
+  'CareBus.trimRight_eq_or_shorter',
+  'CareBus.trim_eq_or_shorter',
+  'CareBus.stripGo_eq_or_shorter',
+  'CareBus.stripPass_eq_or_shorter',
+  'CareBus.stripFix_stable',
+  'CareBus.stripFix_of_stable',
+  'CareBus.strip_idempotent',
+  'CareBus.startsWith_length_le',
+  'CareBus.replaceAll_length_le',
+  'CareBus.unescape_length_le',
 ];
 
 // Lean's core admits these; anything else (notably `sorryAx`) is refused.
@@ -403,6 +414,13 @@ function assembleLean(model, vectors) {
     );
     axiomNames.push(name);
   }
+  for (const [i, v] of (vectors.newlines ?? []).entries()) {
+    const name = `unescape_vec_${i}`;
+    lines.push(
+      `theorem ${name} : CareBus.unescape ${leanChars(v.text)} = ${leanChars(v.expected)} := by decide`,
+    );
+    axiomNames.push(name);
+  }
   for (const [i, v] of (vectors.faq ?? []).entries()) {
     const name = `faq_vec_${i}`;
     const numbers = (v.sources ?? []).map((s) => (typeof s.number === 'number' ? `some ${s.number}` : 'none'));
@@ -505,6 +523,7 @@ async function leanProof(work) {
     file: VECTORS_FILE,
     sha256: sha256(rawVectors),
     strip: vectors.strip?.length ?? 0,
+    newlines: vectors.newlines?.length ?? 0,
     faq: vectors.faq?.length ?? 0,
   };
   main.axioms = axiomReport(main.stdout, MODEL_THEOREMS.concat(assembled.axiomNames));
