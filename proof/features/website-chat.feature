@@ -17,6 +17,7 @@ Feature: The website chat answers from care-bus
     And the answer has no citation markers
     And the answer has no literal newline escapes
     And the answer mentions Care Bus
+    # Verify: proof/run.mjs (generated-suite + acceptance gates)
 
   # Grounding is the other half of the contract: the same pipeline, asked something no source
   # covers, must refuse rather than answer from the model's own weights.
@@ -28,3 +29,4 @@ Feature: The website chat answers from care-bus
     And the answer has no citation markers
     And the answer has no literal newline escapes
     And the answer says it cannot answer from the sources
+    # Verify: proof/run.mjs (generated-suite + acceptance gates)

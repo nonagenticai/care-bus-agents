@@ -84,11 +84,10 @@ CAREBUS_FRTEST_PASSWORD="$(sops -d --extract '["stringData"]["password"]' \
   against a shared, Rust-asserted corpus, the length theorems and the fixpoint
   idempotence theorem. A Rust change outside what those functions model is not
   caught by the model.
-- The corpus does not cover two parser edges: Rust's `parse::<usize>()` accepts a
-  leading `+` (`[+1]` is stripped by Rust, kept by the Lean model), and `str::trim`
-  strips Unicode whitespace while the model's `trim` handles ASCII only. Neither
-  shape is produced by the answer models today; the corpus pins the shapes they do
-  produce.
+- The whitespace set is enumerated in `isSpace` (Unicode White_Space, the set
+  `char::is_whitespace` applies); a change to Rust's Unicode tables is not caught by
+  the model. The citation grammar is pinned by the corpus: a part with a leading `+`
+  is prose, not a marker, on both sides.
 - The admin case page is proven by the live Playwright spec under
   `web/tests/live/` (both viewports), which is host-run, not attested by the
   Job. Telegram and the other channels are not covered.

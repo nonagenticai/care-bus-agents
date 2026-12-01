@@ -900,9 +900,9 @@ fn strip_once(text: &str, max: usize) -> String {
     let cited = |inner: &str| {
         let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
         !parts.is_empty()
-            && parts
-                .iter()
-                .all(|p| p.parse::<usize>().is_ok_and(|n| (1..=max).contains(&n)))
+            && parts.iter().all(|p| {
+                !p.starts_with('+') && p.parse::<usize>().is_ok_and(|n| (1..=max).contains(&n))
+            })
     };
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -1370,6 +1370,20 @@ mod tests {
         assert_eq!(
             without_citation_markers("a claim [1, 9]", 2),
             "a claim [1, 9]"
+        );
+    }
+
+    #[test]
+    fn a_signed_bracket_is_prose_not_a_citation() {
+        // `usize::from_str` accepts a leading `+`, but the Lean model keeps `[+1]` as prose; a
+        // citation part must not start with `+`, or the two sides disagree on the same text.
+        assert_eq!(
+            without_citation_markers("offset [+1] second", 1),
+            "offset [+1] second"
+        );
+        assert_eq!(
+            without_citation_markers("offset [1] second", 1),
+            "offset second"
         );
     }
 

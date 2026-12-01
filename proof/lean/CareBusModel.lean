@@ -24,10 +24,13 @@ set_option maxRecDepth 400000
 
 namespace CareBus
 
-/-- The ASCII whitespace `str::trim` removes in practice for a model answer.
-Unicode whitespace is deliberately not modelled. -/
+/-- The Unicode White_Space set `str::trim` removes (the same set `char::is_whitespace` uses). -/
 def isSpace (c : Char) : Bool :=
-  c == ' ' || c == '\n' || c == '\r' || c == '\t'
+  let n := c.toNat
+  decide (
+    (9 ≤ n ∧ n ≤ 13) ∨ n = 32 ∨ n = 133 ∨ n = 160 ∨ n = 5760
+      ∨ (8192 ≤ n ∧ n ≤ 8202) ∨ n = 8232 ∨ n = 8233 ∨ n = 8239
+      ∨ n = 8287 ∨ n = 12288)
 
 def trimLeft : List Char → List Char
   | [] => []
@@ -36,7 +39,7 @@ def trimLeft : List Char → List Char
 def trimRight (l : List Char) : List Char :=
   (trimLeft l.reverse).reverse
 
-/-- `str::trim`, on the ASCII whitespace above. -/
+/-- `str::trim`, on the White_Space set above. -/
 def trim (l : List Char) : List Char :=
   trimRight (trimLeft l)
 
