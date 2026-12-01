@@ -1437,8 +1437,8 @@ mod tests {
     }
 
     /// One pass is not idempotent on adjacent brackets; the fixpoint must be. Exhaustive over a
-    /// small alphabet and every length up to seven, so a regression on any short shape fails
-    /// deterministically, at every bound in the corpus.
+    /// small alphabet and every length up to seven, at bounds 0-3, so a regression on any shape
+    /// in that domain fails deterministically.
     #[test]
     fn citation_stripping_is_idempotent_exhaustively() {
         fn visit(text: &mut String, remaining: usize, max: usize, checked: &mut usize) {
