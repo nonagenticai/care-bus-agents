@@ -139,7 +139,7 @@ async fn start_container() -> (String, ContainerAsync<Postgres>) {
     for attempt in 1..=3 {
         match Postgres::default()
             .with_name(&image)
-            .with_tag("18-alpine")
+            .with_tag("19-alpine")
             .with_cmd(["postgres", "-c", "max_connections=500", "-c", "fsync=off"])
             .start()
             .await

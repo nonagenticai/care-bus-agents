@@ -62,7 +62,7 @@ impl TestDb {
                 .with_user("carebus_demo")
                 .with_password("carebus_demo")
                 .with_name(&image)
-                .with_tag("18-alpine")
+                .with_tag("19-alpine")
                 .with_container_name(format!("cb02-pg-{port}"))
                 .with_env_var("PGPORT", port.to_string())
                 .with_mapped_port(port, port.tcp())
