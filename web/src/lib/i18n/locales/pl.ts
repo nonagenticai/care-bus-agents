@@ -2863,7 +2863,12 @@ export const pl: LocaleCatalog = {
 		many: 'Następne {count} wywołań {tool}: {mode}.',
 		other: 'Następne {count} wywołania {tool}: {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × pozostało: {remaining}',
+	'console.demo.armed_left': {
+		one: '{mode} × pozostało: {count}',
+		few: '{mode} × pozostało: {count}',
+		many: '{mode} × pozostało: {count}',
+		other: '{mode} × pozostało: {count}',
+	},
 	'console.demo.no_faults': 'Brak uzbrojonych błędów.',
 	'console.demo.reset.title': 'Zresetuj wszystkie dane demonstracyjne',
 	'console.demo.seed': 'Ziarno',

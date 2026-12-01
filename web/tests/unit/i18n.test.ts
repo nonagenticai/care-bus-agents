@@ -48,7 +48,6 @@ const COUNT_LABEL_ALLOW = new Map([
 	['jobs_content.research.err.question_long', '"{count} now" is an adverb (a parenthetical)'],
 	['admin.onboarding.step_summary', '"{done}/{total} done" is a progress label; "done" is a participle'],
 	['knowledge.stores.result_summary', '"{total} total" is a modifier, not a governed noun'],
-	['console.demo.armed_left', '"{remaining} left" is an adverb; nothing is counted'],
 	['admin.onboarding.steps_failed', '"{steps} failed" is a participle, not a governed noun'],
 ]);
 

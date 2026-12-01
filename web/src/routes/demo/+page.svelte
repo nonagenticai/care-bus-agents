@@ -173,10 +173,7 @@
 				{#each armedFaults(faults.value.data) as f (f.tool)}
 					<li>
 						<span>{faultToolLabel(f.tool)}</span><span>
-							{t('console.demo.armed_left', {
-								mode: f.mode,
-								remaining: f.remaining,
-							})}
+							{tp('console.demo.armed_left', f.remaining, { mode: f.mode })}
 						</span>
 					</li>
 				{:else}

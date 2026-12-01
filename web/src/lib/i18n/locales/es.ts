@@ -2850,7 +2850,11 @@ export const es: LocaleCatalog = {
 		many: 'Próximas {count} llamadas a {tool}: {mode}.',
 		other: 'Próximas {count} llamadas a {tool}: {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} restantes',
+	'console.demo.armed_left': {
+		one: '{mode} × {count} restante',
+		many: '{mode} × {count} restantes',
+		other: '{mode} × {count} restantes',
+	},
 	'console.demo.no_faults': 'No hay fallos armados.',
 	'console.demo.reset.title': 'Restablecer todos los datos de demostración',
 	'console.demo.seed': 'Semilla',

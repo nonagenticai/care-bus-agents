@@ -2686,7 +2686,11 @@ export const he: LocaleCatalog = {
 		two: 'הקריאות הבאות של {tool} ({count}): {mode}.',
 		other: 'הקריאות הבאות של {tool} ({count}): {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} נותרו',
+	'console.demo.armed_left': {
+		one: '{mode} × {count} נותר',
+		two: '{mode} × {count} נותרו',
+		other: '{mode} × {count} נותרו',
+	},
 	'console.demo.no_faults': 'לא הוטמנו תקלות.',
 	'console.demo.reset.title': 'איפוס כל נתוני הדמו',
 	'console.demo.seed': 'זרע',

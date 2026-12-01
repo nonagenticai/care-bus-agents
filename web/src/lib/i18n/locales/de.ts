@@ -2798,7 +2798,10 @@ export const de: LocaleCatalog = {
 		one: 'Nächster Aufruf von {tool}: {count} × {mode}.',
 		other: 'Nächste Aufrufe von {tool}: {count} × {mode}.',
 	},
-	'console.demo.armed_left': '{mode} × {remaining} übrig',
+	'console.demo.armed_left': {
+		one: '{mode} × {count} übrig',
+		other: '{mode} × {count} übrig',
+	},
 	'console.demo.no_faults': 'Keine Fehler scharfgeschaltet.',
 	'console.demo.reset.title': 'Alle Demo-Daten zurücksetzen',
 	'console.demo.seed': 'Seed',
