@@ -7,9 +7,11 @@
 	import { api } from '$lib/app.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
-	import { areaLabel, areasOf, caseProcedure, outcomeLabel, spaceLabels } from './lanes';
-	import type { CaseRow, ContextSpace, Paged } from '$lib/api/types';
+	import { areaLabel, areasOf, caseProcedure, spaceLabels } from './lanes';
+	import type { CaseRow, ContextSpace, Outcome, Paged } from '$lib/api/types';
 	import { CASE_FILTERS } from '$lib/api/types';
+	import type { AdminKey } from '$lib/i18n/messages';
+	import { t } from '$lib/i18n/locale.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import FilterInput from '$lib/ui/FilterInput.svelte';
@@ -105,31 +107,42 @@
 	const set_outcome = (v: string) => void setQuery({ outcome: v });
 	const get_area = () => area;
 	const set_area = (v: string) => void setQuery({ area: v });
+	/** outcomeLabel builds its text in lanes.ts; map the raw outcome to its catalog key at render. */
+	const OUTCOME_LABEL: Record<Outcome, AdminKey> = {
+		completed: 'jobs.cases.outcome.completed',
+		not_eligible: 'jobs.cases.outcome.not_eligible',
+		failed: 'jobs.cases.outcome.failed',
+	};
+	const outcomeText = (o: Outcome | null) => {
+		if (o === null) return t('jobs.cases.outcome.open');
+		const key = OUTCOME_LABEL[o];
+		return key ? t(key) : o;
+	};
 </script>
 
 <header class="page-head">
 	<div>
-		<h1>Cases</h1>
-		<p>Every customer request that reached the bus, with its full trace.</p>
+		<h1>{t('jobs.cases.title')}</h1>
+		<p>{t('jobs.cases.intro')}</p>
 	</div>
 	<div class="actions">
 		<Freshness resource={list} />
 		<!-- prettier-ignore -->
 		<Seg
 			items={[
-				['all', 'All'],
-				['completed', 'Completed'],
-				['not_eligible', 'Not eligible'],
-				['failed', 'Failed'],
-				['open', 'Open'],
+				['all', t('jobs.cases.filter_all')],
+				['completed', t('jobs.cases.outcome.completed')],
+				['not_eligible', t('jobs.cases.outcome.not_eligible')],
+				['failed', t('jobs.cases.outcome.failed')],
+				['open', t('jobs.cases.outcome.open')],
 			]}
 			bind:active={get_outcome, set_outcome}
 		/>
 		<label class="field">
-			<span class="label">Area</span>
+			<span class="label">{t('jobs.cases.area')}</span>
 			<!-- prettier-ignore -->
 			<select class="input" bind:value={get_area, set_area}>
-				<option value="">All areas</option>
+				<option value="">{t('jobs.cases.all_areas')}</option>
 				{#each areaOptions as [k, l]}<option value={k}>{l}</option>{/each}
 			</select>
 		</label>
@@ -137,23 +150,27 @@
 </header>
 
 {#if list.value.state === 'loading'}
-	<p class="muted">Loading…</p>
+	<p class="muted">{t('common.loading')}</p>
 {:else if list.value.state === 'unavailable'}
 	<Unavailable reason={list.value.reason} retry={reload} />
 {:else if list.value.state === 'empty'}
 	<div class="empty">
 		{#if filtered}
-			No cases match these filters.
-			<button class="btn" onclick={clearFilters}>Clear filters</button>
+			{t('jobs.cases.empty_filtered')}
+			<button class="btn" onclick={clearFilters}>{t('jobs.cases.clear_filters')}</button>
 		{:else}
-			No cases yet. A case appears here when a customer request reaches the bus.
+			{t('jobs.cases.empty')}
 		{/if}
 	</div>
 {:else}
-	<FilterInput bind:value={filter} label="Search cases" placeholder="Search case, customer or request" />
+	<FilterInput
+		bind:value={filter}
+		label={t('jobs.cases.search')}
+		placeholder={t('jobs.cases.search_placeholder')}
+	/>
 	{#if requestType}
 		<button type="button" class="chip" onclick={() => setQuery({ request_type: '' })}>
-			Request: {labels.type(requestType)} ×
+			{t('jobs.cases.request_chip', { type: labels.type(requestType) })}
 		</button>
 	{/if}
 	<Card cls="flush">
@@ -161,19 +178,19 @@
 			<table class="tbl clickable stack-phone">
 				<thead>
 					<tr>
-						<SortTh key="case" label="Case" {sort} onSort={toggleSort} />
-						<SortTh key="area" label="Area" {sort} onSort={toggleSort} />
-						<SortTh key="request" label="Request" {sort} onSort={toggleSort} />
-						<SortTh key="outcome" label="Outcome" {sort} onSort={toggleSort} />
-						<SortTh key="work" label="Work items" cls="r" {sort} onSort={toggleSort} />
-						<SortTh key="time" label="Time" cls="r" {sort} onSort={toggleSort} />
+						<SortTh key="case" label={t('jobs.cases.col.case')} {sort} onSort={toggleSort} />
+						<SortTh key="area" label={t('jobs.cases.col.area')} {sort} onSort={toggleSort} />
+						<SortTh key="request" label={t('jobs.cases.col.request')} {sort} onSort={toggleSort} />
+						<SortTh key="outcome" label={t('jobs.cases.col.outcome')} {sort} onSort={toggleSort} />
+						<SortTh key="work" label={t('jobs.cases.col.work_items')} cls="r" {sort} onSort={toggleSort} />
+						<SortTh key="time" label={t('jobs.cases.col.time')} cls="r" {sort} onSort={toggleSort} />
 					</tr>
 				</thead>
 				<tbody>
 					{#each rows as c (c.case_id)}
 						{@const proc = caseProcedure(c, labels.procedure)}
 						<tr onclick={() => openCase(c.case_id)}>
-							<td data-label="Case">
+							<td data-label={t('jobs.cases.col.case')}>
 								<button
 									type="button"
 									class="table-action mono"
@@ -185,27 +202,29 @@
 									{c.case_id}
 								</button><span class="cell-sub mono">{c.customer_id}</span>
 							</td>
-							<td data-label="Area">{areaLabel(c.area)}</td>
-							<td data-label="Request">
+							<td data-label={t('jobs.cases.col.area')}>{areaLabel(c.area)}</td>
+							<td data-label={t('jobs.cases.col.request')} dir="auto">
 								{labels.type(c.request_type)}{#if proc?.recorded}<span
 										class="cell-sub"
-										title="Procedure version this case ran"
+										title={t('jobs.cases.procedure_title')}
 									>
-										procedure <span class="mono">{proc.text}</span>
+										{t('jobs.cases.procedure')} <span class="mono">{proc.text}</span>
 									</span>{:else if proc}<span
 										class="cell-sub"
-										title="No version recorded for this case; this is the procedure its context space runs"
+										title={t('jobs.cases.procedure_derived_title')}
 									>
-										procedure <span class="mono">{proc.text}</span> (from context space)
+										{t('jobs.cases.procedure')} <span class="mono">{proc.text}</span> ({t(
+											'jobs.cases.from_context_space',
+										)})
 									</span>{/if}
 							</td>
-							<td data-label="Outcome">
-								<Status word={c.outcome ?? 'open'} label={outcomeLabel(c.outcome)} />
+							<td data-label={t('jobs.cases.col.outcome')}>
+								<Status word={c.outcome ?? 'open'} label={outcomeText(c.outcome)} />
 							</td>
-							<td class="r" data-label="Work items">
-								{c.work_items}{c.retries ? ` (+${c.retries} retry)` : ''}
+							<td class="r" data-label={t('jobs.cases.col.work_items')}>
+								{c.work_items}{c.retries ? t('jobs.cases.retry_suffix', { count: c.retries }) : ''}
 							</td>
-							<td class="r" data-label="Time">{fmt.ms(c.duration_ms)}</td>
+							<td class="r" data-label={t('jobs.cases.col.time')}>{fmt.ms(c.duration_ms)}</td>
 						</tr>
 					{/each}
 				</tbody>

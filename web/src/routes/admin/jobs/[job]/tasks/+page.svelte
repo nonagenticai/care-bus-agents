@@ -9,6 +9,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import { t } from '$lib/i18n/locale.svelte';
 	import TaskCard from './TaskCard.svelte';
 
 	const canWrite = $derived(session.can('tenant_user'));
@@ -39,10 +40,10 @@
 			else
 				pollErr =
 					step.kind === 'gone'
-						? 'The task list is no longer available.'
+						? t('jobs.tasks.list_gone')
 						: step.kind === 'auth'
 							? step.message
-							: `Stopped refreshing after ${failures} failed reads: ${step.message}`;
+							: t('jobs.tasks.stopped_refreshing', { count: failures, message: step.message });
 			return;
 		}
 		if (g !== gen) return;
@@ -87,42 +88,37 @@
 
 <header class="page-head">
 	<div>
-		<h1>Tasks</h1>
-		<p>
-			Long-running work started by agents. When a task needs a decision, a person answers here; agents never
-			answer.
-		</p>
+		<h1>{t('jobs.tasks.title')}</h1>
+		<p>{t('jobs.tasks.intro')}</p>
 	</div>
 </header>
 
 {#if !canWrite}
-	<Callout kind="info" title="Read only">Answering or cancelling a task needs a role in this tenant.</Callout>
+	<Callout kind="info" title={t('jobs.tasks.read_only')}>{t('jobs.tasks.read_only_body')}</Callout>
 {/if}
 {#if pollErr}
-	<Callout kind="err" title="Not refreshing">
-		{pollErr} <button class="btn" type="button" onclick={reload}>Retry</button>
+	<Callout kind="err" title={t('jobs.tasks.not_refreshing')}>
+		{pollErr} <button class="btn" type="button" onclick={reload}>{t('common.retry')}</button>
 	</Callout>
 {/if}
 
-<Card title="Tasks" cls="flush">
+<Card title={t('jobs.tasks.title')} cls="flush">
 	{#snippet actions()}
 		<label class="field">
-			<span class="label">Show</span>
-			<select class="input" bind:value={view} aria-label="Task filter">
-				<option value="open">Open</option>
-				<option value="all">All</option>
+			<span class="label">{t('jobs.tasks.show')}</span>
+			<select class="input" bind:value={view} aria-label={t('jobs.tasks.filter_aria')}>
+				<option value="open">{t('jobs.tasks.view.open')}</option>
+				<option value="all">{t('common.all')}</option>
 			</select>
 		</label>
 	{/snippet}
 	{#if phase === 'loading'}
-		<p class="muted">Loading…</p>
+		<p class="muted">{t('common.loading')}</p>
 	{:else if phase === 'unavailable'}
 		<Unavailable reason={loadError} retry={reload} />
 	{:else if tasks.length === 0}
 		<div class="empty">
-			{view === 'open'
-				? 'No open tasks. A task appears when a tool needs a person to answer or approve something.'
-				: 'No tasks yet. A task appears when a tool needs a person to answer or approve something.'}
+			{view === 'open' ? t('jobs.tasks.empty_open') : t('jobs.tasks.empty_all')}
 		</div>
 	{:else}
 		{#each tasks as t (t.task_id)}
