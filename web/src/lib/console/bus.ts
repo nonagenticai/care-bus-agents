@@ -1,5 +1,5 @@
 import type { AgentView, BusEvent, Entry } from '$lib/api/types';
-import type { AdminKey } from '$lib/i18n/messages';
+import type { StringKey } from '$lib/i18n/messages';
 import { t } from '$lib/i18n/locale.svelte';
 import { busKey } from './console.svelte';
 
@@ -281,7 +281,7 @@ export const CATALOGUE: Pick<AgentView, 'id' | 'name' | 'kind'>[] = [
 ];
 
 /** The catalogue's ids and their display names in the catalog. The names above stay as the English fallback. */
-const AGENT_NAME_KEYS: Record<string, AdminKey> = {
+const AGENT_NAME_KEYS: Record<string, StringKey> = {
 	interaction: 'console.agent.name.interaction',
 	orchestrator: 'console.agent.name.orchestrator',
 	'worker-crm': 'console.agent.name.worker_crm',

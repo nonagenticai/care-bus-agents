@@ -8,7 +8,7 @@
 	import { jobPath } from '$lib/scope';
 	import { getToken } from '$lib/auth/keycloak';
 	import { session } from '$lib/auth/session.svelte';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import type { AgentView } from '$lib/api/types';
 	import { Epoch, MAX_PER_LANE, busKey, direction, type Lane } from '$lib/console/console.svelte';
 	import {
@@ -543,9 +543,7 @@
 							{/each}
 							{#if fresh(lane.id) > 0 && !follow[lane.id]}
 								<button type="button" class="newev" onclick={() => jump(lane.id)}>
-									{t(fresh(lane.id) === 1 ? 'console.bus.new_event' : 'console.bus.new_events', {
-										count: fresh(lane.id),
-									})}
+									{tp('console.bus.new_event', fresh(lane.id))}
 								</button>
 							{/if}
 						</div>

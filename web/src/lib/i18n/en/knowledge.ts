@@ -23,13 +23,17 @@ export const enKnowledge = {
 	'knowledge.run.unsupported': 'Not supported by strata_ingest yet',
 
 	// Job summaries (childrenSummary / replaceSummary).
-	'knowledge.summary.pages_one': '{count} page',
-	'knowledge.summary.pages_many': '{count} pages',
-	'knowledge.summary.replaced_one': 'Replaced {count} older document',
-	'knowledge.summary.replaced_many': 'Replaced {count} older documents',
-	'knowledge.summary.kept': '{count} unchanged kept',
-	'knowledge.summary.gone': '{count} already gone',
-	'knowledge.summary.failed': '{count} could not be deleted (retried on the next completed run)',
+	'knowledge.summary.pages': { one: '{count} page', other: '{count} pages' },
+	'knowledge.summary.replaced': {
+		one: 'Replaced {count} older document',
+		other: 'Replaced {count} older documents',
+	},
+	'knowledge.summary.kept': { one: '{count} unchanged kept', other: '{count} unchanged kept' },
+	'knowledge.summary.gone': { one: '{count} already gone', other: '{count} already gone' },
+	'knowledge.summary.failed': {
+		one: '{count} could not be deleted (retried on the next completed run)',
+		other: '{count} could not be deleted (retried on the next completed run)',
+	},
 
 	// Sources: the list page (routes/admin/jobs/[job]/knowledge).
 	'knowledge.sources.title': 'Sources',
@@ -62,8 +66,7 @@ export const enKnowledge = {
 	'knowledge.source.mode.sitemap_hint': 'Read the pages a sitemap.xml lists',
 
 	// Sources: validation and outcome messages (sources.ts).
-	'knowledge.source.documents_one': '{count} document',
-	'knowledge.source.documents_many': '{count} documents',
+	'knowledge.source.documents': { one: '{count} document', other: '{count} documents' },
 	'knowledge.source.deleted_with': 'Source deleted with its {documents}.',
 	'knowledge.source.deleted_kept': 'Source deleted. {documents} kept in strata_rag.',
 	'knowledge.source.resync_started': 'Re-sync started.',
@@ -181,8 +184,10 @@ export const enKnowledge = {
 	'knowledge.source.delete_button': 'Delete source',
 
 	// Sources: the mapping editor.
-	'knowledge.source.map.added_one': 'Added {added} row; {matched} matched an ontology attribute by name.',
-	'knowledge.source.map.added_many': 'Added {added} rows; {matched} matched an ontology attribute by name.',
+	'knowledge.source.map.added': {
+		one: 'Added {added} row; {matched} matched an ontology attribute by name.',
+		other: 'Added {added} rows; {matched} matched an ontology attribute by name.',
+	},
 	'knowledge.source.map.pick_rest': ' Pick an attribute for the other {count}, or remove them.',
 	'knowledge.source.map.row_no_attrs': 'Row added, but there are no ontology attributes to map it to yet.',
 	'knowledge.source.map.no_attrs_title': 'No ontology attributes yet',
@@ -196,8 +201,7 @@ export const enKnowledge = {
 	'knowledge.source.map.empty_hint':
 		' Test the connection (or preview columns) to discover the source fields.',
 	'knowledge.source.map.add': 'Add mapping',
-	'knowledge.source.map.all_one': 'Map all {count} field',
-	'knowledge.source.map.all_many': 'Map all {count} fields',
+	'knowledge.source.map.all': { one: 'Map all {count} field', other: 'Map all {count} fields' },
 
 	// Sources: run history.
 	'knowledge.source.runs.title': 'Runs',
@@ -209,8 +213,14 @@ export const enKnowledge = {
 	'knowledge.source.runs.not_synced': 'Not synced yet.',
 	'knowledge.source.runs.col_documents': 'Documents',
 	'knowledge.source.runs.stale': 'strata_ingest is unreachable; this status may be behind',
-	'knowledge.source.runs.page_more': '{count} runs on this page · more available',
-	'knowledge.source.runs.page_end': '{count} runs on this page · end',
+	'knowledge.source.runs.page_more': {
+		one: '{count} run on this page · more available',
+		other: '{count} runs on this page · more available',
+	},
+	'knowledge.source.runs.page_end': {
+		one: '{count} run on this page · end',
+		other: '{count} runs on this page · end',
+	},
 	'knowledge.source.runs.blocked_running': 'A run is still in progress',
 	'knowledge.source.runs.blocked_disabled': 'Enable the source first',
 	'knowledge.source.runs.blocked_files': 'Choose the files to ingest',
@@ -219,7 +229,10 @@ export const enKnowledge = {
 	'knowledge.jobs.title': 'Ingest jobs',
 	'knowledge.jobs.intro': 'What strata_ingest did with each source: steps, providers, models and cost.',
 	'knowledge.jobs.empty': 'No ingest jobs match.',
-	'knowledge.jobs.newest': 'Showing the newest {count} jobs.',
+	'knowledge.jobs.newest': {
+		one: 'Showing the newest {count} job.',
+		other: 'Showing the newest {count} jobs.',
+	},
 	'knowledge.jobs.polling': 'Jobs in progress: this list refreshes every {seconds} seconds.',
 	'knowledge.jobs.search_label': 'Search ingest jobs',
 	'knowledge.jobs.search_placeholder': 'Search job, source or status',
@@ -228,7 +241,10 @@ export const enKnowledge = {
 	'knowledge.jobs.col_source': 'Source',
 	'knowledge.jobs.col_steps': 'Steps',
 	'knowledge.jobs.col_cost': 'Cost',
-	'knowledge.jobs.drawer_summary': ' · {count} documents · total {cost}',
+	'knowledge.jobs.drawer_summary': {
+		one: ' · {count} document · total {cost}',
+		other: ' · {count} documents · total {cost}',
+	},
 	'knowledge.jobs.page_jobs': 'Page jobs: {summary}',
 	'knowledge.jobs.page_job_lead': 'A page job of crawl ',
 	'knowledge.jobs.page_job_tail': ': it is deleted with its parent.',
@@ -250,11 +266,15 @@ export const enKnowledge = {
 	'knowledge.jobs.delete_aria': 'Delete job',
 	'knowledge.jobs.delete_title': 'Delete this job?',
 	'knowledge.jobs.delete_body_lead': 'Its record and staged files in strata_ingest are removed',
-	'knowledge.jobs.delete_body_page_jobs': ', with its {count} page jobs',
-	'knowledge.jobs.delete_body_docs_one':
-		'. The {count} document it delivered stay in the knowledge store: delete them under Stores if they should go too.',
-	'knowledge.jobs.delete_body_docs_many':
-		'. The {count} documents it delivered stay in the knowledge store: delete them under Stores if they should go too.',
+	'knowledge.jobs.delete_body_page_jobs': {
+		one: ', with its {count} page job',
+		other: ', with its {count} page jobs',
+	},
+	'knowledge.jobs.delete_body_docs': {
+		one: '. The {count} document it delivered stays in the knowledge store: delete it under Stores if it should go too.',
+		other:
+			'. The {count} documents it delivered stay in the knowledge store: delete them under Stores if they should go too.',
+	},
 	'knowledge.jobs.not_deleted': 'Not deleted: {reason}',
 	'knowledge.jobs.open_parent': 'Open the parent crawl',
 	'knowledge.jobs.delete_job': 'Delete job',
@@ -273,8 +293,10 @@ export const enKnowledge = {
 	'knowledge.jobs.cancelling_toast': 'Cancelling: the step in flight finishes first.',
 	'knowledge.jobs.job_cancelled': 'Job cancelled.',
 	'knowledge.jobs.deleting_toast': 'Deleting… strata_ingest finishes it in the background.',
-	'knowledge.jobs.deleted_docs_one': 'Job deleted. Its {count} document stays in the knowledge store.',
-	'knowledge.jobs.deleted_docs_many': 'Job deleted. Its {count} documents stay in the knowledge store.',
+	'knowledge.jobs.deleted_docs': {
+		one: 'Job deleted. Its {count} document stays in the knowledge store.',
+		other: 'Job deleted. Its {count} documents stay in the knowledge store.',
+	},
 	'knowledge.jobs.job_deleted': 'Job deleted.',
 	'knowledge.jobs.delete_not_finished': 'Delete did not finish',
 	'knowledge.jobs.delete_stopped': 'The delete stopped: the job is {status}.',
@@ -393,8 +415,10 @@ export const enKnowledge = {
 	'knowledge.eval.question_saved': 'Question saved.',
 	'knowledge.eval.question_added': 'Question added.',
 	'knowledge.eval.question_deleted': 'Question deleted. Earlier runs keep it.',
-	'knowledge.eval.imported_one': 'Imported {added} question; the tenant now has {total}.',
-	'knowledge.eval.imported_many': 'Imported {added} questions; the tenant now has {total}.',
+	'knowledge.eval.imported': {
+		one: 'Imported {added} question; the tenant now has {total}.',
+		other: 'Imported {added} questions; the tenant now has {total}.',
+	},
 
 	// RAG eval: running one.
 	'knowledge.eval.run_card': 'Run eval',
@@ -413,7 +437,10 @@ export const enKnowledge = {
 	'knowledge.eval.running':
 		'Running{progress}. strata_rag scores it in the background (laya and hybrid call laya for every question), so you can leave this page and come back; the run stays in the list.',
 	'knowledge.eval.poll_gone': 'This run no longer exists.',
-	'knowledge.eval.poll_lost': 'Lost track of this run after {count} failed reads: {message}',
+	'knowledge.eval.poll_lost': {
+		one: 'Lost track of this run after {count} failed read: {message}',
+		other: 'Lost track of this run after {count} failed reads: {message}',
+	},
 	'knowledge.eval.failed_toast': 'Eval failed: {message}',
 	'knowledge.eval.no_reason': 'strata_rag gave no reason',
 	'knowledge.eval.finished_toast': 'Eval finished: {verdict}.',
@@ -433,7 +460,10 @@ export const enKnowledge = {
 	'knowledge.eval.compare_run_aria': 'Compare run {when}',
 	'knowledge.eval.open': 'Open',
 	'knowledge.eval.run_title': 'Run {when}',
-	'knowledge.eval.run_detail_sub': '{store} · {count} questions · beam {beam} · min score {min_score}',
+	'knowledge.eval.run_detail_sub': {
+		one: '{store} · {count} question · beam {beam} · min score {min_score}',
+		other: '{store} · {count} questions · beam {beam} · min score {min_score}',
+	},
 	'knowledge.eval.run_detail_took': ' · took {seconds} s',
 	'knowledge.eval.scoring_progress': 'Scoring {progress}. The results appear here when it completes.',
 	'knowledge.eval.scoring': 'Scoring. The results appear here when it completes.',
@@ -481,10 +511,11 @@ export const enKnowledge = {
 	'knowledge.eval.chip.failed': 'failed',
 	'knowledge.eval.expectation.document': 'document “{name}”',
 	'knowledge.eval.expectation.text': 'text “{text}”',
-	'knowledge.eval.expectation.document_id_one': '{count} document id',
-	'knowledge.eval.expectation.document_id_many': '{count} document ids',
-	'knowledge.eval.expectation.chunk_id_one': '{count} chunk id',
-	'knowledge.eval.expectation.chunk_id_many': '{count} chunk ids',
+	'knowledge.eval.expectation.document_id': {
+		one: '{count} document id',
+		other: '{count} document ids',
+	},
+	'knowledge.eval.expectation.chunk_id': { one: '{count} chunk id', other: '{count} chunk ids' },
 	'knowledge.eval.form.question_required': 'Write the question.',
 	'knowledge.eval.form.expectation_required':
 		'Give at least one expectation: a document, a text, document ids or chunk ids.',

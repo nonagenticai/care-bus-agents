@@ -11,14 +11,14 @@ import type {
 	EvalRunQuestion,
 	EvalRunSummary,
 } from './api/types';
-import { t } from './i18n/locale.svelte';
-import type { AdminKey } from './i18n/messages';
+import { t, tp } from './i18n/locale.svelte';
+import type { PluralKey, StringKey } from './i18n/messages';
 
 /**
  * A translator: the live locale's `t`, so a call site renders the tenant's language. The unit tests
  * run with the locale at its English default, so the pinned English output is unchanged.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 
 export const EVAL_MODES: readonly EvalMode[] = ['embed', 'laya', 'hybrid', 'flat'];
 /** Read at render, so the live locale applies (the page renders `MODE_LABEL[mode]` directly). */
@@ -105,23 +105,11 @@ export function expectations(q: EvalRunQuestion, tr: Translate = t): string[] {
 	const out: string[] = [];
 	if (q.expected_document) out.push(tr('knowledge.eval.expectation.document', { name: q.expected_document }));
 	if (q.expected_text) out.push(tr('knowledge.eval.expectation.text', { text: q.expected_text }));
-	const ids = (count: number, one: AdminKey, many: AdminKey) => tr(count === 1 ? one : many, { count });
+	const ids = (count: number, key: PluralKey) => tp(key, count);
 	if (q.expected_document_ids.length)
-		out.push(
-			ids(
-				q.expected_document_ids.length,
-				'knowledge.eval.expectation.document_id_one',
-				'knowledge.eval.expectation.document_id_many',
-			),
-		);
+		out.push(ids(q.expected_document_ids.length, 'knowledge.eval.expectation.document_id'));
 	if (q.expected_chunk_ids.length)
-		out.push(
-			ids(
-				q.expected_chunk_ids.length,
-				'knowledge.eval.expectation.chunk_id_one',
-				'knowledge.eval.expectation.chunk_id_many',
-			),
-		);
+		out.push(ids(q.expected_chunk_ids.length, 'knowledge.eval.expectation.chunk_id'));
 	return out;
 }
 

@@ -1,6 +1,6 @@
 import { ApiError } from './api/client';
-import { t } from './i18n/locale.svelte';
-import type { AdminKey } from './i18n/messages';
+import { t, tp } from './i18n/locale.svelte';
+import type { StringKey } from './i18n/messages';
 import type {
 	ChildrenSummary,
 	IngestJob,
@@ -22,7 +22,7 @@ import type {
 } from './api/types';
 
 /** Display labels are catalog keys; translate them at render (`t(label)`). */
-export const SOURCE_TYPES: [SourceType, AdminKey, AdminKey][] = [
+export const SOURCE_TYPES: [SourceType, StringKey, StringKey][] = [
 	['website', 'knowledge.source.type.website', 'knowledge.source.type.website_hint'],
 	['api', 'knowledge.source.type.api', 'knowledge.source.type.api_hint'],
 	['file', 'knowledge.source.type.file', 'knowledge.source.type.file_hint'],
@@ -31,7 +31,7 @@ export const SOURCE_TYPES: [SourceType, AdminKey, AdminKey][] = [
 
 /** How a website source finds its pages (`config.mode`; a config without one is `urls`). */
 export type WebsiteMode = 'urls' | 'crawl' | 'sitemap';
-export const WEBSITE_MODES: [WebsiteMode, AdminKey, AdminKey][] = [
+export const WEBSITE_MODES: [WebsiteMode, StringKey, StringKey][] = [
 	['urls', 'knowledge.source.mode.urls', 'knowledge.source.mode.urls_hint'],
 	['crawl', 'knowledge.source.mode.crawl', 'knowledge.source.mode.crawl_hint'],
 	['sitemap', 'knowledge.source.mode.sitemap', 'knowledge.source.mode.sitemap_hint'],
@@ -231,10 +231,7 @@ export const headerNameOk = (h: string) =>
 	!FORBIDDEN_HEADERS.includes(h.toLowerCase());
 
 export function deleteMessage(r: SourceDeleted): string {
-	const n = (c: number) =>
-		c === 1
-			? t('knowledge.source.documents_one', { count: c })
-			: t('knowledge.source.documents_many', { count: c });
+	const n = (c: number) => tp('knowledge.source.documents', c);
 	return r.purged
 		? t('knowledge.source.deleted_with', { documents: n(r.documents_deleted) })
 		: t('knowledge.source.deleted_kept', { documents: n(r.documents_kept) });
@@ -315,7 +312,7 @@ export function jobSourceLabel(job: IngestJob): string {
 }
 
 /** Display labels are catalog keys; translate them at render (`runLabel`). */
-export const RUN_LABELS: Record<RunStatus, AdminKey> = {
+export const RUN_LABELS: Record<RunStatus, StringKey> = {
 	running: 'knowledge.run.running',
 	completed: 'knowledge.run.completed',
 	failed: 'knowledge.run.failed',
@@ -353,23 +350,16 @@ export function childrenSummary(c: ChildrenSummary | null | undefined): string {
 	const parts = Object.entries(c.by_status)
 		.filter(([, n]) => n > 0)
 		.map(([st, n]) => `${n} ${st}`);
-	const head =
-		c.total === 1
-			? t('knowledge.summary.pages_one', { count: c.total })
-			: t('knowledge.summary.pages_many', { count: c.total });
+	const head = tp('knowledge.summary.pages', c.total);
 	return parts.length ? `${head}: ${parts.join(' · ')}` : head;
 }
 
 export function replaceSummary(r: ReplaceReport | null): string {
 	if (!r) return '';
-	const parts = [
-		r.deleted === 1
-			? t('knowledge.summary.replaced_one', { count: r.deleted })
-			: t('knowledge.summary.replaced_many', { count: r.deleted }),
-	];
-	if (r.kept_shared) parts.push(t('knowledge.summary.kept', { count: r.kept_shared }));
-	if (r.already_gone) parts.push(t('knowledge.summary.gone', { count: r.already_gone }));
-	if (r.failed.length) parts.push(t('knowledge.summary.failed', { count: r.failed.length }));
+	const parts = [tp('knowledge.summary.replaced', r.deleted)];
+	if (r.kept_shared) parts.push(tp('knowledge.summary.kept', r.kept_shared));
+	if (r.already_gone) parts.push(tp('knowledge.summary.gone', r.already_gone));
+	if (r.failed.length) parts.push(tp('knowledge.summary.failed', r.failed.length));
 	return parts.join(' · ');
 }
 

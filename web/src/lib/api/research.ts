@@ -6,7 +6,7 @@
 import { MATTERS_ENABLED } from '../features';
 import { t } from '../i18n/locale.svelte';
 import { enJobsContent } from '../i18n/en/jobs_content';
-import type { AdminKey } from '../i18n/messages';
+import type { StringKey } from '../i18n/messages';
 import { keyMap } from './shapes';
 
 export type ResearchProfile = 'research' | 'legal';
@@ -21,7 +21,7 @@ export type VerifyStatus =
 
 export const PROFILES: readonly ResearchProfile[] = ['research', 'legal'];
 /** Display labels are catalog keys; translate them at render (`profileLabel`). */
-export const PROFILE_LABEL: Record<ResearchProfile, AdminKey> = {
+export const PROFILE_LABEL: Record<ResearchProfile, StringKey> = {
 	research: 'jobs_content.research.profile.research',
 	legal: 'jobs_content.research.profile.legal',
 };
@@ -36,7 +36,7 @@ export const RUN_STATUSES: readonly RunStatus[] = [
 ];
 export const TERMINAL: readonly RunStatus[] = ['done', 'failed', 'cancelled'];
 /** Display labels are catalog keys; translate them at render (`statusLabel`). */
-export const STATUS_LABEL: Record<RunStatus, AdminKey> = {
+export const STATUS_LABEL: Record<RunStatus, StringKey> = {
 	queued: 'jobs_content.research.status.queued',
 	running: 'jobs_content.research.status.running',
 	waiting: 'jobs_content.research.status.waiting',
@@ -46,7 +46,7 @@ export const STATUS_LABEL: Record<RunStatus, AdminKey> = {
 	cancelled: 'jobs_content.research.status.cancelled',
 };
 /** Display labels are catalog keys; translate them at render (`verifyLabel`). */
-export const VERIFY_LABEL: Record<VerifyStatus, AdminKey> = {
+export const VERIFY_LABEL: Record<VerifyStatus, StringKey> = {
 	pending: 'jobs_content.research.verify.pending',
 	verified: 'jobs_content.research.verify.verified',
 	quote_mismatch: 'jobs_content.research.verify.quote_mismatch',
@@ -339,7 +339,7 @@ export function claimsWithCitations(
 // ---- the new-run form --------------------------------------------------------------------------------------------
 
 /** Server ranges of each budget key (routes::research `budget_json`); the label is a catalog key. */
-export const BUDGET_RULES: Record<BudgetKey, { labelKey: AdminKey; min: number; max: number }> = {
+export const BUDGET_RULES: Record<BudgetKey, { labelKey: StringKey; min: number; max: number }> = {
 	max_steps: { labelKey: 'jobs_content.research.limit.max_steps', min: 1, max: 200 },
 	max_tool_calls: { labelKey: 'jobs_content.research.limit.max_tool_calls', min: 1, max: 400 },
 	max_wall_s: { labelKey: 'jobs_content.research.limit.max_wall_s', min: 60, max: 21_600 },
@@ -347,7 +347,7 @@ export const BUDGET_RULES: Record<BudgetKey, { labelKey: AdminKey; min: number; 
 };
 export const BUDGET_KEYS = Object.keys(BUDGET_RULES) as BudgetKey[];
 /** The short word the run detail's Limits line shows per budget key. */
-export const BUDGET_LABEL: Record<BudgetKey, AdminKey> = {
+export const BUDGET_LABEL: Record<BudgetKey, StringKey> = {
 	max_steps: 'jobs_content.research.budget.steps',
 	max_tool_calls: 'jobs_content.research.budget.tool_calls',
 	max_wall_s: 'jobs_content.research.budget.wall_s',

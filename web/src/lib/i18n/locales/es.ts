@@ -1,7 +1,7 @@
-import type { AdminKey } from '../en';
+import type { LocaleCatalog } from '../en';
 
 /** Spanish (es). Filled by the admin-i18n translation pass. */
-export const es: Record<AdminKey, string> = {
+export const es: LocaleCatalog = {
 	'common.loading': 'Cargando…',
 	'common.save': 'Guardar',
 	'common.cancel': 'Cancelar',
@@ -81,8 +81,16 @@ export const es: Record<AdminKey, string> = {
 	'ui.bars.series': 'Serie',
 	'ui.bars.value': 'Valor',
 	'ui.pagination.results_pages': 'Páginas de resultados',
-	'ui.pagination.results_more': '{count} resultados en esta página · Hay más resultados disponibles',
-	'ui.pagination.results_end': '{count} resultados en esta página · Fin de los resultados',
+	'ui.pagination.results_more': {
+		one: '{count} resultado en esta página · Hay más resultados disponibles',
+		many: '{count} resultados en esta página · Hay más resultados disponibles',
+		other: '{count} resultados en esta página · Hay más resultados disponibles',
+	},
+	'ui.pagination.results_end': {
+		one: '{count} resultado en esta página · Fin de los resultados',
+		many: '{count} resultados en esta página · Fin de los resultados',
+		other: '{count} resultados en esta página · Fin de los resultados',
+	},
 	'ui.pagination.newest': 'Resultados más recientes',
 	'ui.pagination.newer': 'Resultados más nuevos',
 	'ui.pagination.older': 'Resultados más antiguos',
@@ -159,6 +167,16 @@ export const es: Record<AdminKey, string> = {
 	'common.write.needs_admin_toast': 'Necesita el rol tenant_admin para hacer esto.',
 	'common.write.uncertain':
 		'El resultado de la escritura es incierto: no llegó ninguna respuesta. Recargue antes de volver a intentarlo; es posible que el servidor lo haya aceptado.',
+
+	// Selectores de idioma: el nombre de cada idioma en el idioma de la interfaz.
+	'ui.language.name.ar': 'Árabe',
+	'ui.language.name.de': 'Alemán',
+	'ui.language.name.en': 'Inglés',
+	'ui.language.name.es': 'Español',
+	'ui.language.name.fr': 'Francés',
+	'ui.language.name.he': 'Hebreo',
+	'ui.language.name.nl': 'Neerlandés',
+	'ui.language.name.pl': 'Polaco',
 	'shell.signing_in': 'Iniciando sesión…',
 	'shell.config_missing_title': 'Este despliegue no está configurado',
 	'shell.config_missing_body':
@@ -603,7 +621,11 @@ export const es: Record<AdminKey, string> = {
 	'admin.onboarding.fault.resume':
 		'No se decidió nada; si vuelve a aprobar, se reanuda desde el paso que falló.',
 	'admin.onboarding.journal_aria': 'Pasos de aprovisionamiento',
-	'admin.onboarding.attempts': '{count} intentos',
+	'admin.onboarding.attempts': {
+		one: '{count} intento',
+		many: '{count} intentos',
+		other: '{count} intentos',
+	},
 	'admin.onboarding.next_try': 'próximo intento: {when}',
 	'admin.onboarding.error_details': 'Detalles del error',
 	'admin.onboarding.removal_journal_aria': 'Pasos de eliminación',
@@ -724,8 +746,11 @@ export const es: Record<AdminKey, string> = {
 	'admin.onboarding.toast.approved': 'Solicitud aprobada.',
 	'admin.onboarding.toast.rejected': 'Solicitud rechazada.',
 	'admin.onboarding.toast.invited': 'Invitación enviada.',
-	'admin.onboarding.toast.retried_one': 'Se ha reintentado; {count} paso sigue fallando.',
-	'admin.onboarding.toast.retried_many': 'Se ha reintentado; {count} pasos siguen fallando.',
+	'admin.onboarding.toast.retried': {
+		one: 'Se ha reintentado; {count} paso sigue fallando.',
+		many: 'Se ha reintentado; {count} pasos siguen fallando.',
+		other: 'Se ha reintentado; {count} pasos siguen fallando.',
+	},
 	'admin.onboarding.toast.retry_done': 'Los pasos fallidos se vuelven a ejecutar.',
 	'admin.onboarding.removal.what': 'Eliminación',
 	'admin.onboarding.removal.retried_what': 'Eliminación reintentada',
@@ -827,13 +852,31 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.run.unsupported': 'strata_ingest todavía no lo admite',
 
 	// Resúmenes de tareas (childrenSummary / replaceSummary).
-	'knowledge.summary.pages_one': '{count} página',
-	'knowledge.summary.pages_many': '{count} páginas',
-	'knowledge.summary.replaced_one': 'Ha sustituido a {count} documento anterior',
-	'knowledge.summary.replaced_many': 'Ha sustituido a {count} documentos anteriores',
-	'knowledge.summary.kept': 'Sin cambios: {count}',
-	'knowledge.summary.gone': 'Ya eliminados: {count}',
-	'knowledge.summary.failed': 'Sin eliminar: {count} (se reintentará en la próxima ejecución completada)',
+	'knowledge.summary.pages': {
+		one: '{count} página',
+		many: '{count} páginas',
+		other: '{count} páginas',
+	},
+	'knowledge.summary.replaced': {
+		one: 'Ha sustituido a {count} documento anterior',
+		many: 'Ha sustituido a {count} documentos anteriores',
+		other: 'Ha sustituido a {count} documentos anteriores',
+	},
+	'knowledge.summary.kept': {
+		one: 'Sin cambios: {count}',
+		many: 'Sin cambios: {count}',
+		other: 'Sin cambios: {count}',
+	},
+	'knowledge.summary.gone': {
+		one: 'Ya eliminados: {count}',
+		many: 'Ya eliminados: {count}',
+		other: 'Ya eliminados: {count}',
+	},
+	'knowledge.summary.failed': {
+		one: 'Sin eliminar: {count} (se reintentará en la próxima ejecución completada)',
+		many: 'Sin eliminar: {count} (se reintentará en la próxima ejecución completada)',
+		other: 'Sin eliminar: {count} (se reintentará en la próxima ejecución completada)',
+	},
 
 	// Fuentes: la página de lista (routes/admin/jobs/[job]/knowledge).
 	'knowledge.sources.title': 'Fuentes',
@@ -867,8 +910,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.source.mode.sitemap_hint': 'Lee las páginas que enumera un sitemap.xml',
 
 	// Fuentes: validación y mensajes de resultado (sources.ts).
-	'knowledge.source.documents_one': '{count} documento',
-	'knowledge.source.documents_many': '{count} documentos',
+	'knowledge.source.documents': {
+		one: '{count} documento',
+		many: '{count} documentos',
+		other: '{count} documentos',
+	},
 	'knowledge.source.deleted_with': 'Fuente eliminada junto con {documents}.',
 	'knowledge.source.deleted_kept': 'Fuente eliminada. Se conserva en strata_rag lo siguiente: {documents}.',
 	'knowledge.source.resync_started': 'Resincronización iniciada.',
@@ -988,10 +1034,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.source.delete_button': 'Eliminar fuente',
 
 	// Fuentes: el editor de asignaciones.
-	'knowledge.source.map.added_one':
-		'Se ha añadido {added} fila. Atributos de ontología coincidentes por nombre: {matched}.',
-	'knowledge.source.map.added_many':
-		'Se han añadido {added} filas. Atributos de ontología coincidentes por nombre: {matched}.',
+	'knowledge.source.map.added': {
+		one: 'Se ha añadido {added} fila; {matched} con un atributo de ontología coincidente por nombre.',
+		many: 'Se han añadido {added} filas; {matched} con un atributo de ontología coincidente por nombre.',
+		other: 'Se han añadido {added} filas; {matched} con un atributo de ontología coincidente por nombre.',
+	},
 	'knowledge.source.map.pick_rest': ' Asigne un atributo a los otros {count} o quítelos.',
 	'knowledge.source.map.row_no_attrs':
 		'Fila añadida, pero aún no hay atributos de ontología a los que asignarla.',
@@ -1007,8 +1054,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.source.map.empty_hint':
 		' Pruebe la conexión (o la vista previa de columnas) para detectar los campos de la fuente.',
 	'knowledge.source.map.add': 'Añadir asignación',
-	'knowledge.source.map.all_one': 'Asignar el campo ({count})',
-	'knowledge.source.map.all_many': 'Asignar los {count} campos',
+	'knowledge.source.map.all': {
+		one: 'Asignar el campo ({count})',
+		many: 'Asignar los {count} campos',
+		other: 'Asignar los {count} campos',
+	},
 
 	// Fuentes: historial de ejecuciones.
 	'knowledge.source.runs.title': 'Ejecuciones',
@@ -1020,8 +1070,16 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.source.runs.not_synced': 'Aún no se ha sincronizado.',
 	'knowledge.source.runs.col_documents': 'Documentos',
 	'knowledge.source.runs.stale': 'strata_ingest no está disponible; puede que este estado esté desfasado',
-	'knowledge.source.runs.page_more': '{count} ejecuciones en esta página · hay más disponibles',
-	'knowledge.source.runs.page_end': '{count} ejecuciones en esta página · fin',
+	'knowledge.source.runs.page_more': {
+		one: '{count} ejecución en esta página · hay más disponibles',
+		many: '{count} ejecuciones en esta página · hay más disponibles',
+		other: '{count} ejecuciones en esta página · hay más disponibles',
+	},
+	'knowledge.source.runs.page_end': {
+		one: '{count} ejecución en esta página · fin',
+		many: '{count} ejecuciones en esta página · fin',
+		other: '{count} ejecuciones en esta página · fin',
+	},
 	'knowledge.source.runs.blocked_running': 'Todavía hay una ejecución en curso',
 	'knowledge.source.runs.blocked_disabled': 'Active primero la fuente',
 	'knowledge.source.runs.blocked_files': 'Elija los archivos que se van a ingerir',
@@ -1030,7 +1088,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.jobs.title': 'Tareas de ingesta',
 	'knowledge.jobs.intro': 'Lo que hizo strata_ingest con cada fuente: pasos, proveedores, modelos y coste.',
 	'knowledge.jobs.empty': 'Ninguna tarea de ingesta coincide.',
-	'knowledge.jobs.newest': 'Se muestran las {count} tareas más recientes.',
+	'knowledge.jobs.newest': {
+		one: 'Se muestra la {count} tarea más reciente.',
+		many: 'Se muestran las {count} tareas más recientes.',
+		other: 'Se muestran las {count} tareas más recientes.',
+	},
 	'knowledge.jobs.polling': 'Tareas en curso: esta lista se actualiza cada {seconds} segundos.',
 	'knowledge.jobs.search_label': 'Buscar tareas de ingesta',
 	'knowledge.jobs.search_placeholder': 'Buscar tarea, fuente o estado',
@@ -1039,7 +1101,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.jobs.col_source': 'Fuente',
 	'knowledge.jobs.col_steps': 'Pasos',
 	'knowledge.jobs.col_cost': 'Coste',
-	'knowledge.jobs.drawer_summary': ' · {count} documentos · total {cost}',
+	'knowledge.jobs.drawer_summary': {
+		one: ' · {count} documento · total {cost}',
+		many: ' · {count} documentos · total {cost}',
+		other: ' · {count} documentos · total {cost}',
+	},
 	'knowledge.jobs.page_jobs': 'Tareas de página: {summary}',
 	'knowledge.jobs.page_job_lead': 'Tarea de página del rastreo ',
 	'knowledge.jobs.page_job_tail': ': se elimina con su padre.',
@@ -1061,11 +1127,17 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.jobs.delete_aria': 'Eliminar tarea',
 	'knowledge.jobs.delete_title': '¿Eliminar esta tarea?',
 	'knowledge.jobs.delete_body_lead': 'Se eliminan su registro y sus archivos preparados en strata_ingest',
-	'knowledge.jobs.delete_body_page_jobs': ', junto con sus {count} tareas de página',
-	'knowledge.jobs.delete_body_docs_one':
-		'. Ha entregado {count} documento; permanece en el almacén de conocimiento: elimínelo en Almacenes si también debe quitarse.',
-	'knowledge.jobs.delete_body_docs_many':
-		'. Ha entregado {count} documentos; permanecen en el almacén de conocimiento: elimínelos en Almacenes si también deben quitarse.',
+	'knowledge.jobs.delete_body_page_jobs': {
+		one: ', junto con su {count} tarea de página',
+		many: ', junto con sus {count} tareas de página',
+		other: ', junto con sus {count} tareas de página',
+	},
+	'knowledge.jobs.delete_body_docs': {
+		one: '. Ha entregado {count} documento; permanece en el almacén de conocimiento: elimínelo en Almacenes si también debe quitarse.',
+		many: '. Ha entregado {count} documentos; permanecen en el almacén de conocimiento: elimínelos en Almacenes si también deben quitarse.',
+		other:
+			'. Ha entregado {count} documentos; permanecen en el almacén de conocimiento: elimínelos en Almacenes si también deben quitarse.',
+	},
 	'knowledge.jobs.not_deleted': 'No se ha eliminado: {reason}',
 	'knowledge.jobs.open_parent': 'Abrir el rastreo padre',
 	'knowledge.jobs.delete_job': 'Eliminar tarea',
@@ -1084,10 +1156,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.jobs.cancelling_toast': 'Cancelando: el paso en curso termina antes.',
 	'knowledge.jobs.job_cancelled': 'Tarea cancelada.',
 	'knowledge.jobs.deleting_toast': 'Eliminando… strata_ingest la termina en segundo plano.',
-	'knowledge.jobs.deleted_docs_one':
-		'Tarea eliminada. Queda {count} documento en el almacén de conocimiento.',
-	'knowledge.jobs.deleted_docs_many':
-		'Tarea eliminada. Quedan {count} documentos en el almacén de conocimiento.',
+	'knowledge.jobs.deleted_docs': {
+		one: 'Tarea eliminada. Queda {count} documento en el almacén de conocimiento.',
+		many: 'Tarea eliminada. Quedan {count} documentos en el almacén de conocimiento.',
+		other: 'Tarea eliminada. Quedan {count} documentos en el almacén de conocimiento.',
+	},
 	'knowledge.jobs.job_deleted': 'Tarea eliminada.',
 	'knowledge.jobs.delete_not_finished': 'La eliminación no ha terminado',
 	'knowledge.jobs.delete_stopped': 'La eliminación se ha detenido: el estado de la tarea es {status}.',
@@ -1212,8 +1285,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.eval.question_saved': 'Pregunta guardada.',
 	'knowledge.eval.question_added': 'Pregunta añadida.',
 	'knowledge.eval.question_deleted': 'Pregunta eliminada. Las ejecuciones anteriores la conservan.',
-	'knowledge.eval.imported_one': 'Se ha importado {added} pregunta; el inquilino ahora tiene {total}.',
-	'knowledge.eval.imported_many': 'Se han importado {added} preguntas; el inquilino ahora tiene {total}.',
+	'knowledge.eval.imported': {
+		one: 'Se ha importado {added} pregunta; el inquilino ahora tiene {total}.',
+		many: 'Se han importado {added} preguntas; el inquilino ahora tiene {total}.',
+		other: 'Se han importado {added} preguntas; el inquilino ahora tiene {total}.',
+	},
 
 	// Evaluación de RAG: ejecutar una.
 	'knowledge.eval.run_card': 'Ejecutar evaluación',
@@ -1234,8 +1310,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.eval.running':
 		'Ejecutando{progress}. strata_rag la puntúa en segundo plano (laya e híbrido llaman a laya para cada pregunta), así que puede salir de esta página y volver; la ejecución permanece en la lista.',
 	'knowledge.eval.poll_gone': 'Esta ejecución ya no existe.',
-	'knowledge.eval.poll_lost':
-		'Se ha perdido el seguimiento de esta ejecución tras {count} lecturas fallidas: {message}',
+	'knowledge.eval.poll_lost': {
+		one: 'Se ha perdido el seguimiento de esta ejecución tras {count} lectura fallida: {message}',
+		many: 'Se ha perdido el seguimiento de esta ejecución tras {count} lecturas fallidas: {message}',
+		other: 'Se ha perdido el seguimiento de esta ejecución tras {count} lecturas fallidas: {message}',
+	},
 	'knowledge.eval.failed_toast': 'La evaluación ha fallado: {message}',
 	'knowledge.eval.no_reason': 'strata_rag no dio ningún motivo',
 	'knowledge.eval.finished_toast': 'Evaluación terminada: {verdict}.',
@@ -1255,8 +1334,11 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.eval.compare_run_aria': 'Comparar la ejecución {when}',
 	'knowledge.eval.open': 'Abrir',
 	'knowledge.eval.run_title': 'Ejecución {when}',
-	'knowledge.eval.run_detail_sub':
-		'{store} · {count} preguntas · beam {beam} · puntuación mínima {min_score}',
+	'knowledge.eval.run_detail_sub': {
+		one: '{store} · {count} pregunta · beam {beam} · puntuación mínima {min_score}',
+		many: '{store} · {count} preguntas · beam {beam} · puntuación mínima {min_score}',
+		other: '{store} · {count} preguntas · beam {beam} · puntuación mínima {min_score}',
+	},
 	'knowledge.eval.run_detail_took': ' · tardó {seconds} s',
 	'knowledge.eval.scoring_progress': 'Puntuando {progress}. Los resultados aparecerán aquí cuando termine.',
 	'knowledge.eval.scoring': 'Puntuando. Los resultados aparecerán aquí cuando termine.',
@@ -1305,10 +1387,16 @@ export const es: Record<AdminKey, string> = {
 	'knowledge.eval.chip.failed': 'fallida',
 	'knowledge.eval.expectation.document': 'documento «{name}»',
 	'knowledge.eval.expectation.text': 'texto «{text}»',
-	'knowledge.eval.expectation.document_id_one': '{count} ID de documento',
-	'knowledge.eval.expectation.document_id_many': '{count} IDs de documento',
-	'knowledge.eval.expectation.chunk_id_one': '{count} ID de fragmento',
-	'knowledge.eval.expectation.chunk_id_many': '{count} IDs de fragmento',
+	'knowledge.eval.expectation.document_id': {
+		one: '{count} ID de documento',
+		many: '{count} IDs de documento',
+		other: '{count} IDs de documento',
+	},
+	'knowledge.eval.expectation.chunk_id': {
+		one: '{count} ID de fragmento',
+		many: '{count} IDs de fragmento',
+		other: '{count} IDs de fragmento',
+	},
 	'knowledge.eval.form.question_required': 'Escriba la pregunta.',
 	'knowledge.eval.form.expectation_required':
 		'Indique al menos una expectativa: un documento, un texto, IDs de documento o IDs de fragmento.',
@@ -1335,8 +1423,11 @@ export const es: Record<AdminKey, string> = {
 	'jobs.agents.empty': 'Aún no hay agentes. Inicie los servicios de agentes y pulse «Actualizar».',
 	'jobs.agents.no_model': 'sin modelo',
 	'jobs.agents.reads': 'Lee',
-	'jobs.agents.consumers_one': '1 consumidor',
-	'jobs.agents.consumers_many': '{count} consumidores',
+	'jobs.agents.consumers': {
+		one: '{count} consumidor',
+		many: '{count} consumidores',
+		other: '{count} consumidores',
+	},
 	'jobs.agents.pending_word': 'pendientes',
 	'jobs.agents.lag_word': 'retraso',
 	'jobs.agents.id': 'ID',
@@ -1523,8 +1614,11 @@ export const es: Record<AdminKey, string> = {
 	'jobs.buses.claim_title': 'Ceder a otro consumidor las entradas inactivas durante 30 s o más',
 	'jobs.buses.claim_none':
 		'No hay nada que reclamar para {agent}: ninguna entrada lleva 30 s o más inactiva.',
-	'jobs.buses.claim_one': 'Se ha reclamado {count} entrada atascada para {agent}.',
-	'jobs.buses.claim_many': 'Se han reclamado {count} entradas atascadas para {agent}.',
+	'jobs.buses.claim_result': {
+		one: 'Se ha reclamado {count} entrada atascada para {agent}.',
+		many: 'Se han reclamado {count} entradas atascadas para {agent}.',
+		other: 'Se han reclamado {count} entradas atascadas para {agent}.',
+	},
 	'jobs.buses.recent_entries': 'Entradas recientes',
 	'jobs.buses.empty_entries': 'Este flujo no tiene entradas.',
 	'jobs.buses.stream.customer': '{area} · bus de clientes',
@@ -1532,7 +1626,11 @@ export const es: Record<AdminKey, string> = {
 	'jobs.buses.stream.work': '{area} · trabajo de {tool}',
 	'jobs.buses.stream.tool': 'llamadas a {tool}',
 	'jobs.buses.stream.dead': 'Cartas muertas',
-	'jobs.buses.group_chip': '{agent} · pendientes: {count} · retraso: {lag}',
+	'jobs.buses.group_chip': {
+		one: '{agent} · pendientes: {count} · retraso: {lag}',
+		many: '{agent} · pendientes: {count} · retraso: {lag}',
+		other: '{agent} · pendientes: {count} · retraso: {lag}',
+	},
 	'jobs.buses.recorder': 'Registrador del historial de casos',
 	'jobs.buses.replay_not_dead': 'No es una carta muerta: no indica ningún flujo al que reenviarla',
 	'jobs.buses.claim_nothing': 'No hay nada pendiente en este grupo',
@@ -1565,7 +1663,11 @@ export const es: Record<AdminKey, string> = {
 		'No se registró ninguna versión para este caso; este es el procedimiento que ejecuta su espacio de contexto',
 	'jobs.cases.from_context_space': 'desde el espacio de contexto',
 	'jobs.cases.procedure_derived': '{procedure} (del espacio de contexto; versión no registrada)',
-	'jobs.cases.retry_suffix': ' (+{count} reintento)',
+	'jobs.cases.retry_suffix': {
+		one: ' (+{count} reintento)',
+		many: ' (+{count} reintentos)',
+		other: ' (+{count} reintentos)',
+	},
 	'jobs.cases.back': '← Casos',
 	'jobs.cases.show_summary': 'Mostrar resumen',
 	'jobs.cases.focus_trace': 'Centrar la traza',
@@ -1579,15 +1681,21 @@ export const es: Record<AdminKey, string> = {
 	'jobs.cases.started': 'Inicio',
 	'jobs.cases.resolved': 'Resuelto',
 	'jobs.cases.answer': 'Respuesta',
-	'jobs.cases.cited_one': 'cita {count} fuente',
-	'jobs.cases.cited_many': 'cita {count} fuentes',
+	'jobs.cases.cited': {
+		one: 'cita {count} fuente',
+		many: 'cita {count} fuentes',
+		other: 'cita {count} fuentes',
+	},
 	'jobs.cases.no_grounding': 'sin fundamentación',
 	'jobs.cases.not_recorded': 'no registrado para este tipo de solicitud',
 	'jobs.cases.no_answer':
 		'Este caso no tiene una respuesta almacenada: solo los tipos de solicitud que la generan (las FAQ del sitio web, el asistente) la registran en sus datos.',
 	'jobs.cases.trace_title': 'Traza entre los buses',
-	'jobs.cases.events_one': '{count} evento registrado para este caso',
-	'jobs.cases.events_many': '{count} eventos registrados para este caso',
+	'jobs.cases.events': {
+		one: '{count} evento registrado para este caso',
+		many: '{count} eventos registrados para este caso',
+		other: '{count} eventos registrados para este caso',
+	},
 	'jobs.cases.lane.customer': 'customer-bus',
 	'jobs.cases.lane.worker': 'worker-bus',
 	'jobs.cases.lane.tool': 'tool-bus',
@@ -1612,7 +1720,11 @@ export const es: Record<AdminKey, string> = {
 	'jobs.tasks.empty_all':
 		'Aún no hay tareas. Una tarea aparece cuando una herramienta necesita que una persona responda o apruebe algo.',
 	'jobs.tasks.list_gone': 'La lista de tareas ya no está disponible.',
-	'jobs.tasks.stopped_refreshing': 'Se ha dejado de actualizar tras {count} lecturas fallidas: {message}',
+	'jobs.tasks.stopped_refreshing': {
+		one: 'Se ha dejado de actualizar tras {count} lectura fallida: {message}',
+		many: 'Se ha dejado de actualizar tras {count} lecturas fallidas: {message}',
+		other: 'Se ha dejado de actualizar tras {count} lecturas fallidas: {message}',
+	},
 	'jobs.tasks.task_aria': 'Tarea {tool}',
 	'jobs.tasks.cancel_requested': 'cancelación solicitada',
 	'jobs.tasks.created': 'Creada {when}',
@@ -1769,8 +1881,11 @@ export const es: Record<AdminKey, string> = {
 
 	// Investigación: una ejecución en el panel lateral
 	'jobs_content.research.detail.not_found': 'Esta ejecución ya no existe.',
-	'jobs_content.research.detail.poll_stopped':
-		'Se ha dejado de seguir esta ejecución tras {count} lecturas fallidas: {message}',
+	'jobs_content.research.detail.poll_stopped': {
+		one: 'Se ha dejado de seguir esta ejecución tras {count} lectura fallida: {message}',
+		many: 'Se ha dejado de seguir esta ejecución tras {count} lecturas fallidas: {message}',
+		other: 'Se ha dejado de seguir esta ejecución tras {count} lecturas fallidas: {message}',
+	},
 	'jobs_content.research.detail.cancelled': 'Ejecución cancelada.',
 	'jobs_content.research.detail.cancel_requested_toast':
 		'Cancelación solicitada; la ejecución se detiene tras su paso.',
@@ -2376,10 +2491,16 @@ export const es: Record<AdminKey, string> = {
 	'procedures.runs_title': 'Casos resueltos que ejecutó esta versión en los últimos 7 días',
 	'procedures.success_title':
 		'Completados o no elegibles, sobre las ejecuciones de los últimos 7 días; solo los fallidos cuentan como fallo',
-	'procedures.sub.one': 'dominio {domain} · actualizado {date} · {count} revisor',
-	'procedures.sub.many': 'dominio {domain} · actualizado {date} · {count} revisores',
-	'procedures.phases.one': 'en {count} fase',
-	'procedures.phases.many': 'en {count} fases',
+	'procedures.sub': {
+		one: 'dominio {domain} · actualizado {date} · {count} revisor',
+		many: 'dominio {domain} · actualizado {date} · {count} revisores',
+		other: 'dominio {domain} · actualizado {date} · {count} revisores',
+	},
+	'procedures.phases': {
+		one: 'en {count} fase',
+		many: 'en {count} fases',
+		other: 'en {count} fases',
+	},
 	'procedures.drawer_default': 'Procedimiento',
 	'procedures.updated': 'actualizado {date}',
 	'procedures.field.context_space': 'Espacio de contexto',
@@ -2612,8 +2733,11 @@ export const es: Record<AdminKey, string> = {
 	'console.bus.pending': 'pendiente',
 	'console.bus.acked': 'confirmado',
 	'console.bus.no_events': 'No hay eventos del caso {caseId} en este carril.',
-	'console.bus.new_event': '{count} evento nuevo ↓',
-	'console.bus.new_events': '{count} eventos nuevos ↓',
+	'console.bus.new_event': {
+		one: '{count} evento nuevo ↓',
+		many: '{count} eventos nuevos ↓',
+		other: '{count} eventos nuevos ↓',
+	},
 	'console.bus.ack_acked_title': 'Confirmado con XACK por {group}',
 	'console.bus.ack_pending_title': 'En {group}: aún sin confirmar',
 	'console.direction.forward': 'ida',
@@ -2690,7 +2814,11 @@ export const es: Record<AdminKey, string> = {
 	'console.demo.count': 'Cantidad',
 	'console.demo.apply': 'Aplicar',
 	'console.demo.fault_cleared': 'Se han borrado los fallos de {tool}.',
-	'console.demo.fault_armed': 'Próximas {count} llamadas a {tool}: {mode}.',
+	'console.demo.fault_armed': {
+		one: 'Próxima {count} llamada a {tool}: {mode}.',
+		many: 'Próximas {count} llamadas a {tool}: {mode}.',
+		other: 'Próximas {count} llamadas a {tool}: {mode}.',
+	},
 	'console.demo.armed_left': '{mode} × {remaining} restantes',
 	'console.demo.no_faults': 'No hay fallos armados.',
 	'console.demo.reset.title': 'Restablecer todos los datos de demostración',

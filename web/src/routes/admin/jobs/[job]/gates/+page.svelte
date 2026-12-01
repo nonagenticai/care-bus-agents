@@ -8,7 +8,7 @@
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
 	import { t } from '$lib/i18n/locale.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import { ApiError } from '$lib/api/client';
 	import {
 		ACTIONS,
@@ -82,26 +82,26 @@
 	const canWrite = $derived(session.can('tenant_admin'));
 	const denied = $derived(t('gates.needs_admin'));
 
-	const POINT_KEYS: Record<GatePoint, AdminKey> = {
+	const POINT_KEYS: Record<GatePoint, StringKey> = {
 		request: 'gates.point.request',
 		tool: 'gates.point.tool',
 		response: 'gates.point.response',
 	};
-	const ADD_KEYS: Record<GatePoint, AdminKey> = {
+	const ADD_KEYS: Record<GatePoint, StringKey> = {
 		request: 'gates.question.add.request',
 		tool: 'gates.question.add.tool',
 		response: 'gates.question.add.response',
 	};
-	const TYPE_KEYS: Record<GateType, AdminKey> = {
+	const TYPE_KEYS: Record<GateType, StringKey> = {
 		noul: 'gates.type.noul',
 		choice: 'gates.type.choice',
 		score: 'gates.type.score',
 	};
-	const INPUT_KEYS: Record<GateInput, AdminKey> = {
+	const INPUT_KEYS: Record<GateInput, StringKey> = {
 		message: 'gates.input.message',
 		request: 'gates.input.request',
 	};
-	const OUTCOME_KEYS: Record<GateOutcome, AdminKey> = {
+	const OUTCOME_KEYS: Record<GateOutcome, StringKey> = {
 		pass: 'gates.outcome.pass',
 		fired: 'gates.outcome.fired',
 		failed_open: 'gates.outcome.failed_open',
@@ -114,7 +114,7 @@
 		return key ? t(key) : o;
 	};
 
-	const FLOW: { before: AdminKey; point: GatePoint; after: AdminKey; hint: AdminKey }[] = [
+	const FLOW: { before: StringKey; point: GatePoint; after: StringKey; hint: StringKey }[] = [
 		{
 			before: 'gates.flow.customer_message',
 			point: 'request',

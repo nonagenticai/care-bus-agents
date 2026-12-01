@@ -19,7 +19,7 @@
 	} from '$lib/api/tasks';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Status from '$lib/ui/Status.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import { t } from '$lib/i18n/locale.svelte';
 
 	let {
@@ -38,7 +38,7 @@
 
 	const terminal = $derived(isTaskTerminal(task.status));
 	/** taskStatusLabel builds its text in $lib/api/tasks; map the raw status to its catalog key at render. */
-	const STATUS_LABEL: Record<string, AdminKey> = {
+	const STATUS_LABEL: Record<string, StringKey> = {
 		working: 'jobs.tasks.status.working',
 		input_required: 'jobs.tasks.status.input_required',
 		completed: 'jobs.tasks.status.completed',

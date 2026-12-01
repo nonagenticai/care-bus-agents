@@ -326,7 +326,7 @@ describe('/admin/knowledge/jobs cancel and delete (strata_ingest PR #11)', () =>
 		expect(ingestJob).toHaveBeenCalledWith(parentId);
 		expect(screen.queryByTestId('delete-refusal')).toBeNull();
 		expect(screen.getByRole('alertdialog', { name: 'Delete job' }).textContent).toContain(
-			'with its 1 page jobs',
+			'with its 1 page job',
 		);
 	});
 

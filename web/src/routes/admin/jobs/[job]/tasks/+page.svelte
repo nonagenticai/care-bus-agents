@@ -9,7 +9,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import TaskCard from './TaskCard.svelte';
 
 	const canWrite = $derived(session.can('tenant_user'));
@@ -43,7 +43,7 @@
 						? t('jobs.tasks.list_gone')
 						: step.kind === 'auth'
 							? step.message
-							: t('jobs.tasks.stopped_refreshing', { count: failures, message: step.message });
+							: tp('jobs.tasks.stopped_refreshing', failures, { message: step.message });
 			return;
 		}
 		if (g !== gen) return;

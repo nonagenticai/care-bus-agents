@@ -29,7 +29,7 @@
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import { nextSort, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 
 	const STATUSES = [
 		'queued',
@@ -242,11 +242,9 @@
 			() =>
 				later
 					? t('knowledge.jobs.deleting_toast')
-					: kept === 1
-						? t('knowledge.jobs.deleted_docs_one', { count: kept })
-						: kept
-							? t('knowledge.jobs.deleted_docs_many', { count: kept })
-							: t('knowledge.jobs.job_deleted'),
+					: kept
+						? tp('knowledge.jobs.deleted_docs', kept)
+						: t('knowledge.jobs.job_deleted'),
 			t('knowledge.jobs.delete_not_finished'),
 		);
 		refusal = out.kind === 'ok' ? null : deleteRefusal(out.error);
@@ -379,7 +377,7 @@
 	{#if before}<Pagination escape next={null} count={0} busy={jobs.refreshing} />{/if}
 {:else}
 	{#if jobs.value.data.next && !before}
-		<p class="muted" role="status">{t('knowledge.jobs.newest', { count: LIMIT })}</p>
+		<p class="muted" role="status">{tp('knowledge.jobs.newest', LIMIT)}</p>
 	{/if}
 	{#if polling}
 		<p class="muted" role="status">
@@ -451,8 +449,7 @@
 <Drawer bind:open title={cur ? jobSourceLabel(cur) : ''} wide>
 	{#if cur}
 		<p class="muted">
-			<Status word={cur.status} />{t('knowledge.jobs.drawer_summary', {
-				count: cur.document_ids.length,
+			<Status word={cur.status} />{tp('knowledge.jobs.drawer_summary', cur.document_ids.length, {
 				cost: euros(jobCost(cur)),
 			})}
 		</p>
@@ -536,10 +533,8 @@
 				<strong>{t('knowledge.jobs.delete_title')}</strong>
 				<span>
 					{t('knowledge.jobs.delete_body_lead')}{cur.child_job_ids?.length
-						? t('knowledge.jobs.delete_body_page_jobs', { count: cur.child_job_ids.length })
-						: ''}{cur.document_ids.length === 1
-						? t('knowledge.jobs.delete_body_docs_one', { count: cur.document_ids.length })
-						: t('knowledge.jobs.delete_body_docs_many', { count: cur.document_ids.length })}
+						? tp('knowledge.jobs.delete_body_page_jobs', cur.child_job_ids.length)
+						: ''}{tp('knowledge.jobs.delete_body_docs', cur.document_ids.length)}
 				</span>
 				{#if refusal}<span role="alert" data-testid="delete-refusal" dir="auto">
 						{t('knowledge.jobs.not_deleted', { reason: refusal })}

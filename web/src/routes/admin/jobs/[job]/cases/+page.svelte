@@ -10,8 +10,8 @@
 	import { areaLabel, areasOf, caseProcedure, spaceLabels } from './lanes';
 	import type { CaseRow, ContextSpace, Outcome, Paged } from '$lib/api/types';
 	import { CASE_FILTERS } from '$lib/api/types';
-	import type { AdminKey } from '$lib/i18n/messages';
-	import { t } from '$lib/i18n/locale.svelte';
+	import type { StringKey } from '$lib/i18n/messages';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import FilterInput from '$lib/ui/FilterInput.svelte';
@@ -108,7 +108,7 @@
 	const get_area = () => area;
 	const set_area = (v: string) => void setQuery({ area: v });
 	/** outcomeLabel builds its text in lanes.ts; map the raw outcome to its catalog key at render. */
-	const OUTCOME_LABEL: Record<Outcome, AdminKey> = {
+	const OUTCOME_LABEL: Record<Outcome, StringKey> = {
 		completed: 'jobs.cases.outcome.completed',
 		not_eligible: 'jobs.cases.outcome.not_eligible',
 		failed: 'jobs.cases.outcome.failed',
@@ -222,7 +222,7 @@
 								<Status word={c.outcome ?? 'open'} label={outcomeText(c.outcome)} />
 							</td>
 							<td class="r" data-label={t('jobs.cases.col.work_items')}>
-								{c.work_items}{c.retries ? t('jobs.cases.retry_suffix', { count: c.retries }) : ''}
+								{c.work_items}{c.retries ? tp('jobs.cases.retry_suffix', c.retries) : ''}
 							</td>
 							<td class="r" data-label={t('jobs.cases.col.time')}>{fmt.ms(c.duration_ms)}</td>
 						</tr>

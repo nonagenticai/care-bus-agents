@@ -8,14 +8,14 @@
 	import type { BusEvent } from '$lib/api/types';
 	import { clock, links, plain, summary } from '$lib/console/bus';
 	import { laneOf } from '$lib/console/console.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import { t } from '$lib/i18n/locale.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 
 	let { event }: { event: BusEvent | null } = $props();
 
 	type View = 'summary' | 'payload' | 'raw';
-	const VIEWS: { id: View; key: AdminKey }[] = [
+	const VIEWS: { id: View; key: StringKey }[] = [
 		{ id: 'summary', key: 'console.event_detail.summary' },
 		{ id: 'payload', key: 'console.event_detail.payload' },
 		{ id: 'raw', key: 'console.event_detail.raw' },

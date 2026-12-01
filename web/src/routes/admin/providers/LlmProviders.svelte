@@ -6,7 +6,7 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import { classifyWriteError } from '$lib/write-outcome';
 	import { RESEARCH_ENABLED, SHOWN_LLM_USES } from '$lib/features';
@@ -51,7 +51,7 @@
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 
-	const ROLE_HINT: AdminKey = 'admin.providers.needs_admin';
+	const ROLE_HINT: StringKey = 'admin.providers.needs_admin';
 	/** The label of a provider kind; an unknown kind shows its raw value. */
 	const kindLabel = (kind: string) =>
 		Object.hasOwn(KIND_LABELS, kind) ? t(KIND_LABELS[kind as keyof typeof KIND_LABELS]) : kind;

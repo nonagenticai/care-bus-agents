@@ -1,7 +1,7 @@
-import type { AdminKey } from '../en';
+import type { LocaleCatalog } from '../en';
 
 /** French (fr). Filled by the admin-i18n translation pass. */
-export const fr: Record<AdminKey, string> = {
+export const fr: LocaleCatalog = {
 	'common.loading': 'Chargement…',
 	'common.save': 'Enregistrer',
 	'common.cancel': 'Annuler',
@@ -81,8 +81,25 @@ export const fr: Record<AdminKey, string> = {
 	'ui.bars.series': 'Série',
 	'ui.bars.value': 'Valeur',
 	'ui.pagination.results_pages': 'Pages de résultats',
-	'ui.pagination.results_more': '{count} résultats sur cette page · D’autres résultats sont disponibles',
-	'ui.pagination.results_end': '{count} résultats sur cette page · Fin des résultats',
+	// Les sélecteurs de langue : le nom de chaque langue proposée dans la langue de l’interface.
+	'ui.language.name.ar': 'Arabe',
+	'ui.language.name.de': 'Allemand',
+	'ui.language.name.en': 'Anglais',
+	'ui.language.name.es': 'Espagnol',
+	'ui.language.name.fr': 'Français',
+	'ui.language.name.he': 'Hébreu',
+	'ui.language.name.nl': 'Néerlandais',
+	'ui.language.name.pl': 'Polonais',
+	'ui.pagination.results_more': {
+		one: '{count} résultat sur cette page · D’autres résultats sont disponibles',
+		many: '{count} résultats sur cette page · D’autres résultats sont disponibles',
+		other: '{count} résultats sur cette page · D’autres résultats sont disponibles',
+	},
+	'ui.pagination.results_end': {
+		one: '{count} résultat sur cette page · Fin des résultats',
+		many: '{count} résultats sur cette page · Fin des résultats',
+		other: '{count} résultats sur cette page · Fin des résultats',
+	},
 	'ui.pagination.newest': 'Résultats les plus récents',
 	'ui.pagination.newer': 'Résultats plus récents',
 	'ui.pagination.older': 'Résultats plus anciens',
@@ -608,7 +625,11 @@ export const fr: Record<AdminKey, string> = {
 	'admin.onboarding.fault.resume':
 		'Rien n’a été décidé ; approuver à nouveau reprend à l’étape qui a échoué.',
 	'admin.onboarding.journal_aria': 'Étapes de provisionnement',
-	'admin.onboarding.attempts': '{count} tentatives',
+	'admin.onboarding.attempts': {
+		one: '{count} tentative',
+		many: '{count} tentatives',
+		other: '{count} tentatives',
+	},
 	'admin.onboarding.next_try': 'prochaine tentative {when}',
 	'admin.onboarding.error_details': 'Détails de l’erreur',
 	'admin.onboarding.removal_journal_aria': 'Étapes de suppression',
@@ -730,8 +751,11 @@ export const fr: Record<AdminKey, string> = {
 	'admin.onboarding.toast.approved': 'Inscription approuvée.',
 	'admin.onboarding.toast.rejected': 'Inscription rejetée.',
 	'admin.onboarding.toast.invited': 'Invitation envoyée.',
-	'admin.onboarding.toast.retried_one': 'Nouvelle tentative ; {count} étape est encore en échec.',
-	'admin.onboarding.toast.retried_many': 'Nouvelle tentative ; {count} étapes sont encore en échec.',
+	'admin.onboarding.toast.retried': {
+		one: 'Nouvelle tentative ; {count} étape est encore en échec.',
+		many: 'Nouvelle tentative ; {count} étapes sont encore en échec.',
+		other: 'Nouvelle tentative ; {count} étapes sont encore en échec.',
+	},
 	'admin.onboarding.toast.retry_done': 'Les étapes en échec sont rejouées.',
 	'admin.onboarding.removal.what': 'Suppression',
 	'admin.onboarding.removal.retried_what': 'Suppression relancée',
@@ -833,14 +857,31 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.run.unsupported': 'Pas encore pris en charge par strata_ingest',
 
 	// Résumés de tâches (childrenSummary / replaceSummary).
-	'knowledge.summary.pages_one': '{count} page',
-	'knowledge.summary.pages_many': '{count} pages',
-	'knowledge.summary.replaced_one': '{count} ancien document remplacé',
-	'knowledge.summary.replaced_many': '{count} anciens documents remplacés',
-	'knowledge.summary.kept': 'Conservés sans modification : {count}',
-	'knowledge.summary.gone': 'Déjà absents : {count}',
-	'knowledge.summary.failed':
-		'Échec de suppression pour {count} (nouvel essai à la prochaine exécution terminée)',
+	'knowledge.summary.pages': {
+		one: '{count} page',
+		many: '{count} pages',
+		other: '{count} pages',
+	},
+	'knowledge.summary.replaced': {
+		one: '{count} ancien document remplacé',
+		many: '{count} anciens documents remplacés',
+		other: '{count} anciens documents remplacés',
+	},
+	'knowledge.summary.kept': {
+		one: 'Conservé sans modification : {count}',
+		many: 'Conservés sans modification : {count}',
+		other: 'Conservés sans modification : {count}',
+	},
+	'knowledge.summary.gone': {
+		one: 'Déjà absent : {count}',
+		many: 'Déjà absents : {count}',
+		other: 'Déjà absents : {count}',
+	},
+	'knowledge.summary.failed': {
+		one: 'Échec de suppression pour {count} (nouvel essai à la prochaine exécution terminée)',
+		many: 'Échec de suppression pour {count} (nouvel essai à la prochaine exécution terminée)',
+		other: 'Échec de suppression pour {count} (nouvel essai à la prochaine exécution terminée)',
+	},
 
 	// Sources : la page de liste (routes/admin/jobs/[job]/knowledge).
 	'knowledge.sources.title': 'Sources',
@@ -875,8 +916,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.source.mode.sitemap_hint': 'Lit les pages listées par un fichier sitemap.xml',
 
 	// Sources : messages de validation et de résultat (sources.ts).
-	'knowledge.source.documents_one': '{count} document',
-	'knowledge.source.documents_many': '{count} documents',
+	'knowledge.source.documents': {
+		one: '{count} document',
+		many: '{count} documents',
+		other: '{count} documents',
+	},
 	'knowledge.source.deleted_with': 'Source supprimée avec ses {documents}.',
 	'knowledge.source.deleted_kept': 'Source supprimée. Conservation de {documents} dans strata_rag.',
 	'knowledge.source.resync_started': 'Resynchronisation démarrée.',
@@ -998,10 +1042,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.source.delete_button': 'Supprimer la source',
 
 	// Sources : l’éditeur de correspondances.
-	'knowledge.source.map.added_one':
-		'{added} ligne ajoutée ; correspondances par nom avec un attribut d’ontologie : {matched}.',
-	'knowledge.source.map.added_many':
-		'{added} lignes ajoutées ; correspondances par nom avec un attribut d’ontologie : {matched}.',
+	'knowledge.source.map.added': {
+		one: '{added} ligne ajoutée ; correspondances par nom avec un attribut d’ontologie : {matched}.',
+		many: '{added} lignes ajoutées ; correspondances par nom avec un attribut d’ontologie : {matched}.',
+		other: '{added} lignes ajoutées ; correspondances par nom avec un attribut d’ontologie : {matched}.',
+	},
 	'knowledge.source.map.pick_rest':
 		' Choisissez un attribut pour les lignes restantes ({count}), ou retirez-les.',
 	'knowledge.source.map.row_no_attrs':
@@ -1019,8 +1064,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.source.map.empty_hint':
 		' Testez la connexion (ou affichez un aperçu des colonnes) pour découvrir les champs de la source.',
 	'knowledge.source.map.add': 'Ajouter une correspondance',
-	'knowledge.source.map.all_one': 'Tout associer ({count} champ)',
-	'knowledge.source.map.all_many': 'Tout associer ({count} champs)',
+	'knowledge.source.map.all': {
+		one: 'Tout associer ({count} champ)',
+		many: 'Tout associer ({count} champs)',
+		other: 'Tout associer ({count} champs)',
+	},
 
 	// Sources : l’historique des exécutions.
 	'knowledge.source.runs.title': 'Exécutions',
@@ -1032,8 +1080,16 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.source.runs.not_synced': 'Pas encore synchronisée.',
 	'knowledge.source.runs.col_documents': 'Documents',
 	'knowledge.source.runs.stale': 'strata_ingest est injoignable ; ce statut peut être obsolète',
-	'knowledge.source.runs.page_more': '{count} exécutions sur cette page · d’autres sont disponibles',
-	'knowledge.source.runs.page_end': '{count} exécutions sur cette page · fin',
+	'knowledge.source.runs.page_more': {
+		one: '{count} exécution sur cette page · d’autres sont disponibles',
+		many: '{count} exécutions sur cette page · d’autres sont disponibles',
+		other: '{count} exécutions sur cette page · d’autres sont disponibles',
+	},
+	'knowledge.source.runs.page_end': {
+		one: '{count} exécution sur cette page · fin',
+		many: '{count} exécutions sur cette page · fin',
+		other: '{count} exécutions sur cette page · fin',
+	},
 	'knowledge.source.runs.blocked_running': 'Une exécution est encore en cours',
 	'knowledge.source.runs.blocked_disabled': 'Activez d’abord la source',
 	'knowledge.source.runs.blocked_files': 'Choisissez les fichiers à ingérer',
@@ -1043,7 +1099,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.jobs.intro':
 		'Ce que strata_ingest a fait pour chaque source : étapes, fournisseurs, modèles et coût.',
 	'knowledge.jobs.empty': 'Aucune tâche d’ingestion ne correspond.',
-	'knowledge.jobs.newest': 'Affichage des {count} tâches les plus récentes.',
+	'knowledge.jobs.newest': {
+		one: 'Affichage de la tâche la plus récente ({count}).',
+		many: 'Affichage des {count} tâches les plus récentes.',
+		other: 'Affichage des {count} tâches les plus récentes.',
+	},
 	'knowledge.jobs.polling': 'Tâches en cours : cette liste s’actualise toutes les {seconds} secondes.',
 	'knowledge.jobs.search_label': 'Rechercher des tâches d’ingestion',
 	'knowledge.jobs.search_placeholder': 'Rechercher une tâche, une source ou un statut',
@@ -1052,7 +1112,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.jobs.col_source': 'Source',
 	'knowledge.jobs.col_steps': 'Étapes',
 	'knowledge.jobs.col_cost': 'Coût',
-	'knowledge.jobs.drawer_summary': ' · {count} documents · coût total : {cost}',
+	'knowledge.jobs.drawer_summary': {
+		one: ' · {count} document · coût total : {cost}',
+		many: ' · {count} documents · coût total : {cost}',
+		other: ' · {count} documents · coût total : {cost}',
+	},
 	'knowledge.jobs.page_jobs': 'Tâches de page : {summary}',
 	'knowledge.jobs.page_job_lead': 'Tâche de page de l’exploration ',
 	'knowledge.jobs.page_job_tail': ' : elle n’est supprimée qu’avec son parent.',
@@ -1075,11 +1139,17 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.jobs.delete_title': 'Supprimer cette tâche ?',
 	'knowledge.jobs.delete_body_lead':
 		'Son enregistrement et ses fichiers mis en attente dans strata_ingest sont supprimés',
-	'knowledge.jobs.delete_body_page_jobs': ', ainsi que ses {count} tâches de page',
-	'knowledge.jobs.delete_body_docs_one':
-		'. Le {count} document qu’elle a livré reste dans le stockage de connaissances : supprimez-le dans « Stockages » s’il doit aussi disparaître.',
-	'knowledge.jobs.delete_body_docs_many':
-		'. Les {count} documents qu’elle a livrés restent dans le stockage de connaissances : supprimez-les dans « Stockages » s’ils doivent aussi disparaître.',
+	'knowledge.jobs.delete_body_page_jobs': {
+		one: ', ainsi que sa tâche de page ({count})',
+		many: ', ainsi que ses {count} tâches de page',
+		other: ', ainsi que ses {count} tâches de page',
+	},
+	'knowledge.jobs.delete_body_docs': {
+		one: '. Le {count} document qu’elle a livré reste dans le stockage de connaissances : supprimez-le dans « Stockages » s’il doit aussi disparaître.',
+		many: '. Les {count} documents qu’elle a livrés restent dans le stockage de connaissances : supprimez-les dans « Stockages » s’ils doivent aussi disparaître.',
+		other:
+			'. Les {count} documents qu’elle a livrés restent dans le stockage de connaissances : supprimez-les dans « Stockages » s’ils doivent aussi disparaître.',
+	},
 	'knowledge.jobs.not_deleted': 'Suppression impossible : {reason}',
 	'knowledge.jobs.open_parent': 'Ouvrir l’exploration parente',
 	'knowledge.jobs.delete_job': 'Supprimer la tâche',
@@ -1098,10 +1168,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.jobs.cancelling_toast': 'Annulation : l’étape en cours se termine d’abord.',
 	'knowledge.jobs.job_cancelled': 'Tâche annulée.',
 	'knowledge.jobs.deleting_toast': 'Suppression… strata_ingest la termine en arrière-plan.',
-	'knowledge.jobs.deleted_docs_one':
-		'Tâche supprimée. Son {count} document reste dans le stockage de connaissances.',
-	'knowledge.jobs.deleted_docs_many':
-		'Tâche supprimée. Ses {count} documents restent dans le stockage de connaissances.',
+	'knowledge.jobs.deleted_docs': {
+		one: 'Tâche supprimée. Son {count} document reste dans le stockage de connaissances.',
+		many: 'Tâche supprimée. Ses {count} documents restent dans le stockage de connaissances.',
+		other: 'Tâche supprimée. Ses {count} documents restent dans le stockage de connaissances.',
+	},
 	'knowledge.jobs.job_deleted': 'Tâche supprimée.',
 	'knowledge.jobs.delete_not_finished': 'La suppression ne s’est pas terminée',
 	'knowledge.jobs.delete_stopped':
@@ -1227,8 +1298,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.eval.question_saved': 'Question enregistrée.',
 	'knowledge.eval.question_added': 'Question ajoutée.',
 	'knowledge.eval.question_deleted': 'Question supprimée. Les exécutions précédentes la conservent.',
-	'knowledge.eval.imported_one': '{added} question importée ; le locataire en compte désormais {total}.',
-	'knowledge.eval.imported_many': '{added} questions importées ; le locataire en compte désormais {total}.',
+	'knowledge.eval.imported': {
+		one: '{added} question importée ; le locataire en compte désormais {total}.',
+		many: '{added} questions importées ; le locataire en compte désormais {total}.',
+		other: '{added} questions importées ; le locataire en compte désormais {total}.',
+	},
 
 	// Évaluation RAG : lancer une exécution.
 	'knowledge.eval.run_card': 'Lancer l’évaluation',
@@ -1249,7 +1323,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.eval.running':
 		'En cours{progress}. strata_rag calcule les scores en arrière-plan (les modes Laya et hybride appellent Laya pour chaque question), vous pouvez donc quitter cette page et revenir ; l’exécution reste dans la liste.',
 	'knowledge.eval.poll_gone': 'Cette exécution n’existe plus.',
-	'knowledge.eval.poll_lost': 'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+	'knowledge.eval.poll_lost': {
+		one: 'Suivi de cette exécution perdu après {count} lecture échouée : {message}',
+		many: 'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+		other: 'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+	},
 	'knowledge.eval.failed_toast': 'Échec de l’évaluation : {message}',
 	'knowledge.eval.no_reason': 'strata_rag n’a donné aucune raison',
 	'knowledge.eval.finished_toast': 'Évaluation terminée : {verdict}.',
@@ -1269,7 +1347,11 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.eval.compare_run_aria': 'Comparer l’exécution {when}',
 	'knowledge.eval.open': 'Ouvrir',
 	'knowledge.eval.run_title': 'Exécution {when}',
-	'knowledge.eval.run_detail_sub': '{store} · {count} questions · beam {beam} · score min. {min_score}',
+	'knowledge.eval.run_detail_sub': {
+		one: '{store} · {count} question · beam {beam} · score min. {min_score}',
+		many: '{store} · {count} questions · beam {beam} · score min. {min_score}',
+		other: '{store} · {count} questions · beam {beam} · score min. {min_score}',
+	},
 	'knowledge.eval.run_detail_took': ' · durée {seconds} s',
 	'knowledge.eval.scoring_progress':
 		'Calcul des scores : {progress}. Les résultats apparaissent ici une fois l’exécution terminée.',
@@ -1318,10 +1400,16 @@ export const fr: Record<AdminKey, string> = {
 	'knowledge.eval.chip.failed': 'échec',
 	'knowledge.eval.expectation.document': 'document « {name} »',
 	'knowledge.eval.expectation.text': 'texte « {text} »',
-	'knowledge.eval.expectation.document_id_one': '{count} identifiant de document',
-	'knowledge.eval.expectation.document_id_many': '{count} identifiants de document',
-	'knowledge.eval.expectation.chunk_id_one': '{count} identifiant de chunk',
-	'knowledge.eval.expectation.chunk_id_many': '{count} identifiants de chunk',
+	'knowledge.eval.expectation.document_id': {
+		one: '{count} identifiant de document',
+		many: '{count} identifiants de document',
+		other: '{count} identifiants de document',
+	},
+	'knowledge.eval.expectation.chunk_id': {
+		one: '{count} identifiant de chunk',
+		many: '{count} identifiants de chunk',
+		other: '{count} identifiants de chunk',
+	},
 	'knowledge.eval.form.question_required': 'Saisissez la question.',
 	'knowledge.eval.form.expectation_required':
 		'Indiquez au moins une attente : un document, un texte, des identifiants de document ou de chunk.',
@@ -1350,8 +1438,11 @@ export const fr: Record<AdminKey, string> = {
 		'Aucun agent pour l’instant. Démarrez les services d’agents, puis cliquez sur « Actualiser ».',
 	'jobs.agents.no_model': 'sans modèle',
 	'jobs.agents.reads': 'Lit',
-	'jobs.agents.consumers_one': '1 consommateur',
-	'jobs.agents.consumers_many': '{count} consommateurs',
+	'jobs.agents.consumers': {
+		one: '{count} consommateur',
+		many: '{count} consommateurs',
+		other: '{count} consommateurs',
+	},
 	'jobs.agents.pending_word': 'en attente',
 	'jobs.agents.lag_word': 'retard',
 	'jobs.agents.id': 'ID',
@@ -1537,8 +1628,11 @@ export const fr: Record<AdminKey, string> = {
 	'jobs.buses.claim_title': 'Confier à un autre consommateur les entrées inactives depuis 30 s ou plus',
 	'jobs.buses.claim_none':
 		'Rien à récupérer pour {agent} : aucune entrée n’est inactive depuis 30 s ou plus.',
-	'jobs.buses.claim_one': '{count} entrée bloquée récupérée pour {agent}.',
-	'jobs.buses.claim_many': '{count} entrées bloquées récupérées pour {agent}.',
+	'jobs.buses.claim_result': {
+		one: '{count} entrée bloquée récupérée pour {agent}.',
+		many: '{count} entrées bloquées récupérées pour {agent}.',
+		other: '{count} entrées bloquées récupérées pour {agent}.',
+	},
 	'jobs.buses.recent_entries': 'Entrées récentes',
 	'jobs.buses.empty_entries': 'Aucune entrée sur ce flux.',
 	'jobs.buses.stream.customer': '{area} · bus client',
@@ -1546,7 +1640,11 @@ export const fr: Record<AdminKey, string> = {
 	'jobs.buses.stream.work': '{area} · travail {tool}',
 	'jobs.buses.stream.tool': 'appels à {tool}',
 	'jobs.buses.stream.dead': 'Lettres mortes',
-	'jobs.buses.group_chip': '{agent} · {count} en attente · retard {lag}',
+	'jobs.buses.group_chip': {
+		one: '{agent} · {count} en attente · retard {lag}',
+		many: '{agent} · {count} en attente · retard {lag}',
+		other: '{agent} · {count} en attente · retard {lag}',
+	},
 	'jobs.buses.recorder': 'Enregistreur d’historique des cas',
 	'jobs.buses.replay_not_dead': 'Ce n’est pas une lettre morte : aucun flux de rejeu n’est indiqué',
 	'jobs.buses.claim_nothing': 'Rien n’est en attente dans ce groupe',
@@ -1580,7 +1678,11 @@ export const fr: Record<AdminKey, string> = {
 		'Aucune version enregistrée pour ce cas ; voici la procédure qu’exécute son espace de contexte',
 	'jobs.cases.from_context_space': 'depuis l’espace de contexte',
 	'jobs.cases.procedure_derived': '{procedure} (depuis l’espace de contexte ; version non enregistrée)',
-	'jobs.cases.retry_suffix': ' (+{count} tentative)',
+	'jobs.cases.retry_suffix': {
+		one: ' (+{count} tentative)',
+		many: ' (+{count} tentatives)',
+		other: ' (+{count} tentatives)',
+	},
 	'jobs.cases.back': '← Cas',
 	'jobs.cases.show_summary': 'Afficher le résumé',
 	'jobs.cases.focus_trace': 'Centrer la trace',
@@ -1594,15 +1696,21 @@ export const fr: Record<AdminKey, string> = {
 	'jobs.cases.started': 'Début',
 	'jobs.cases.resolved': 'Résolu',
 	'jobs.cases.answer': 'Réponse',
-	'jobs.cases.cited_one': 'cite {count} source',
-	'jobs.cases.cited_many': 'cite {count} sources',
+	'jobs.cases.cited': {
+		one: 'cite {count} source',
+		many: 'cite {count} sources',
+		other: 'cite {count} sources',
+	},
 	'jobs.cases.no_grounding': 'sans ancrage',
 	'jobs.cases.not_recorded': 'non enregistré pour ce type de demande',
 	'jobs.cases.no_answer':
 		'Ce cas n’a pas de réponse stockée — seuls les types de demande qui en produisent une (la FAQ du site web, l’assistant) l’enregistrent dans leurs données.',
 	'jobs.cases.trace_title': 'Trace à travers les bus',
-	'jobs.cases.events_one': '{count} événement enregistré pour ce cas',
-	'jobs.cases.events_many': '{count} événements enregistrés pour ce cas',
+	'jobs.cases.events': {
+		one: '{count} événement enregistré pour ce cas',
+		many: '{count} événements enregistrés pour ce cas',
+		other: '{count} événements enregistrés pour ce cas',
+	},
 	'jobs.cases.lane.customer': 'customer-bus',
 	'jobs.cases.lane.worker': 'worker-bus',
 	'jobs.cases.lane.tool': 'tool-bus',
@@ -1627,7 +1735,11 @@ export const fr: Record<AdminKey, string> = {
 	'jobs.tasks.empty_all':
 		'Aucune tâche pour l’instant. Une tâche apparaît lorsqu’un outil attend d’une personne qu’elle réponde ou approuve quelque chose.',
 	'jobs.tasks.list_gone': 'La liste des tâches n’est plus disponible.',
-	'jobs.tasks.stopped_refreshing': 'Actualisation arrêtée après {count} lectures échouées : {message}',
+	'jobs.tasks.stopped_refreshing': {
+		one: 'Actualisation arrêtée après {count} lecture échouée : {message}',
+		many: 'Actualisation arrêtée après {count} lectures échouées : {message}',
+		other: 'Actualisation arrêtée après {count} lectures échouées : {message}',
+	},
 	'jobs.tasks.task_aria': 'Tâche {tool}',
 	'jobs.tasks.cancel_requested': 'annulation demandée',
 	'jobs.tasks.created': 'Créée {when}',
@@ -1783,8 +1895,11 @@ export const fr: Record<AdminKey, string> = {
 
 	// Recherche : une exécution dans le panneau latéral
 	'jobs_content.research.detail.not_found': 'Cette exécution n’existe plus.',
-	'jobs_content.research.detail.poll_stopped':
-		'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+	'jobs_content.research.detail.poll_stopped': {
+		one: 'Suivi de cette exécution perdu après {count} lecture échouée : {message}',
+		many: 'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+		other: 'Suivi de cette exécution perdu après {count} lectures échouées : {message}',
+	},
 	'jobs_content.research.detail.cancelled': 'Exécution annulée.',
 	'jobs_content.research.detail.cancel_requested_toast':
 		'Annulation demandée ; l’exécution s’arrête après son étape.',
@@ -2392,10 +2507,16 @@ export const fr: Record<AdminKey, string> = {
 	'procedures.runs_title': 'Cas résolus traités par cette version au cours des 7 derniers jours',
 	'procedures.success_title':
 		'Terminés ou non éligibles, parmi les exécutions des 7 derniers jours ; seul le statut « échoué » compte comme un échec.',
-	'procedures.sub.one': 'domaine {domain} · mis à jour le {date} · {count} approbateur',
-	'procedures.sub.many': 'domaine {domain} · mis à jour le {date} · {count} approbateurs',
-	'procedures.phases.one': 'en {count} phase',
-	'procedures.phases.many': 'en {count} phases',
+	'procedures.sub': {
+		one: 'domaine {domain} · mis à jour le {date} · {count} approbateur',
+		many: 'domaine {domain} · mis à jour le {date} · {count} approbateurs',
+		other: 'domaine {domain} · mis à jour le {date} · {count} approbateurs',
+	},
+	'procedures.phases': {
+		one: 'en {count} phase',
+		many: 'en {count} phases',
+		other: 'en {count} phases',
+	},
 	'procedures.drawer_default': 'Procédure',
 	'procedures.updated': 'mis à jour le {date}',
 	'procedures.field.context_space': 'Espace de contexte',
@@ -2629,8 +2750,11 @@ export const fr: Record<AdminKey, string> = {
 	'console.bus.pending': 'en attente',
 	'console.bus.acked': 'acquitté',
 	'console.bus.no_events': 'Aucun événement pour le cas {caseId} dans cette voie.',
-	'console.bus.new_event': '{count} nouvel événement ↓',
-	'console.bus.new_events': '{count} nouveaux événements ↓',
+	'console.bus.new_event': {
+		one: '{count} nouvel événement ↓',
+		many: '{count} nouveaux événements ↓',
+		other: '{count} nouveaux événements ↓',
+	},
 	'console.bus.ack_acked_title': 'Acquitté (XACK) par {group}',
 	'console.bus.ack_pending_title': 'Dans {group} : pas encore acquitté',
 	'console.direction.forward': 'aller',
@@ -2707,7 +2831,11 @@ export const fr: Record<AdminKey, string> = {
 	'console.demo.count': 'Nombre',
 	'console.demo.apply': 'Appliquer',
 	'console.demo.fault_cleared': 'Pannes effacées pour {tool}.',
-	'console.demo.fault_armed': 'Prochains appels à {tool} ({count}) : {mode}.',
+	'console.demo.fault_armed': {
+		one: 'Prochain appel à {tool} ({count}) : {mode}.',
+		many: 'Prochains appels à {tool} ({count}) : {mode}.',
+		other: 'Prochains appels à {tool} ({count}) : {mode}.',
+	},
 	'console.demo.armed_left': '{mode} × {remaining} restants',
 	'console.demo.no_faults': 'Aucune panne armée.',
 	'console.demo.reset.title': 'Réinitialiser toutes les données de démo',

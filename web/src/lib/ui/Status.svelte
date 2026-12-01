@@ -1,5 +1,5 @@
 <script lang="ts" module>
-	import type { AdminKey } from '$lib/i18n/messages';
+	import type { StringKey } from '$lib/i18n/messages';
 
 	// ui.js statusOf plus open (warn) and unavailable (err).
 	const MAP: Record<string, 'ok' | 'warn' | 'err' | 'muted'> = {
@@ -38,7 +38,7 @@
 	const LOWER = Object.fromEntries(Object.entries(MAP).map(([k, v]) => [k.toLowerCase(), v]));
 	export const statusOf = (w: string) => MAP[w] ?? LOWER[String(w ?? '').toLowerCase()] ?? 'muted';
 	// The display text of every known status word; an unknown word shows raw (underscores as spaces).
-	const LABELS = new Map<string, AdminKey>([
+	const LABELS = new Map<string, StringKey>([
 		['ok', 'status.ok'],
 		['healthy', 'status.healthy'],
 		['stable', 'status.stable'],

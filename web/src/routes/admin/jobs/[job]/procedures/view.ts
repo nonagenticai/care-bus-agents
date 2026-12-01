@@ -5,13 +5,13 @@ import type {
 	ProcedureSummary,
 	VersionStatus,
 } from '$lib/api/types';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 // `plan` is typed `unknown` in the API types (orchestrator plan JSON); read it defensively.
@@ -99,7 +99,7 @@ export function paramBindings(step: ProcedureStep, plan?: unknown): [string, str
 }
 
 const STATUS_ORDER: VersionStatus[] = ['PUBLISHED', 'CANARY', 'DRAFT', 'ARCHIVED', 'DISCARDED'];
-const STATUS_KEYS: Record<VersionStatus, AdminKey> = {
+const STATUS_KEYS: Record<VersionStatus, StringKey> = {
 	PUBLISHED: 'procedures.status.published',
 	CANARY: 'procedures.status.canary',
 	DRAFT: 'procedures.status.draft',

@@ -6,8 +6,7 @@
 	import { ApiError } from '$lib/api/client';
 	import { afterPollError } from '$lib/poll';
 	import { fmt } from '$lib/format';
-	import { t } from '$lib/i18n/locale.svelte';
-	import { languageName } from '$lib/languages';
+	import { languageNameOf, t, tp } from '$lib/i18n/locale.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		RESEARCH_POLL_MS,
@@ -79,10 +78,7 @@
 					? t('jobs_content.research.detail.not_found')
 					: step.kind === 'auth'
 						? step.message
-						: t('jobs_content.research.detail.poll_stopped', {
-								count: failures,
-								message: step.message,
-							});
+						: tp('jobs_content.research.detail.poll_stopped', failures, { message: step.message });
 			return;
 		}
 		if (g !== gen) return;
@@ -210,7 +206,7 @@
 			[t('jobs_content.research.detail.profile'), profileLabel(r.profile)],
 			[
 				t('jobs_content.research.detail.language'),
-				r.language ? languageName(r.language) : t('jobs_content.research.detail.not_recorded'),
+				r.language ? languageNameOf(r.language) : t('jobs_content.research.detail.not_recorded'),
 			],
 			[t('jobs_content.research.detail.steps'), fmt.n(r.steps_used)],
 			[t('jobs_content.research.detail.tokens'), fmt.n(r.tokens_used)],

@@ -1,6 +1,6 @@
 import type { RefinementOp, ReleaseConflict } from './api/types';
 import { keyTextOf, type SideObject, type Translate, KEY_COLUMNS } from './refinements';
-import { tIn, type AdminKey } from '$lib/i18n/messages';
+import { tIn, type StringKey } from '$lib/i18n/messages';
 
 /** The English catalog, for callers that do not pass the locale's translator. */
 const english: Translate = (key, vars) => tIn('en', key, vars);
@@ -34,7 +34,7 @@ export function conflictActions(
 }
 
 /** The catalog keys of the resolutions; the release page translates them with `t` at render. */
-export const CONFLICT_ACTION_LABEL: Partial<Record<RefinementOp, AdminKey>> = {
+export const CONFLICT_ACTION_LABEL: Partial<Record<RefinementOp, StringKey>> = {
 	revert: 'jobs_content.release.action.accept_base',
 	rebase: 'jobs_content.release.action.keep_mine',
 };
@@ -46,7 +46,7 @@ export function conflictKeyText(c: Pick<ReleaseConflict, 'object' | 'key'>): str
 }
 
 /** The catalog keys of the conflict kinds; unknown kinds read as their code. */
-export const CONFLICT_KIND_LABEL: Record<string, AdminKey> = {
+export const CONFLICT_KIND_LABEL: Record<string, StringKey> = {
 	base_changed: 'jobs_content.release.kind.base_changed',
 	base_removed: 'jobs_content.release.kind.base_removed',
 	base_added: 'jobs_content.release.kind.base_added',
@@ -55,7 +55,7 @@ export const CONFLICT_KIND_LABEL: Record<string, AdminKey> = {
 };
 
 /** The catalog keys of the release objects; an unknown object reads as its code. */
-export const OBJECT_LABEL: Record<string, AdminKey> = {
+export const OBJECT_LABEL: Record<string, StringKey> = {
 	context_space: 'jobs_content.release.object.context_space',
 	ontology_entity: 'jobs_content.release.object.ontology_entity',
 	ontology_attribute: 'jobs_content.release.object.ontology_attribute',

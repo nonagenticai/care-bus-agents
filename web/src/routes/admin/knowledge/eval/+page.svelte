@@ -7,7 +7,7 @@
 	import { toast } from '$lib/ui/toaster.svelte';
 	import { storeTree } from '$lib/sources';
 	import { afterPollError } from '$lib/poll';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import {
 		EVAL_MAX_QUESTIONS,
 		EVAL_MODES,
@@ -109,11 +109,7 @@
 		importErr = '';
 		try {
 			const r = await api().importEvalQuestions(file);
-			toast(
-				r.added === 1
-					? t('knowledge.eval.imported_one', { added: r.added, total: r.total })
-					: t('knowledge.eval.imported_many', { added: r.added, total: r.total }),
-			);
+			toast(tp('knowledge.eval.imported', r.added, { added: r.added, total: r.total }));
 			file = null;
 			questions.refresh();
 		} catch (e) {
@@ -209,7 +205,7 @@
 					: step.kind === 'auth'
 						? { message: step.message, retry: null }
 						: {
-								message: t('knowledge.eval.poll_lost', { count: failures, message: step.message }),
+								message: tp('knowledge.eval.poll_lost', failures, { message: step.message }),
 								retry: id,
 							};
 			if (step.kind === 'gone') runs.refresh();
@@ -658,9 +654,8 @@
 	{@const r = detail.head}
 	<Card
 		title={t('knowledge.eval.run_title', { when: when(r.started_at) })}
-		sub={t('knowledge.eval.run_detail_sub', {
+		sub={tp('knowledge.eval.run_detail_sub', countOf(r), {
 			store: storeName(r.root_id),
-			count: countOf(r),
 			beam: r.beam,
 			min_score: r.min_score ?? '',
 		}) +

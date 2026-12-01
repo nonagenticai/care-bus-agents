@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { t } from '$lib/i18n/locale.svelte';
+	import { t, tp } from '$lib/i18n/locale.svelte';
 	import { setQuery } from '$lib/query';
 	let {
 		next,
@@ -42,7 +42,7 @@
 	{:else}
 		<button class="btn" disabled={!before || busy} onclick={newer}>{t('ui.pagination.newer')}</button>
 		<span role="status">
-			{next ? t('ui.pagination.results_more', { count }) : t('ui.pagination.results_end', { count })}
+			{tp(next ? 'ui.pagination.results_more' : 'ui.pagination.results_end', count)}
 		</span>
 		<button class="btn" disabled={!next || busy} onclick={older}>{t('ui.pagination.older')}</button>
 		{#if before}

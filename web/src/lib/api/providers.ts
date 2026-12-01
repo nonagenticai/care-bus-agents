@@ -12,14 +12,14 @@
 // Types mirror crates/carebus-api src/routes/providers.rs; the fixtures in src/lib/api/fixtures/providers/ are
 // checked against LLM_SHAPES and PROVIDER_SHAPES (tests/unit/providers.test.ts).
 import { tIn } from '$lib/i18n/messages';
-import type { AdminKey } from '$lib/i18n/messages';
+import type { StringKey } from '$lib/i18n/messages';
 import { keyMap } from './shapes';
 
 /**
  * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
  * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
  */
-export type Translate = (key: AdminKey, vars?: Record<string, string | number>) => string;
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
 const english: Translate = (key, vars) => tIn('en', key, vars);
 
 // ---- LLM providers ----------------------------------------------------------------------------------------------
@@ -160,24 +160,24 @@ export const LLM_SHAPES = {
 export type UseFallback =
 	| {
 			kind: 'platform';
-			whoKey: AdminKey;
-			noDefault: { summaryKey: AdminKey; noticeKey: AdminKey };
+			whoKey: StringKey;
+			noDefault: { summaryKey: StringKey; noticeKey: StringKey };
 	  }
-	| { kind: 'off'; summaryKey: AdminKey; noticeKey: AdminKey }
+	| { kind: 'off'; summaryKey: StringKey; noticeKey: StringKey }
 	| { kind: 'use'; use: LlmUse };
 
 export interface UseRule {
 	/** English label, kept for callers that render without the locale (tests read these). */
 	label: string;
 	/** The catalog key of the label; the UI renders this. */
-	labelKey: AdminKey;
+	labelKey: StringKey;
 	/** The only provider kind it takes (carebus-api refuses any other). */
 	kind: LlmKind;
-	purposeKey: AdminKey;
+	purposeKey: StringKey;
 	/** The provider form's "Use for" checkbox. */
-	useForKey: AdminKey;
+	useForKey: StringKey;
 	/** The uses form's "no provider" option. */
-	noneKey: AdminKey;
+	noneKey: StringKey;
 	fallback: UseFallback;
 }
 
@@ -240,7 +240,7 @@ export const USE_RULES: Record<LlmUse, UseRule> = {
 };
 
 /** The catalog key of each provider kind; the UI translates it at render. */
-export const KIND_LABELS: Record<LlmKind, AdminKey> = {
+export const KIND_LABELS: Record<LlmKind, StringKey> = {
 	openai: 'admin.providers.kind.openai',
 	laya: 'admin.providers.kind.laya',
 };
@@ -747,9 +747,9 @@ export const PROVIDER_VALUES = {
 
 export interface CapabilityRule {
 	/** The catalog key of the capability's name; null for a capability the page has no rule for. */
-	labelKey: AdminKey | null;
+	labelKey: StringKey | null;
 	/** The catalog key of its one-line purpose. */
-	purposeKey: AdminKey;
+	purposeKey: StringKey;
 	/** Filled into the purpose; `{owner}` for a capability the page has no rule for. */
 	purposeVars?: Record<string, string>;
 	/** Dialects the owner implements for it. */
@@ -862,7 +862,7 @@ export function ruleFor(capability: string, owner: ProviderOwner): CapabilityRul
 }
 
 /** The catalog key of the probe caveat, said wherever a provider is saved. */
-export const PROBE_CAVEAT_KEY: AdminKey = 'admin.providers.probe_caveat';
+export const PROBE_CAVEAT_KEY: StringKey = 'admin.providers.probe_caveat';
 
 // ---- form -------------------------------------------------------------------------------------------------------
 
