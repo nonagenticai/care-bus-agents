@@ -39,10 +39,10 @@ fn scenarios(feature: &str) -> Vec<Scenario> {
                 tag: tag.take(),
                 verify: None,
             });
-        } else if let Some(v) = line.strip_prefix("# Verify:") {
-            if let Some(c) = current.as_mut() {
-                c.verify = Some(v.trim().to_string());
-            }
+        } else if let Some(v) = line.strip_prefix("# Verify:")
+            && let Some(c) = current.as_mut()
+        {
+            c.verify = Some(v.trim().to_string());
         }
     }
     if let Some(done) = current {
