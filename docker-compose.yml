@@ -7,7 +7,7 @@ services:
     ports: ["6391:6391"]
 
   carebus-demo-db:
-    image: postgres:18-alpine
+    image: postgres:19-alpine
     container_name: carebus_demo_db
     environment:
       POSTGRES_DB: carebus_demo
