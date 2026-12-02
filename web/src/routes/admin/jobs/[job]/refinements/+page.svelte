@@ -93,14 +93,16 @@
 			onchange={loadConflicts}
 		/>
 	{:else if tab === 'spaces'}
-		<OverlayTable
-			object="context_space"
-			load={page((l) => api().contextSpaces(l))}
-			summary={(i) => i.label}
-			{conflicts}
-			onchange={loadConflicts}
-			edit={editSpace}
-		/>
+		{#key spacesVersion}
+			<OverlayTable
+				object="context_space"
+				load={page((l) => api().contextSpaces(l))}
+				summary={(i) => i.label}
+				{conflicts}
+				onchange={loadConflicts}
+				edit={editSpace}
+			/>
+		{/key}
 	{:else if tab === 'entities'}
 		<OverlayTable
 			object="ontology_entity"

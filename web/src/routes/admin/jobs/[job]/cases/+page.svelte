@@ -84,13 +84,20 @@
 	// One keystroke is not one request: the box's value becomes the API's `q` after 300 ms, and at once when cleared.
 	let seq = 0;
 	const applySearch = debounce((v: string, n: number) => {
-		if (n === seq) search = v;
+		if (n !== seq) return;
+		search = v;
+		// A new term belongs to page one: a cursor from the old one would skip the newest matches.
+		if (before) void setQuery({ before: '', previous: '' });
 	}, 300);
 	$effect(() => {
 		const v = filter;
 		seq += 1;
-		if (v.trim() === '') search = '';
-		else applySearch(v, seq);
+		if (v.trim() === '') {
+			if (search !== '') {
+				search = '';
+				if (before) void setQuery({ before: '', previous: '' });
+			}
+		} else applySearch(v, seq);
 	});
 	const toggleSort = (key: string) => {
 		sort = nextSort(sort, key);
@@ -103,10 +110,11 @@
 		void setQuery({ outcome: '', area: '', request_type: '', before: '', previous: '' });
 	};
 	const openCase = (id: string) => void goto(jobPath(job, `/cases/${encodeURIComponent(id)}`));
+	// Every filter change starts a new result set: a cursor from the old one would skip or repeat rows.
 	const get_outcome = () => outcome;
-	const set_outcome = (v: string) => void setQuery({ outcome: v });
+	const set_outcome = (v: string) => void setQuery({ outcome: v, before: '', previous: '' });
 	const get_area = () => area;
-	const set_area = (v: string) => void setQuery({ area: v });
+	const set_area = (v: string) => void setQuery({ area: v, before: '', previous: '' });
 	/** outcomeLabel builds its text in lanes.ts; map the raw outcome to its catalog key at render. */
 	const OUTCOME_LABEL: Record<Outcome, StringKey> = {
 		completed: 'jobs.cases.outcome.completed',
@@ -169,7 +177,11 @@
 		placeholder={t('jobs.cases.search_placeholder')}
 	/>
 	{#if requestType}
-		<button type="button" class="chip" onclick={() => setQuery({ request_type: '' })}>
+		<button
+			type="button"
+			class="chip"
+			onclick={() => setQuery({ request_type: '', before: '', previous: '' })}
+		>
 			{t('jobs.cases.request_chip', { type: labels.type(requestType) })}
 		</button>
 	{/if}
