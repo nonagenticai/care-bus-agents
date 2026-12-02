@@ -182,9 +182,13 @@
 										busy ||
 										v.base[k] == null ||
 										(has(v.override, k) && overrideValue(v.override, k) === null)}
-									title={canWrite
-										? t('jobs_content.refinements.settings.hide_base_title')
-										: t('jobs_content.refinements.settings.needs_admin')}
+									title={!canWrite
+										? t('jobs_content.refinements.settings.needs_admin')
+										: v.base[k] == null
+											? t('jobs_content.refinements.table.not_in_release')
+											: has(v.override, k) && overrideValue(v.override, k) === null
+												? t('jobs_content.refinements.settings.hidden')
+												: t('jobs_content.refinements.settings.hide_base_title')}
 									onclick={() =>
 										run(
 											() => api().saveJobSettings({ [k]: null }),
@@ -197,7 +201,11 @@
 									class="btn sm"
 									type="button"
 									disabled={!canWrite || busy || !has(v.override, k)}
-									title={canWrite ? '' : t('jobs_content.refinements.settings.needs_admin')}
+									title={!canWrite
+										? t('jobs_content.refinements.settings.needs_admin')
+										: !has(v.override, k)
+											? t('jobs_content.refinements.settings.uses_base')
+											: ''}
 									onclick={() =>
 										run(
 											() => api().revertJobSetting(k),

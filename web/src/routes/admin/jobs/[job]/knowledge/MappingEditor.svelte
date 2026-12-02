@@ -111,7 +111,13 @@
 		{t('knowledge.source.map.add')}
 	</button>
 	{#if unmapped > 0}
-		<button type="button" class="btn sm" {disabled} title={why} onclick={mapAll}>
+		<button
+			type="button"
+			class="btn sm"
+			disabled={disabled || options.length === 0}
+			title={options.length === 0 ? t('knowledge.source.map.no_attrs_title') : why}
+			onclick={mapAll}
+		>
 			{tp('knowledge.source.map.all', unmapped)}
 		</button>
 	{/if}

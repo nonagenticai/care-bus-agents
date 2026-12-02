@@ -26,11 +26,21 @@
 	let filter = $state('');
 	let search = $state('');
 	let sort = $state<SortState | null>(null);
-	const pushSearch = debounce(() => (search = filter.trim()), 300);
+	const pushSearch = debounce(() => {
+		const next = filter.trim();
+		if (next === search) return;
+		search = next;
+		// A new term belongs to page one: a cursor from the old one would skip the newest matches.
+		if (before) void setQuery({ before: '', previous: '' });
+	}, 300);
 	$effect(() => {
 		// Clearing the box applies at once; typing waits out the debounce.
-		if (filter.trim() === '') search = '';
-		else pushSearch();
+		if (filter.trim() === '') {
+			if (search !== '') {
+				search = '';
+				if (before) void setQuery({ before: '', previous: '' });
+			}
+		} else pushSearch();
 	});
 	const list = new Resource<Paged<Source>>(() =>
 		api().sources({ q: search || undefined, sort: sort?.key, dir: sort?.dir, limit: 200, before }),

@@ -53,7 +53,12 @@
 	let filter = $state('');
 	/** The debounced text actually sent; `filter` is what the field shows. */
 	let search = $state('');
-	const pushSearch = debounce((v: string) => (search = v.trim()), 300);
+	const pushSearch = debounce((v: string) => {
+		const next = v.trim();
+		if (next === search) return;
+		search = next;
+		refilter();
+	}, 300);
 	let sort = $state<SortState | null>(null);
 	const jobs = new Resource<Paged<IngestJob>>(() =>
 		api().ingestJobs({
@@ -368,12 +373,25 @@
 	</label>
 </div>
 
+<FilterInput
+	bind:value={filter}
+	label={t('knowledge.jobs.search_label')}
+	placeholder={t('knowledge.jobs.search_placeholder')}
+/>
+
 {#if jobs.value.state === 'loading'}
 	<p class="muted">{t('common.loading')}</p>
 {:else if jobs.value.state === 'unavailable'}
 	<Unavailable reason={jobs.value.reason} retry={() => jobs.refresh()} />
 {:else if jobs.value.state === 'empty'}
-	<div class="empty">{t('knowledge.jobs.empty')}</div>
+	{#if search || filter}
+		<div class="empty">
+			{t('knowledge.jobs.no_match', { search: filter || search })}
+			<button class="btn" onclick={() => (filter = '')}>{t('knowledge.clear_search')}</button>
+		</div>
+	{:else}
+		<div class="empty">{t('knowledge.jobs.empty')}</div>
+	{/if}
 	{#if before}<Pagination escape next={null} count={0} busy={jobs.refreshing} />{/if}
 {:else}
 	{#if jobs.value.data.next && !before}
@@ -384,65 +402,53 @@
 			{tp('knowledge.jobs.polling', POLL_MS / 1000)}
 		</p>
 	{/if}
-	<FilterInput
-		bind:value={filter}
-		label={t('knowledge.jobs.search_label')}
-		placeholder={t('knowledge.jobs.search_placeholder')}
-	/>
-	{#if (search || filter) && rows.length === 0}
-		<div class="empty">
-			{t('knowledge.jobs.no_match', { search: filter })}
-			<button class="btn" onclick={() => (filter = '')}>{t('knowledge.clear_search')}</button>
-		</div>
-	{:else}
-		<Card cls="flush">
-			<div class="tbl-wrap">
-				<table class="tbl clickable stack-phone">
-					<thead>
-						<tr>
-							<SortTh key="created" label={t('knowledge.jobs.col_created')} {sort} onSort={toggleSort} />
-							<!-- No store arrow: strata_ingest holds only the store id, so a server order
+	<Card cls="flush">
+		<div class="tbl-wrap">
+			<table class="tbl clickable stack-phone">
+				<thead>
+					<tr>
+						<SortTh key="created" label={t('knowledge.jobs.col_created')} {sort} onSort={toggleSort} />
+						<!-- No store arrow: strata_ingest holds only the store id, so a server order
 							     would contradict the store name this page shows. -->
-							<th>{t('common.store')}</th>
-							<SortTh key="source" label={t('knowledge.jobs.col_source')} {sort} onSort={toggleSort} />
-							<SortTh key="status" label={t('common.status')} {sort} onSort={toggleSort} />
-							<SortTh key="steps" label={t('knowledge.jobs.col_steps')} cls="r" {sort} onSort={toggleSort} />
-							<SortTh key="cost" label={t('knowledge.jobs.col_cost')} cls="r" {sort} onSort={toggleSort} />
+						<th>{t('common.store')}</th>
+						<SortTh key="source" label={t('knowledge.jobs.col_source')} {sort} onSort={toggleSort} />
+						<SortTh key="status" label={t('common.status')} {sort} onSort={toggleSort} />
+						<SortTh key="steps" label={t('knowledge.jobs.col_steps')} cls="r" {sort} onSort={toggleSort} />
+						<SortTh key="cost" label={t('knowledge.jobs.col_cost')} cls="r" {sort} onSort={toggleSort} />
+					</tr>
+				</thead>
+				<tbody>
+					{#each rows as j}
+						<tr>
+							<td data-label={t('knowledge.jobs.col_created')}>
+								<button
+									type="button"
+									class="table-action"
+									onclick={() => (
+										(cur = j),
+										(confirmCancel = false),
+										(confirmDelete = false),
+										(refusal = null),
+										(refusedParent = null),
+										(open = true)
+									)}
+								>
+									{when(j.created_at)}
+								</button>
+							</td>
+							<td class="mono" data-label={t('common.store')}>{storeName(j.store_id)}</td>
+							<td class="mono" data-label={t('knowledge.jobs.col_source')} dir="auto">
+								{jobSourceLabel(j)}
+							</td>
+							<td data-label={t('common.status')}><Status word={j.status} /></td>
+							<td class="r" data-label={t('knowledge.jobs.col_steps')}>{j.steps.length}</td>
+							<td class="r" data-label={t('knowledge.jobs.col_cost')}>{euros(jobCost(j))}</td>
 						</tr>
-					</thead>
-					<tbody>
-						{#each rows as j}
-							<tr>
-								<td data-label={t('knowledge.jobs.col_created')}>
-									<button
-										type="button"
-										class="table-action"
-										onclick={() => (
-											(cur = j),
-											(confirmCancel = false),
-											(confirmDelete = false),
-											(refusal = null),
-											(refusedParent = null),
-											(open = true)
-										)}
-									>
-										{when(j.created_at)}
-									</button>
-								</td>
-								<td class="mono" data-label={t('common.store')}>{storeName(j.store_id)}</td>
-								<td class="mono" data-label={t('knowledge.jobs.col_source')} dir="auto">
-									{jobSourceLabel(j)}
-								</td>
-								<td data-label={t('common.status')}><Status word={j.status} /></td>
-								<td class="r" data-label={t('knowledge.jobs.col_steps')}>{j.steps.length}</td>
-								<td class="r" data-label={t('knowledge.jobs.col_cost')}>{euros(jobCost(j))}</td>
-							</tr>
-						{/each}
-					</tbody>
-				</table>
-			</div>
-		</Card>
-	{/if}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	</Card>
 	<Pagination next={jobs.value.data.next} count={jobs.value.data.items.length} busy={jobs.refreshing} />
 {/if}
 
