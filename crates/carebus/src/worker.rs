@@ -386,7 +386,7 @@ impl Worker {
                     return Ok(()); // no gate available: no stream permission, no deltas
                 };
                 let retrieval = frame.get("retrieval").cloned().unwrap_or(Value::Null);
-                let state = stream_response_state(&w.request_type, &retrieval);
+                let state = stream_response_state(w.request_type.as_str(), &retrieval);
                 let verdict = match gates
                     .evaluate(scope, "response", &state, Some(&w.case_id), None)
                     .await
