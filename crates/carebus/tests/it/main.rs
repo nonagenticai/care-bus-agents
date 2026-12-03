@@ -15,6 +15,7 @@ mod mcp_http;
 mod mcp_tasks;
 mod perf;
 mod procedures_http;
+mod qualifier_bench;
 mod reconnect;
 mod router_identity;
 mod spaces_http;

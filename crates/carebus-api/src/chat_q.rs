@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use carebus::interaction::{
-    DEFAULT_MODEL, Draft, Extraction, Qualifier, RigQualifier, RuleQualifier, StartData,
+    DEFAULT_MODEL, Draft, Extraction, PromptBudget, Qualifier, RigQualifier, RuleQualifier,
+    StartData,
 };
 use carebus::spaces::SpaceCatalog;
 
@@ -98,7 +99,8 @@ impl PlatformQualifier {
             .unwrap_or_default();
         let q = Arc::new(AnyQualifier::Rig(Box::new(
             RigQualifier::with_service_actor(token, base_url, model, self.service_actor)
-                .map_err(ApiError::Internal)?,
+                .map_err(ApiError::Internal)?
+                .with_budget(PromptBudget::default()),
         )));
         let mut cache = self.cache.lock().expect("platform qualifier cache");
         if cache.as_ref().is_none_or(|(v, _)| version >= *v) {
