@@ -262,14 +262,38 @@ pub trait RequestGate: Send + Sync {
 /// At most this many characters of tool outcomes go into a response gate's state.
 const MAX_FACTS_CHARS: usize = 4000;
 
-/// The response point's state: the reply and a summary of the tool outcomes behind it.
-pub fn response_state(reply: &str, res: &crate::domain::Resolution) -> String {
-    let facts = serde_json::to_string(&res.facts).unwrap_or_default();
+/// The response point's state: the case outcome and the tool outcomes behind it — never the
+/// composed reply and never generated answer prose (owner decision 2026-12-03). The gate must be
+/// decidable from facts/citations alone, because the answer may already be streaming to the
+/// visitor when the response point is evaluated; a verdict that depended on the prose could only
+/// withdraw text the visitor has seen.
+pub fn response_state(res: &crate::domain::Resolution) -> String {
+    let facts = facts_without_answer_prose(&res.facts);
     let facts: String = facts.chars().take(MAX_FACTS_CHARS).collect();
-    format!(
-        "Reply to the customer: {reply}\nCase outcome: {:?}\nTool outcomes: {facts}",
-        res.outcome
-    )
+    format!("Case outcome: {:?}\nTool outcomes: {facts}", res.outcome)
+}
+
+/// The response point's state before generation: the request type and the retrieval facts the
+/// answer will cite (the documents and their passages). No reply exists yet, so none can be
+/// judged; this is the state the faq worker gates on when the stream's retrieval frame arrives.
+pub fn stream_response_state(request_type: &str, retrieval: &serde_json::Value) -> String {
+    let facts = serde_json::to_string(retrieval).unwrap_or_default();
+    let facts: String = facts.chars().take(MAX_FACTS_CHARS).collect();
+    format!("Request type: {request_type}\nTool outcomes: {facts}")
+}
+
+/// The facts JSON without the model's answer prose: a tool outcome's `answer` key is dropped (it
+/// is text the visitor reads, not a fact), everything else — citations, sources, timings, scope —
+/// stays. The first cut is applied to the whole facts value before this map-level removal, so a
+/// huge `answer` cannot crowd the facts out of the cap.
+fn facts_without_answer_prose(facts: &serde_json::Map<String, serde_json::Value>) -> String {
+    let mut stripped = facts.clone();
+    for value in stripped.values_mut() {
+        if let Some(object) = value.as_object_mut() {
+            object.remove("answer");
+        }
+    }
+    serde_json::to_string(&stripped).unwrap_or_default()
 }
 
 /// What the tool point's state is when the customer's request cannot be read.
@@ -289,6 +313,42 @@ pub fn tool_state(utterance: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_response_state_carries_the_facts_and_never_the_prose() {
+        let res = crate::domain::Resolution {
+            case_id: "CASE-1".to_string(),
+            request_type: crate::domain::RequestType::new("website_faq").unwrap(),
+            outcome: crate::domain::Outcome::Completed,
+            reason: None,
+            facts: serde_json::json!({
+                "faq": {
+                    "answer": "the model's prose must never reach the gate",
+                    "citations": ["c1"],
+                    "sources": [{"text": "a cited passage"}],
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        };
+        let state = response_state(&res);
+        assert!(!state.contains("model's prose"), "{state}");
+        assert!(!state.contains("Reply to the customer"), "{state}");
+        assert!(state.contains("Case outcome: Completed"), "{state}");
+        assert!(state.contains("c1"), "citations stay: {state}");
+        assert!(state.contains("a cited passage"), "sources stay: {state}");
+    }
+
+    #[test]
+    fn the_stream_state_carries_the_retrieval_facts() {
+        let state = stream_response_state(
+            "website_faq",
+            &serde_json::json!({"documents": [{"number": 1}], "results": [{"text": "passage"}]}),
+        );
+        assert!(state.starts_with("Request type: website_faq"), "{state}");
+        assert!(state.contains("passage"), "{state}");
+    }
 
     #[test]
     fn only_a_stopping_action_or_a_closed_failure_stops() {

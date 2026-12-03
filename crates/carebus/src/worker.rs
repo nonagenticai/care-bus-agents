@@ -14,10 +14,10 @@ use crate::bus::{Bus, ConsumeOptions, Envelope};
 use crate::chat;
 use crate::domain::QualifiedRequest;
 use crate::domain::{
-    RequestType, TOOL_CALL, TOOL_RESPONSE, ToolCall, ToolResponse, WORK_FAILED, WORK_REQUESTED,
-    WORK_SUCCEEDED, WorkOutcome, WorkRequest,
+    RequestType, TOOL_CALL, TOOL_PROGRESS, TOOL_RESPONSE, ToolCall, ToolProgress, ToolResponse,
+    WORK_FAILED, WORK_REQUESTED, WORK_SUCCEEDED, WorkOutcome, WorkRequest,
 };
-use crate::gates::{GateClient, Verdict, tool_state};
+use crate::gates::{GateClient, Verdict, stream_response_state, tool_state};
 use crate::job_prompt::JobPromptClient;
 use crate::mcp::{FAQ_WORKER_ARGS, is_side_effect, mcp_arguments, mcp_tool_name};
 use crate::spaces::{ContextSpace, SpaceCatalog};
@@ -336,6 +336,9 @@ impl Worker {
     }
 
     pub async fn on_response(&self, env: Envelope) -> Result<()> {
+        if env.event() == Some(TOOL_PROGRESS) {
+            return self.on_progress(env).await;
+        }
         if env.event() != Some(TOOL_RESPONSE) {
             return Ok(()); // tool.call on this stream is the executor's
         }
@@ -352,6 +355,105 @@ impl Worker {
             Err((r.error.unwrap_or_else(|| "tool failed".into()), r.retryable))
         };
         self.finish(outcome(&w, res)).await
+    }
+
+    /// One partial frame from a running `faq.ask` call (the answer stream). The retrieval frame
+    /// is the response gate's trigger: the gate is evaluated on the facts/citations, and its
+    /// verdict is stored under `gate:{case}` — the same key `gated_reply` reuses, so the final
+    /// reply can never contradict the pre-gate. A stopping verdict, an unreachable gate, or a
+    /// missing verdict suppress content frames: the composed answer (or the stop text) still
+    /// arrives as the final `agent` event. A passing verdict relays the chunk as an
+    /// `agent_delta` chat event, which the web bridge streams to the visitor as preview text.
+    async fn on_progress(&self, env: Envelope) -> Result<()> {
+        let progress: ToolProgress = env.payload_as()?;
+        let raw: Option<String> = self
+            .bus
+            .conn()
+            .get(self.call_key(&progress.call_id))
+            .await?;
+        let Some(raw) = raw else {
+            // Unknown or expired call (a redelivery after the call key's 24 h TTL): drop.
+            return Ok(());
+        };
+        let w: WorkRequest = serde_json::from_str(&raw)?;
+        let Ok(frame) = serde_json::from_str::<Value>(&progress.chunk) else {
+            return Ok(());
+        };
+        let key = self.bus.streams.key(&format!("gate:{}", w.case_id));
+        match frame.get("type").and_then(Value::as_str).unwrap_or("") {
+            "retrieval" => {
+                let (Some(gates), Some(scope)) = (self.gates.as_ref(), self.bus.scope()) else {
+                    return Ok(()); // no gate available: no stream permission, no deltas
+                };
+                let retrieval = frame.get("retrieval").cloned().unwrap_or(Value::Null);
+                let state = stream_response_state(w.request_type.as_str(), &retrieval);
+                let verdict = match gates
+                    .evaluate(scope, "response", &state, Some(&w.case_id), None)
+                    .await
+                {
+                    Ok(v) => v,
+                    Err(e) => {
+                        // Fail closed for the preview only: not stored, so the response point
+                        // still fails closed at resolution as it always did.
+                        tracing::warn!(
+                            case = %w.case_id,
+                            error = %format!("{e:#}"),
+                            "response gate unreachable for the retrieval frame; deltas suppressed"
+                        );
+                        return Ok(());
+                    }
+                };
+                // First verdict wins, exactly as `gated_reply` stores it.
+                let mut c = self.bus.conn();
+                let _: Option<String> = redis::cmd("SET")
+                    .arg(&key)
+                    .arg(serde_json::to_string(&verdict)?)
+                    .arg("NX")
+                    .arg("EX")
+                    .arg(86_400)
+                    .query_async(&mut c)
+                    .await?;
+            }
+            "delta" => {
+                // The retrieval frame precedes content by seconds in practice; still wait
+                // briefly for its verdict, then fail closed.
+                let mut verdict: Option<Verdict> = None;
+                for _ in 0..10 {
+                    let stored: Option<String> = self.bus.conn().get(&key).await?;
+                    if let Some(stored) = stored {
+                        verdict = serde_json::from_str::<Verdict>(&stored).ok();
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                let Some(verdict) = verdict else {
+                    return Ok(());
+                };
+                if verdict.stops() {
+                    return Ok(());
+                }
+                let Some(text) = frame
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .filter(|t| !t.is_empty())
+                else {
+                    return Ok(());
+                };
+                let conv: Option<String> = self
+                    .bus
+                    .conn()
+                    .get(chat::case_conv_key(&self.bus, &w.case_id))
+                    .await?;
+                let Some(conv) = conv else {
+                    return Ok(());
+                };
+                let event =
+                    chat::ChatEvent::new(&conv, chat::AGENT_DELTA, text, Some(w.case_id.clone()));
+                chat::append_and_publish(&self.bus, &event).await?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     /// First outcome for a work_id wins (`SET NX`); a duplicate or conflicting

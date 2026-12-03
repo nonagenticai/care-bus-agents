@@ -836,7 +836,7 @@ impl<Q: Qualifier> Interaction<Q> {
         let verdict = match stored.and_then(|s| serde_json::from_str::<Verdict>(&s).ok()) {
             Some(v) => v,
             None => {
-                let state = response_state(&reply, res);
+                let state = response_state(res);
                 let v = match gates
                     .evaluate(scope, "response", &state, Some(&res.case_id), None)
                     .await

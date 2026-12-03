@@ -31,6 +31,10 @@ pub fn case_conv_key(bus: &Bus, case_id: &str) -> String {
 }
 
 pub const TTL_SECS: u64 = 7 * 24 * 3600;
+
+/// The conversation-log role of one streamed answer chunk. Preview text only: the final `agent`
+/// event is authoritative, and consumers must replace the accumulated deltas with it.
+pub const AGENT_DELTA: &str = "agent_delta";
 /// Conversation lock lifetime: the qualifier's worst case plus slack for Redis and Postgres writes.
 /// Covers the qualifier's whole budget plus the request gate's (one laya call, spec 2026-10-18 §3) and slack.
 pub const LOCK_SECS: u64 =
