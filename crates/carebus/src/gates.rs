@@ -315,6 +315,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_response_state_carries_the_facts_and_never_the_prose() {
+        let res = crate::domain::Resolution {
+            case_id: "CASE-1".to_string(),
+            request_type: crate::domain::RequestType::new("website_faq").unwrap(),
+            outcome: crate::domain::Outcome::Completed,
+            reason: None,
+            facts: serde_json::json!({
+                "faq": {
+                    "answer": "the model's prose must never reach the gate",
+                    "citations": ["c1"],
+                    "sources": [{"text": "a cited passage"}],
+                }
+            })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        };
+        let state = response_state(&res);
+        assert!(!state.contains("model's prose"), "{state}");
+        assert!(!state.contains("Reply to the customer"), "{state}");
+        assert!(state.contains("Case outcome: Completed"), "{state}");
+        assert!(state.contains("c1"), "citations stay: {state}");
+        assert!(state.contains("a cited passage"), "sources stay: {state}");
+    }
+
+    #[test]
+    fn the_stream_state_carries_the_retrieval_facts() {
+        let state = stream_response_state(
+            "website_faq",
+            &serde_json::json!({"documents": [{"number": 1}], "results": [{"text": "passage"}]}),
+        );
+        assert!(state.starts_with("Request type: website_faq"), "{state}");
+        assert!(state.contains("passage"), "{state}");
+    }
+
+    #[test]
     fn only_a_stopping_action_or_a_closed_failure_stops() {
         let v = |outcome: &str, action: Option<&str>| Verdict {
             outcome: outcome.into(),
