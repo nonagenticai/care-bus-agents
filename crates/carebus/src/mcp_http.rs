@@ -660,7 +660,7 @@ type ProgressSinks =
 /// The client handler every session runs with: the tasks client config, plus routing
 /// `notifications/progress` by token to the call that is waiting for it. A progress message the
 /// server sends for no registered call is dropped.
-struct ProgressRouter {
+pub(crate) struct ProgressRouter {
     info: ClientConfig,
     sinks: Arc<ProgressSinks>,
 }
@@ -670,23 +670,21 @@ impl ClientHandler for ProgressRouter {
         self.info.clone()
     }
 
-    fn on_progress(
+    async fn on_progress(
         &self,
         params: ProgressNotificationParam,
         _context: NotificationContext<RoleClient>,
-    ) -> impl Future<Output = ()> + rmcp::service::MaybeSendFuture + '_ {
-        async move {
-            let Some(message) = params.message else {
-                return;
-            };
-            let sink = self
-                .sinks
-                .lock()
-                .ok()
-                .and_then(|sinks| sinks.get(&params.progress_token).cloned());
-            if let Some(sink) = sink {
-                let _ = sink.send(message);
-            }
+    ) {
+        let Some(message) = params.message else {
+            return;
+        };
+        let sink = self
+            .sinks
+            .lock()
+            .ok()
+            .and_then(|sinks| sinks.get(&params.progress_token).cloned());
+        if let Some(sink) = sink {
+            let _ = sink.send(message);
         }
     }
 }
