@@ -48,6 +48,19 @@ pub trait McpClient: Send + Sync + 'static {
         name: &str,
         arguments: Value,
     ) -> impl Future<Output = Result<Value, ToolError>> + Send;
+
+    /// [`Self::call_tool`] with a progress sink: each `notifications/progress` message the server
+    /// sends for this call is delivered to `progress` as its string. The default forwards
+    /// nothing, so a client that cannot stream answers exactly `call_tool`.
+    fn call_tool_with_progress(
+        &self,
+        name: &str,
+        arguments: Value,
+        progress: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> impl Future<Output = Result<Value, ToolError>> + Send {
+        let _ = progress;
+        self.call_tool(name, arguments)
+    }
 }
 
 fn prefix(tool: &str) -> &str {

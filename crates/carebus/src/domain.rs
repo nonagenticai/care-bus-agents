@@ -15,6 +15,9 @@ pub const WORK_SUCCEEDED: &str = "work.succeeded";
 pub const WORK_FAILED: &str = "work.failed";
 pub const TOOL_CALL: &str = "tool.call";
 pub const TOOL_RESPONSE: &str = "tool.response";
+/// Partial output from a running tool call (the faq answer stream), on the same
+/// `bus:tool:{tool}` stream as the call and its response.
+pub const TOOL_PROGRESS: &str = "tool.progress";
 
 /// The bootstrap job's departments (`spaces::SpaceCatalog::bootstrap`). Each area gets its own streams, so a backlog
 /// in one cannot delay another. Agents consume the areas of their scope's context spaces (`spaces::run_with_catalog`).
@@ -32,7 +35,7 @@ pub const TOOLS: [&str; 9] = [
     "handover",
 ];
 /// Every event a consumer can match on, independent of the context-space prefix.
-pub const EVENTS: [&str; 7] = [
+pub const EVENTS: [&str; 8] = [
     REQUEST_QUALIFIED,
     REQUEST_RESOLVED,
     WORK_REQUESTED,
@@ -40,6 +43,7 @@ pub const EVENTS: [&str; 7] = [
     WORK_FAILED,
     TOOL_CALL,
     TOOL_RESPONSE,
+    TOOL_PROGRESS,
 ];
 
 /// `order-support.returns.request.qualified` and bare `request.qualified` both give `request.qualified`.
@@ -368,6 +372,14 @@ pub struct ToolResponse {
     pub error: Option<String>,
     pub retryable: bool,
     pub latency_ms: u64,
+}
+
+/// Payload of `tool.progress` on `bus:tool:{tool}`: one partial frame from the running call, tied
+/// to the `ToolCall` that produced it. The chunk is the tool's own progress message (JSON).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToolProgress {
+    pub call_id: String,
+    pub chunk: String,
 }
 
 fn step(worker: &str, action: &str, as_name: &str, args: Value) -> Step {
