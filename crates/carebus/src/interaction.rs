@@ -152,11 +152,11 @@ fn budgeted_records(start: &StartData, max: usize) -> serde_json::Value {
     {
         let mut dropped = false;
         for key in ["orders", "payments"] {
-            if let Some(a) = v.get_mut(key).and_then(serde_json::Value::as_array_mut) {
-                if !a.is_empty() {
-                    a.pop();
-                    dropped = true;
-                }
+            if let Some(a) = v.get_mut(key).and_then(serde_json::Value::as_array_mut)
+                && !a.is_empty()
+            {
+                a.pop();
+                dropped = true;
             }
         }
         if !dropped {
