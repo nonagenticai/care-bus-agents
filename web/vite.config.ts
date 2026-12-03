@@ -14,6 +14,35 @@ export default defineConfig({
 			alias: { $lib: 'src/lib' },
 			preprocess: vitePreprocess(),
 			adapter: adapter({ out: 'build' }),
+			// Phase 2: enforcing CSP. The gateway only sends Report-Only and floors
+			// it set-if-absent, so this header wins. `mode: 'auto'` hashes kit's
+			// inline scripts on prerendered pages and nonces them everywhere else
+			// (the hand-written theme script in src/app.html carries the nonce).
+			csp: {
+				mode: 'auto',
+				directives: {
+					'default-src': ['self'],
+					'script-src': ['self'],
+					// Google Fonts stylesheet is linked from src/app.html; Svelte
+					// injects inline styles, so 'unsafe-inline' stays.
+					'style-src': ['self', 'unsafe-inline', 'https://fonts.googleapis.com'],
+					'img-src': ['self', 'data:'],
+					// IBM Plex webfonts come from fonts.gstatic.com (src/app.html).
+					'font-src': ['self', 'data:', 'https://fonts.gstatic.com'],
+					'connect-src': [
+						'self',
+						'https://auth.nonagentic.ai',
+						'https://login.nonagentic.ai',
+						'https://api.nonagentic.ai',
+					],
+					'frame-src': ['https://auth.nonagentic.ai'],
+					'worker-src': ['self', 'blob:'],
+					'object-src': ['none'],
+					'base-uri': ['self'],
+					'frame-ancestors': ['self'],
+					'form-action': ['self'],
+				},
+			},
 		}),
 	],
 	test: {
