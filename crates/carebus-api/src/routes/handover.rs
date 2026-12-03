@@ -14,8 +14,10 @@
 
 use axum::{Json, Router, extract::State, routing::post};
 use redis::AsyncCommands;
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 use carebus::Scope;
@@ -31,6 +33,129 @@ use crate::{
 /// The human-mode lock outlives a per-turn lock: an operator may take an hour to answer.
 const HUMAN_LOCK_SECS: u64 = 24 * 3600;
 const OPENING_MAX: usize = 3_500;
+/// The oldest end is dropped first past this many events, so a long chat still opens with its tail.
+const TRANSCRIPT_MAX: usize = 40;
+/// Telegram's own topic-title cap.
+const TOPIC_NAME_MAX: usize = 128;
+const SEPARATOR: &str = "——————————";
+/// The operator's commands, in the first thing he reads in a new topic.
+const FOOTER: &str = "Reply here to take over (the LLM pauses automatically). /auto hands it back · /close finishes and deletes this topic · /block bans this visitor.";
+const REDACTED_LINK: &str = "[download link shown in the chat]";
+
+/// Every URL carrying a `token` query parameter — the one-time book download's shape. The same rule
+/// chat-bridge applies to every operator-facing write (`src/book-links.ts`): the note is a Telegram
+/// message, so it must never carry a link the visitor was given once.
+static TOKEN_URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bhttps?://[^\s<>"']*[?&]token=[^\s<>"']+"#).expect("token-url regex")
+});
+
+fn redact(text: &str) -> String {
+    TOKEN_URL.replace_all(text, REDACTED_LINK).into_owned()
+}
+
+/// The visitor facts the web channel stored beside the conversation (empty = the front end did not
+/// send them; the caller then keeps the legacy note).
+#[derive(Default)]
+struct VisitorFacts {
+    title: Option<String>,
+    header: Option<String>,
+    presence: Option<String>,
+    intel: Option<String>,
+    ip: Option<String>,
+}
+
+fn nonempty(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// The conversation's last `limit` events as operator lines: 💬 the visitor, 🤖 the assistant, a
+/// person bare — the prefixes chat-bridge's seed used. Unreadable events and other roles are skipped,
+/// and the one-time download link is redacted on every line.
+async fn transcript(bus: &carebus::Bus, conv: &str, limit: usize) -> Vec<String> {
+    let log = chat::log_key(bus, conv);
+    let mut c = bus.conn();
+    let len: usize = c.llen(&log).await.unwrap_or(0);
+    if len == 0 {
+        return Vec::new();
+    }
+    let start = len.saturating_sub(limit);
+    let raw: Vec<String> = c.lrange(&log, start as isize, -1).await.unwrap_or_default();
+    raw.iter()
+        .filter_map(|raw| serde_json::from_str::<ChatEvent>(raw).ok())
+        .filter_map(|ev| {
+            let text = redact(ev.text.trim());
+            if text.is_empty() {
+                return None;
+            }
+            Some(match ev.role.as_str() {
+                "customer" => format!("💬 {text}"),
+                "agent" => format!("🤖 {text}"),
+                "human" => text,
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+/// The topic's opening note: the front end's header/presence/intel replayed verbatim, the reason,
+/// the transcript and the command legend. Oldest transcript lines are dropped first so the note fits
+/// [`OPENING_MAX`], with a warning line when anything was dropped. No header (a channel that sends no
+/// facts) keeps the legacy `Website chat <conv>` opening.
+fn opening_note(conv: &str, reason: &str, facts: &VisitorFacts, lines: &[String]) -> String {
+    let legacy = nonempty(facts.header.clone()).is_none();
+    let mut head = nonempty(facts.header.clone()).unwrap_or_else(|| format!("Website chat {conv}"));
+    head.push_str(&format!("\nReason: {}", reason.trim()));
+    if let Some(p) = nonempty(facts.presence.clone()) {
+        head.push('\n');
+        head.push_str(&p);
+    }
+    if let Some(x) = nonempty(facts.intel.clone()) {
+        head.push('\n');
+        if legacy {
+            head.push_str("Intel: ");
+        }
+        head.push_str(&x);
+    } else if let Some(x) = nonempty(facts.ip.clone()) {
+        head.push_str(&format!("\nIP: {x}"));
+    }
+
+    if lines.is_empty() {
+        head.push('\n');
+        head.push_str(SEPARATOR);
+        head.push('\n');
+        head.push_str(FOOTER);
+        return head.chars().take(OPENING_MAX).collect();
+    }
+
+    let build = |shown: usize, trimmed: bool| {
+        let mut note = head.clone();
+        if trimmed {
+            note.push_str(&format!(
+                "\n⚠️ Showing the last {shown} messages — {} earlier ones did not fit.",
+                lines.len() - shown
+            ));
+        }
+        note.push('\n');
+        note.push_str(SEPARATOR);
+        for line in &lines[lines.len() - shown..] {
+            note.push('\n');
+            note.push_str(line);
+        }
+        note.push('\n');
+        note.push_str(SEPARATOR);
+        note.push('\n');
+        note.push_str(FOOTER);
+        note
+    };
+
+    let mut shown = lines.len();
+    let mut note = build(shown, false);
+    while shown > 1 && note.chars().count() > OPENING_MAX {
+        shown -= 1;
+        note = build(shown, true);
+    }
+    note.chars().take(OPENING_MAX).collect()
+}
 
 pub fn internal_routes() -> Router<AppState> {
     Router::new()
@@ -125,7 +250,33 @@ async fn open(
         return Err(ApiError::NotFound(format!("conversation {conv}")));
     }
     let chat_id = cfg.chat_id;
-    let name = format!("chat {}", &conv[..conv.len().min(12)]);
+    // Visitor facts live beside the conversation, never in the transcript. Read before the topic
+    // exists: the title is the front end's, and the note is composed from them below.
+    let conv_key = chat::conv_key(&bus, conv);
+    let facts = {
+        let mut c = bus.conn();
+        VisitorFacts {
+            title: c
+                .hget(&conv_key, "web_visitor_title")
+                .await
+                .unwrap_or_default(),
+            header: c
+                .hget(&conv_key, "web_visitor_header")
+                .await
+                .unwrap_or_default(),
+            presence: c
+                .hget(&conv_key, "web_visitor_presence")
+                .await
+                .unwrap_or_default(),
+            intel: c.hget(&conv_key, "web_intel").await.unwrap_or_default(),
+            ip: c.hget(&conv_key, "web_ip").await.unwrap_or_default(),
+        }
+    };
+    let name: String = nonempty(facts.title.clone())
+        .unwrap_or_else(|| format!("chat {}", &conv[..conv.len().min(12)]))
+        .chars()
+        .take(TOPIC_NAME_MAX)
+        .collect();
     let topic = telegram(
         &s,
         cfg,
@@ -159,18 +310,10 @@ async fn open(
         )
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
-    // Visitor facts live beside the conversation, never in the transcript.
-    let conv_key = chat::conv_key(&bus, conv);
-    let intel: Option<String> = c.hget(&conv_key, "web_intel").await.unwrap_or_default();
-    let ip: Option<String> = c.hget(&conv_key, "web_ip").await.unwrap_or_default();
-    let mut note = format!("Website chat {conv}\n{}", i.reason.trim());
-    if let Some(ip) = ip.filter(|v| !v.is_empty()) {
-        note.push_str(&format!("\nIP: {ip}"));
-    }
-    if let Some(intel) = intel.filter(|v| !v.is_empty()) {
-        note.push_str(&format!("\nIntel: {intel}"));
-    }
-    let note: String = note.chars().take(OPENING_MAX).collect();
+    // Everything the operator needs to decide "type now or write for later": the front end's
+    // header/presence/intel, the platform's reason, the transcript and the command legend.
+    let lines = transcript(&bus, conv, TRANSCRIPT_MAX).await;
+    let note = opening_note(conv, &i.reason, &facts, &lines);
     telegram(
         &s,
         cfg,
@@ -342,4 +485,99 @@ pub async fn forward_to_topic(s: &AppState, bus: &carebus::Bus, conversation_id:
         .expire(conv_topic_key(bus, conversation_id), chat::TTL_SECS as i64)
         .await
         .unwrap_or(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rich_facts() -> VisitorFacts {
+        VisitorFacts {
+            title: Some("💬 Visitor 18:22 #v4e9642f6".into()),
+            header: Some(
+                "🆕 New chat — Visitor 18:22\n🔑 #v4e9642f6 · first session from this network"
+                    .into(),
+            ),
+            presence: Some("🟢 On the page right now — reply and they will see it live.".into()),
+            intel: Some("🌍 203.0.113.7 — The Netherlands (cf: NL)".into()),
+            ip: Some("203.0.113.7".into()),
+        }
+    }
+
+    #[test]
+    fn a_rich_note_carries_the_header_reason_presence_intel_transcript_and_footer() {
+        let lines = vec![
+            "💬 what is it?".to_string(),
+            "🤖 It is George's site.".to_string(),
+            "💬 I want to talk to George".to_string(),
+        ];
+        let note = opening_note("conv-1", "wants to talk to George", &rich_facts(), &lines);
+        assert!(
+            note.starts_with("🆕 New chat — Visitor 18:22\n🔑 #v4e9642f6"),
+            "{note}"
+        );
+        assert!(
+            note.contains("\nReason: wants to talk to George\n"),
+            "{note}"
+        );
+        assert!(note.contains("🟢 On the page right now"), "{note}");
+        assert!(note.contains("🌍 203.0.113.7"), "{note}");
+        assert!(note.contains("💬 I want to talk to George"), "{note}");
+        assert!(note.contains("/auto hands it back"), "{note}");
+        assert!(
+            !note.contains("\nIP: "),
+            "the geo block already carries the IP: {note}"
+        );
+    }
+
+    #[test]
+    fn without_facts_the_note_keeps_the_legacy_opening() {
+        let facts = VisitorFacts {
+            ip: Some("203.0.113.7".into()),
+            intel: Some("NL · KPN".into()),
+            ..VisitorFacts::default()
+        };
+        let note = opening_note("conv-9", "visitor asked for George", &facts, &[]);
+        assert!(
+            note.starts_with("Website chat conv-9\nReason: visitor asked for George"),
+            "{note}"
+        );
+        assert!(note.contains("Intel: NL · KPN"), "{note}");
+        assert!(note.contains("Reply here to take over"), "{note}");
+    }
+
+    #[test]
+    fn an_over_long_transcript_drops_its_oldest_lines_first() {
+        let lines: Vec<String> = (0..80)
+            .map(|i| format!("💬 message {i} {}", "x".repeat(80)))
+            .collect();
+        let note = opening_note("conv-2", "wants to talk", &rich_facts(), &lines);
+        assert!(
+            note.chars().count() <= OPENING_MAX,
+            "{}",
+            note.chars().count()
+        );
+        assert!(note.contains("⚠️ Showing the last"), "{note}");
+        assert!(note.contains("message 79"), "the tail is kept: {note}");
+        assert!(
+            !note.contains("💬 message 0 "),
+            "the oldest line is dropped"
+        );
+        assert!(
+            note.trim_end().ends_with("/block bans this visitor."),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn a_one_time_download_link_is_redacted() {
+        assert_eq!(
+            redact("see https://nonagentic.ai/book/download?token=abc123 now"),
+            "see [download link shown in the chat] now"
+        );
+        assert_eq!(
+            redact("https://nonagentic.ai/book/download?x=1&token=abc123."),
+            "[download link shown in the chat]"
+        );
+    }
 }

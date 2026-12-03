@@ -42,6 +42,11 @@ const LABEL_MAX: usize = 120;
 const IP_MAX: usize = 64;
 const USER_AGENT_MAX: usize = 512;
 const INTEL_MAX: usize = 4_000;
+/// The front end's preformatted handover header (topic title, 🆕/🔑 lines, presence). Presentation
+/// is the front end's: the platform only stores and replays it when it opens the topic.
+const VISITOR_TITLE_MAX: usize = 120;
+const VISITOR_HEADER_MAX: usize = 2_000;
+const VISITOR_PRESENCE_MAX: usize = 300;
 
 /// Job-scoped: the channel registration and rotation.
 pub fn job_routes() -> Router<AppState> {
@@ -109,6 +114,15 @@ struct MessageInput {
     user_agent: Option<String>,
     #[serde(default)]
     intel: Option<String>,
+    /// The topic title the front end wants for this visitor (`💬 Visitor 18:22 #v4e9642f6`).
+    #[serde(default)]
+    visitor_title: Option<String>,
+    /// The front end's preformatted handover header lines (`🆕 New chat — …` plus identity/TAP).
+    #[serde(default)]
+    visitor_header: Option<String>,
+    /// The front end's presence line (`🟢 On the page right now …` / `🔴 Not on the page …`).
+    #[serde(default)]
+    visitor_presence: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -295,6 +309,21 @@ async fn remember(bus: &Bus, id: &str, session_key: &str, m: &MessageInput) -> A
         ("web_ip", m.ip.as_deref(), IP_MAX),
         ("web_user_agent", m.user_agent.as_deref(), USER_AGENT_MAX),
         ("web_intel", m.intel.as_deref(), INTEL_MAX),
+        (
+            "web_visitor_title",
+            m.visitor_title.as_deref(),
+            VISITOR_TITLE_MAX,
+        ),
+        (
+            "web_visitor_header",
+            m.visitor_header.as_deref(),
+            VISITOR_HEADER_MAX,
+        ),
+        (
+            "web_visitor_presence",
+            m.visitor_presence.as_deref(),
+            VISITOR_PRESENCE_MAX,
+        ),
     ] {
         let Some(value) = value.map(str::trim).filter(|v| !v.is_empty()) else {
             continue;

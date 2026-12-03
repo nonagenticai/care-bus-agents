@@ -281,3 +281,122 @@ async fn a_visitor_message_while_handed_over_goes_into_the_topic() {
         "the visitor's message stays in the conversation log"
     );
 }
+
+/// A conversation opened with the visitor facts the web front end supplies (`visitor_header`,
+/// `visitor_title`, `visitor_presence`, `intel`, `ip`), merged into the message body.
+async fn conversation_with_facts(
+    e: &crate::common::TestEnv,
+    key: &str,
+    secret: &str,
+    text: &str,
+    facts: Value,
+) -> String {
+    let uri = format!("/api/channel/webchat/{key}/messages");
+    let mut body = json!({"session_key": "s1", "text": text});
+    if let (Some(dst), Some(src)) = (body.as_object_mut(), facts.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
+    }
+    let (s, body) =
+        crate::common::send(&e.app, request("POST", &uri, Some(secret), Some(body))).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{body}");
+    body["conversation_id"].as_str().expect("id").to_string()
+}
+
+fn sent_note(seen: &Arc<Mutex<Vec<Value>>>) -> String {
+    let calls = seen.lock().unwrap().clone();
+    calls
+        .iter()
+        .filter(|c| c.get("message_thread_id") == Some(&json!(THREAD)))
+        .filter_map(|c| c["text"].as_str())
+        .last()
+        .expect("the opening note is a sendMessage to the topic")
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_handover_note_carries_the_visitor_facts_reason_and_transcript() {
+    let (e, seen) = env_with_bot("handover_rich_note").await;
+    let (key, secret) = register(&e).await;
+    let title = "💬 Visitor 18:22 #v4e9642f6";
+    let header = "🆕 New chat — Visitor 18:22\n🔑 #v4e9642f6 · first session from this network";
+    let id = conversation_with_facts(
+        &e,
+        &key,
+        &secret,
+        "I want to talk to George https://nonagentic.ai/book/download?token=abc123",
+        json!({
+            "ip": "203.0.113.7",
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Edg/158.0",
+            "intel": "🌍 203.0.113.7 — The Netherlands (cf: NL)\n🏢 KPN B.V. · AS1136",
+            "visitor_title": title,
+            "visitor_header": header,
+            "visitor_presence": "🟢 On the page right now — reply and they will see it live.",
+        }),
+    )
+    .await;
+    settle_first_turn(&e, &key, &secret, &id).await;
+    open_handover(&e, &id).await;
+
+    let topic = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.get("name").is_some())
+        .cloned()
+        .expect("createForumTopic");
+    assert_eq!(
+        topic["name"],
+        json!(title),
+        "the topic is titled from the visitor label"
+    );
+
+    let note = sent_note(&seen);
+    assert!(note.starts_with(header), "{note}");
+    assert!(
+        note.contains("\nReason: I want to talk to George"),
+        "{note}"
+    );
+    assert!(note.contains("🟢 On the page right now"), "{note}");
+    assert!(note.contains("🏢 KPN B.V."), "{note}");
+    assert!(note.contains("💬 I want to talk to George"), "{note}");
+    assert!(note.contains("Reply here to take over"), "{note}");
+    assert!(
+        !note.contains("token=abc123"),
+        "the one-time link must be redacted: {note}"
+    );
+    assert!(note.contains("[download link shown in the chat]"), "{note}");
+}
+
+#[tokio::test]
+async fn without_facts_the_handover_note_keeps_the_legacy_opening() {
+    let (e, seen) = env_with_bot("handover_legacy_note").await;
+    let (key, secret) = register(&e).await;
+    let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
+    open_handover(&e, &id).await;
+
+    let topic = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|c| c.get("name").is_some())
+        .cloned()
+        .expect("createForumTopic");
+    assert!(
+        topic["name"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("chat "),
+        "{topic}"
+    );
+    let note = sent_note(&seen);
+    assert!(
+        note.starts_with(&format!(
+            "Website chat {id}\nReason: I want to talk to George"
+        )),
+        "{note}"
+    );
+    assert!(note.contains("Reply here to take over"), "{note}");
+}
