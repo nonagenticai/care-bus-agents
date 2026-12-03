@@ -965,7 +965,8 @@ impl HttpMcp {
 
     /// [`Self::call_tool_for`], with `progress`: every `notifications/progress` message the
     /// server sends for this call (its `message` string) is delivered there while it runs. The
-    /// registration is removed when the call ends, however it ends. `None` requests no progress.
+    /// registration is removed when the call ends, however it ends. `None` registers no sink
+    /// (the service still sends its token; the server's notifications are then dropped).
     ///
     /// The token is not the caller's to choose: rmcp's service stamps every outbound request
     /// with its own `_meta.progressToken` (a per-session counter) when the request is sent, and
