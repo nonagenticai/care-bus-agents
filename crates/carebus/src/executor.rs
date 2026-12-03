@@ -9,7 +9,10 @@ use anyhow::Result;
 use redis::AsyncCommands;
 
 use crate::bus::{Bus, ConsumeOptions, Envelope};
-use crate::domain::{TOOL_CALL, TOOL_RESPONSE, TOOLS, ToolCall, ToolResponse, with_event};
+use crate::domain::{
+    TOOL_CALL, TOOL_PROGRESS, TOOL_RESPONSE, TOOLS, ToolCall, ToolProgress, ToolResponse,
+    with_event,
+};
 use crate::mcp::{McpClient, unconfirmed_scope};
 
 pub const GROUP: &str = "tool-executor";
@@ -131,6 +134,7 @@ impl<M: McpClient> ToolExecutor<M> {
         let call: ToolCall = env.payload_as()?;
         // The response goes out in the call's context space: its topic prefix, no catalog lookup needed.
         let topic = with_event(&env.topic, TOOL_RESPONSE);
+        let progress_topic = with_event(&env.topic, TOOL_PROGRESS);
         let done = self.bus.streams.key(&format!("done:call:{}", call.call_id));
         let inflight = self
             .bus
@@ -153,7 +157,7 @@ impl<M: McpClient> ToolExecutor<M> {
                     .query_async(&mut c)
                     .await?;
                 if claimed.is_some() {
-                    let resp = self.execute(&call).await;
+                    let resp = self.execute(&call, &progress_topic).await;
                     let payload = serde_json::to_string(&resp)?;
                     let work = &call.work;
                     let env = Envelope::new(
@@ -204,14 +208,59 @@ impl<M: McpClient> ToolExecutor<M> {
         budget.min(Duration::from_millis(call.timeout_ms.max(1)))
     }
 
-    async fn execute(&self, call: &ToolCall) -> ToolResponse {
+    async fn execute(&self, call: &ToolCall, progress_topic: &str) -> ToolResponse {
         let limit = self.limit_for(call);
         let started = Instant::now();
-        let res = tokio::time::timeout(
-            limit,
-            self.mcp.call_tool(&call.mcp_tool, call.arguments.clone()),
-        )
-        .await;
+        // The faq answer streams: the MCP server's progress messages become `tool.progress`
+        // events on this call's tool stream while it runs, so the worker can gate on the
+        // retrieval frame and relay content deltas to the visitor. Every other tool is one
+        // call and one response, exactly as before.
+        let streaming = call.mcp_tool == "faq_ask";
+        let res = if streaming {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let relay = {
+                let bus = self.bus.clone();
+                let worker = call.work.worker.clone();
+                let call_id = call.call_id.clone();
+                let case_id = call.work.case_id.clone();
+                let progress_topic = progress_topic.to_string();
+                tokio::spawn(async move {
+                    while let Some(chunk) = rx.recv().await {
+                        let progress = ToolProgress {
+                            call_id: call_id.clone(),
+                            chunk,
+                        };
+                        let Ok(env) = Envelope::new(
+                            &progress_topic,
+                            &format!("mcp:{worker}"),
+                            &case_id,
+                            &progress,
+                        ) else {
+                            break;
+                        };
+                        if bus.publish(&bus.streams.tool(&worker), &env).await.is_err() {
+                            break;
+                        }
+                    }
+                })
+            };
+            let out = tokio::time::timeout(
+                limit,
+                self.mcp
+                    .call_tool_with_progress(&call.mcp_tool, call.arguments.clone(), tx),
+            )
+            .await;
+            // The call's future owns the sender: drained, the relay ends. Awaiting it keeps
+            // every progress event ahead of the response on the stream.
+            let _ = relay.await;
+            out
+        } else {
+            tokio::time::timeout(
+                limit,
+                self.mcp.call_tool(&call.mcp_tool, call.arguments.clone()),
+            )
+            .await
+        };
         let latency_ms = started.elapsed().as_millis() as u64;
         let (ok, result, error, retryable) = match res {
             // Checked before the answer is stored or published: an unconfirmed store filter drops it.

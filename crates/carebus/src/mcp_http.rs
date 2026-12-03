@@ -19,10 +19,14 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use reqwest::header::{HeaderName, HeaderValue};
+use rmcp::ClientHandler;
 use rmcp::model::{CallToolRequestParams, CallToolResult};
-use rmcp::model::{ClientConfig, ClientJsonRpcMessage};
+use rmcp::model::{
+    ClientConfig, ClientJsonRpcMessage, NumberOrString, ProgressNotificationParam, ProgressToken,
+    RequestParamsMeta,
+};
 use rmcp::service::ClientServiceExt;
-use rmcp::service::{RoleClient, RunningService, ServiceError};
+use rmcp::service::{NotificationContext, RoleClient, RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::common::client_side_sse::{BoxedSseResponse, ExponentialBackoff};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -648,13 +652,66 @@ impl StreamableHttpClient for RefreshingClient {
     }
 }
 
+/// Where a call's `notifications/progress` messages go, keyed by the token the call sent. One
+/// registry per [`HttpMcp`]: tokens are unique per call.
+type ProgressSinks =
+    std::sync::Mutex<HashMap<ProgressToken, tokio::sync::mpsc::UnboundedSender<String>>>;
+
+/// The client handler every session runs with: the tasks client config, plus routing
+/// `notifications/progress` by token to the call that is waiting for it. A progress message the
+/// server sends for no registered call is dropped.
+struct ProgressRouter {
+    info: ClientConfig,
+    sinks: Arc<ProgressSinks>,
+}
+
+impl ClientHandler for ProgressRouter {
+    fn get_info(&self) -> ClientConfig {
+        self.info.clone()
+    }
+
+    fn on_progress(
+        &self,
+        params: ProgressNotificationParam,
+        _context: NotificationContext<RoleClient>,
+    ) -> impl Future<Output = ()> + rmcp::service::MaybeSendFuture + '_ {
+        async move {
+            let Some(message) = params.message else {
+                return;
+            };
+            let sink = self
+                .sinks
+                .lock()
+                .ok()
+                .and_then(|sinks| sinks.get(&params.progress_token).cloned());
+            if let Some(sink) = sink {
+                let _ = sink.send(message);
+            }
+        }
+    }
+}
+
+/// Removes a call's progress registration when the call ends, however it ends.
+struct ProgressGuard {
+    sinks: Arc<ProgressSinks>,
+    token: ProgressToken,
+}
+
+impl Drop for ProgressGuard {
+    fn drop(&mut self) {
+        if let Ok(mut sinks) = self.sinks.lock() {
+            sinks.remove(&self.token);
+        }
+    }
+}
+
 /// One tenant's MCP session: the credentials it was opened with, a generation number, and the running service.
 /// Calls hold the `Arc`, so a session replaced on a licence rotation stays open until its last in-flight call
 /// finishes.
 struct Session {
     auth: SessionAuth,
     generation: u64,
-    service: Arc<RunningService<RoleClient, ClientConfig>>,
+    service: Arc<RunningService<RoleClient, ProgressRouter>>,
     /// The server advertised the tasks extension (crate::mcp_tasks); without it a task-capable call is a plain call.
     tasks: bool,
 }
@@ -662,7 +719,7 @@ struct Session {
 /// A tenant's open session: generation (for `drop_session`), service, auth (for `classify`), tasks offered.
 pub(crate) type OpenSession = (
     u64,
-    Arc<RunningService<RoleClient, ClientConfig>>,
+    Arc<RunningService<RoleClient, ProgressRouter>>,
     SessionAuth,
     bool,
 );
@@ -683,6 +740,8 @@ pub struct HttpMcp {
     pub list_timeout: Duration,
     /// First delay before the SSE stream (`GET /mcp`) reconnects; doubles per attempt.
     pub sse_retry_base: Duration,
+    /// Progress registrations, shared with every session's [`ProgressRouter`].
+    sinks: Arc<ProgressSinks>,
 }
 
 impl HttpMcp {
@@ -695,6 +754,7 @@ impl HttpMcp {
             connect_timeout: Duration::from_secs(10),
             list_timeout: Duration::from_secs(10),
             sse_retry_base: Duration::from_secs(1),
+            sinks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -759,7 +819,7 @@ impl HttpMcp {
     ) -> Result<
         (
             u64,
-            Arc<RunningService<RoleClient, ClientConfig>>,
+            Arc<RunningService<RoleClient, ProgressRouter>>,
             SessionAuth,
         ),
         ToolError,
@@ -800,8 +860,11 @@ impl HttpMcp {
         // Every session declares the tasks extension (C1); the server only returns tasks to clients that do.
         let service = match tokio::time::timeout(
             self.connect_timeout,
-            crate::mcp_tasks::client_config()
-                .serve_with_lifecycle(transport, crate::mcp_tasks::lifecycle()),
+            ProgressRouter {
+                info: crate::mcp_tasks::client_config(),
+                sinks: Arc::clone(&self.sinks),
+            }
+            .serve_with_lifecycle(transport, crate::mcp_tasks::lifecycle()),
         )
         .await
         {
@@ -897,18 +960,49 @@ impl HttpMcp {
         name: &str,
         arguments: Value,
     ) -> Result<Value, ToolError> {
+        self.call_tool_for_with_progress(tenant, name, arguments, None)
+            .await
+    }
+
+    /// [`Self::call_tool_for`], with `progress`: every `notifications/progress` message the
+    /// server sends for this call (its `message` string) is delivered there while it runs. The
+    /// token is generated here and registered before the request is sent; the registration is
+    /// removed when the call ends, however it ends. `None` sends no `_meta.progressToken`.
+    pub async fn call_tool_for_with_progress(
+        &self,
+        tenant: Uuid,
+        name: &str,
+        arguments: Value,
+        progress: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+    ) -> Result<Value, ToolError> {
         // Holding the Arc keeps this call's session open even if a licence rotation replaces it meanwhile.
         let (generation, svc, auth) = self.session(tenant).await?;
         let mut params = CallToolRequestParams::new(name.to_string());
         if let Value::Object(m) = arguments {
             params = params.with_arguments(m);
         }
-        match svc.peer().call_tool(params).await {
+        let mut guard = None;
+        if let Some(progress) = progress {
+            let token = ProgressToken(NumberOrString::String(
+                format!("carebus-{}", Uuid::new_v4()).into(),
+            ));
+            if let Ok(mut sinks) = self.sinks.lock() {
+                sinks.insert(token.clone(), progress);
+            }
+            params.set_progress_token(token.clone());
+            guard = Some(ProgressGuard {
+                sinks: Arc::clone(&self.sinks),
+                token,
+            });
+        }
+        let out = match svc.peer().call_tool(params).await {
             Ok(res) => tool_result_to_value(res),
             Err(e) => Err(self
                 .fail(tenant, generation, &auth, &e, &format!("call {name}"))
                 .await),
-        }
+        };
+        drop(guard);
+        out
     }
 
     /// A failed request on session `generation` as a tool error (`mcp <what>: …`); drops the session when the failure
@@ -946,6 +1040,17 @@ impl TenantMcp {
 impl McpClient for TenantMcp {
     async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, ToolError> {
         self.mcp.call_tool_for(self.tenant, name, arguments).await
+    }
+
+    async fn call_tool_with_progress(
+        &self,
+        name: &str,
+        arguments: Value,
+        progress: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Result<Value, ToolError> {
+        self.mcp
+            .call_tool_for_with_progress(self.tenant, name, arguments, Some(progress))
+            .await
     }
 }
 
