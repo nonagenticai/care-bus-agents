@@ -310,7 +310,7 @@ fn sent_note(seen: &Arc<Mutex<Vec<Value>>>) -> String {
         .iter()
         .filter(|c| c.get("message_thread_id") == Some(&json!(THREAD)))
         .filter_map(|c| c["text"].as_str())
-        .last()
+        .next_back()
         .expect("the opening note is a sendMessage to the topic")
         .to_string()
 }
