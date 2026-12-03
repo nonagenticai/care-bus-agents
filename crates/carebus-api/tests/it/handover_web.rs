@@ -209,6 +209,32 @@ async fn an_operator_message_reaches_the_visitor_and_auto_releases_the_chat() {
     assert_eq!(st["locked"], json!(false));
 }
 
+#[tokio::test]
+async fn close_deletes_the_topic_mapping_while_auto_keeps_it() {
+    let (e, _seen) = env_with_bot("handover_close").await;
+    let (key, secret) = register(&e).await;
+    let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
+    open_handover(&e, &id).await;
+
+    // `/auto` hands the chat back and leaves the topic (and its mapping) for the record.
+    let (s, body) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "/auto")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (s, _) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "still here")).await;
+    assert_eq!(s, StatusCode::OK, "an /auto topic keeps its mapping");
+
+    // `/close` finishes the conversation and deletes the topic: its mapping is gone, so a later
+    // update for that thread resolves to nothing instead of a conversation that ended.
+    let (s, body) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "/close")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let (s, _) = crate::common::send(&e.app, reply(&key, &secret, OPERATOR, "late reply")).await;
+    assert_eq!(
+        s,
+        StatusCode::NOT_FOUND,
+        "the closed topic's mapping is gone"
+    );
+}
+
 /// The topic mapping is global across tenants and jobs, but it carries the deployment key prefix. Two
 /// environments sharing one Redis (as this suite does) must not overwrite each other's mapping; gate run
 /// 46168702000 lost one operator's message exactly that way.
