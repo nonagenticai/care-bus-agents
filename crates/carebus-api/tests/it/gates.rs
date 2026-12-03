@@ -15,31 +15,31 @@ const LAYA_TOKEN: &str = "laya-licence-9c2f";
 const SERVICE: &str = "svc-test-token";
 
 #[derive(Clone)]
-enum Reply {
+pub(crate) enum Reply {
     Answers(Value),
     Status(u16),
     Slow(u64),
 }
 
-struct Stub {
-    url: String,
+pub(crate) struct Stub {
+    pub(crate) url: String,
     reply: Arc<Mutex<Reply>>,
     /// (Authorization header, request body) of every call.
     seen: Arc<Mutex<Vec<(String, Value)>>>,
 }
 
 impl Stub {
-    fn set(&self, r: Reply) {
+    pub(crate) fn set(&self, r: Reply) {
         *self.reply.lock().unwrap() = r;
     }
-    fn calls(&self) -> Vec<(String, Value)> {
+    pub(crate) fn calls(&self) -> Vec<(String, Value)> {
         self.seen.lock().unwrap().clone()
     }
 }
 
 /// Answers for every seeded question; the stub returns those that were asked. By default only `emergency` (handoff)
 /// and `topic` (annotate) fire.
-fn answers() -> Value {
+pub(crate) fn answers() -> Value {
     json!({
         "emergency": {"type": "noul", "noul": 0.93},
         "credentials_shared": {"type": "choice", "choice": "no",
@@ -56,12 +56,12 @@ fn answers() -> Value {
     })
 }
 
-fn with(mut a: Value, key: &str, field: &str, v: Value) -> Value {
+pub(crate) fn with(mut a: Value, key: &str, field: &str, v: Value) -> Value {
     a[key][field] = v;
     a
 }
 
-async fn laya_stub() -> Stub {
+pub(crate) async fn laya_stub() -> Stub {
     let reply = Arc::new(Mutex::new(Reply::Answers(answers())));
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (r, s) = (reply.clone(), seen.clone());
@@ -110,7 +110,7 @@ async fn laya_stub() -> Stub {
 
 /// Binds the bootstrap tenant's `gates` use to a laya provider at `url` with a sealed token (owner pool: the stub
 /// listens on loopback, which the API's base_url guard refuses).
-async fn bind_laya(e: &crate::common::TestEnv, url: &str) {
+pub(crate) async fn bind_laya(e: &crate::common::TestEnv, url: &str) {
     bind_laya_with(e, url, Some(LAYA_TOKEN)).await;
 }
 

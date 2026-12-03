@@ -1,0 +1,24 @@
+{"message":"How long does delivery take?","expected":"faq"}
+{"message":"Do you ship to Germany?","expected":"faq"}
+{"message":"What does the book cover?","expected":"faq"}
+{"message":"Is the ebook available in Dutch?","expected":"faq"}
+{"message":"Can I pay with iDEAL?","expected":"faq"}
+{"message":"Who is George Dekker?","expected":"faq"}
+{"message":"Where can I find the documentation?","expected":"faq"}
+{"message":"Do you offer support contracts?","expected":"faq"}
+{"message":"What is the refund policy?","expected":"faq"}
+{"message":"What are your opening hours?","expected":"faq"}
+{"message":"Is there a newsletter?","expected":"faq"}
+{"message":"Which languages does the website support?","expected":"faq"}
+{"message":"I'd like to buy the ebook. My email is a@example.test and I want the Dutch edition, please.","expected":"ebook"}
+{"message":"Please send me the ebook in English. My address is visitor@example.test.","expected":"ebook"}
+{"message":"I want to order the ebook in Polish, email: czytelnik@example.test.","expected":"ebook"}
+{"message":"I would like the book, email reader@example.test, German edition please.","expected":"ebook"}
+{"message":"I want early access to the new product. Sign me up with early@example.test.","expected":"early_access"}
+{"message":"Please add me to the early access list for the MLX server, beta@example.test.","expected":"early_access"}
+{"message":"I'd like to try the beta of the inference platform, c@example.test.","expected":"early_access"}
+{"message":"I want to talk to George about a partnership.","expected":"handover"}
+{"message":"Can someone call me about a consulting engagement? My email is consult@example.test.","expected":"handover"}
+{"message":"Please connect me with a human being.","expected":"handover"}
+{"message":"Hi, I have been reading the site for a while and I have a long list of questions about the products, the book and the work. I am based in Canada, I run a small studio, and I found you through a friend. Before I go through the details, can you tell me whether you ship to Canada? Thanks a lot for your time and for writing all of this down.","expected":"faq"}
+{"message":"Context: I am evaluating several vendors for a knowledge platform. I have read the documentation, the pricing page and the case studies, and I have a few follow-up questions. The first one is simple: do you offer an on-premise option for customers in the EU? The rest can wait. Thanks.","expected":"faq"}

@@ -83,21 +83,127 @@ fn request_types_prompt(spaces: &SpaceCatalog) -> Value {
         .collect()
 }
 
+/// Caps on the platform qualifier's turn prompt. Outlier guards only: a prompt within every cap is
+/// byte-for-byte the prompt it was before the budget existed, and `Draft::awaiting` / `request_types`
+/// are never touched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromptBudget {
+    pub message_chars: usize,
+    pub draft_utterance_chars: usize,
+    pub preamble_chars: usize,
+    pub records_chars: usize,
+}
+
+impl Default for PromptBudget {
+    fn default() -> Self {
+        Self {
+            message_chars: 4_000,
+            draft_utterance_chars: 2_000,
+            preamble_chars: 4_000,
+            records_chars: 6_000,
+        }
+    }
+}
+
+/// `s` cut to `max` chars keeping both ends, so an identifier the message opens or closes with
+/// survives. The ellipsis is one character over the cap.
+fn head_tail(s: &str, max: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max {
+        return s.to_string();
+    }
+    if max <= 16 {
+        return chars[..max].iter().collect();
+    }
+    let head = max * 3 / 4;
+    let tail = max - head;
+    format!(
+        "{}…{}",
+        chars[..head].iter().collect::<String>(),
+        chars[chars.len() - tail..].iter().collect::<String>()
+    )
+}
+
+/// Every string inside a record capped at `max` chars; identifiers and item names are short, a long
+/// description is not what the qualifier needs.
+fn cap_strings(v: &mut serde_json::Value, max: usize) {
+    match v {
+        serde_json::Value::String(s) => *s = head_tail(s, max),
+        serde_json::Value::Array(a) => a.iter_mut().for_each(|x| cap_strings(x, max)),
+        serde_json::Value::Object(o) => o.values_mut().for_each(|x| cap_strings(x, max)),
+        _ => {}
+    }
+}
+
+/// The conversation's records within `max` serialized chars: the first five of each list as the
+/// tenant's backend ordered them, then a list is shortened until the JSON fits.
+fn budgeted_records(start: &StartData, max: usize) -> serde_json::Value {
+    let mut v = serde_json::to_value(start).unwrap_or(serde_json::Value::Null);
+    cap_strings(&mut v, 400);
+    for key in ["orders", "payments"] {
+        if let Some(a) = v.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+            a.truncate(5);
+        }
+    }
+    while serde_json::to_string(&v)
+        .map(|s| s.chars().count())
+        .unwrap_or(usize::MAX)
+        > max
+    {
+        let mut dropped = false;
+        for key in ["orders", "payments"] {
+            if let Some(a) = v.get_mut(key).and_then(serde_json::Value::as_array_mut) {
+                if !a.is_empty() {
+                    a.pop();
+                    dropped = true;
+                }
+            }
+        }
+        if !dropped {
+            break;
+        }
+    }
+    v
+}
+
 /// The JSON one qualification turn sends: the message, the draft so far, the conversation's records,
-/// the job's request types and the job's own preamble (`null` when the job has none).
+/// the job's request types and the job's own preamble (`null` when the job has none). With a
+/// [`PromptBudget`], the outlier fields are capped; without one the prompt is unchanged.
 fn extraction_prompt(
     text: &str,
     draft: Option<&Draft>,
     start: &StartData,
     spaces: &SpaceCatalog,
     job_preamble: Option<&str>,
+    budget: Option<&PromptBudget>,
 ) -> String {
+    let message = match budget {
+        Some(b) => head_tail(text, b.message_chars),
+        None => text.to_string(),
+    };
+    let draft = match (draft, budget) {
+        (None, _) => None,
+        (Some(d), None) => Some(d.clone()),
+        (Some(d), Some(b)) => {
+            let mut d = d.clone();
+            d.utterance = head_tail(&d.utterance, b.draft_utterance_chars);
+            Some(d)
+        }
+    };
+    let records = match budget {
+        Some(b) => budgeted_records(start, b.records_chars),
+        None => serde_json::to_value(start).unwrap_or(serde_json::Value::Null),
+    };
+    let preamble = match (job_preamble, budget) {
+        (Some(p), Some(b)) => Some(head_tail(p, b.preamble_chars)),
+        _ => job_preamble.map(str::to_string),
+    };
     serde_json::json!({
-        "message": text,
+        "message": message,
         "draft": draft,
-        "recent_records": start,
+        "recent_records": records,
         "request_types": request_types_prompt(spaces),
-        "job_preamble": job_preamble,
+        "job_preamble": preamble,
     })
     .to_string()
 }
@@ -395,6 +501,8 @@ impl HttpMiddleware for EffectiveTenantHeader {
 pub struct RigQualifier {
     extractor: Extractor<Extraction>,
     model_id: String,
+    /// The platform qualifier's outlier caps; `None` (the email and tenant-provider paths) is no cap.
+    budget: Option<PromptBudget>,
 }
 
 impl RigQualifier {
@@ -464,7 +572,15 @@ impl RigQualifier {
         Self {
             extractor,
             model_id,
+            budget: None,
         }
+    }
+
+    /// Apply [`PromptBudget`] to every turn prompt. Only the platform qualifier does; a tenant's own
+    /// provider and the email daemon keep the unbudgeted prompt.
+    pub fn with_budget(mut self, budget: PromptBudget) -> Self {
+        self.budget = Some(budget);
+        self
     }
 }
 
@@ -487,7 +603,14 @@ impl Qualifier for RigQualifier {
         spaces: &SpaceCatalog,
         job_preamble: Option<&str>,
     ) -> Result<Extraction> {
-        let prompt = extraction_prompt(text, draft, start, spaces, job_preamble);
+        let prompt = extraction_prompt(
+            text,
+            draft,
+            start,
+            spaces,
+            job_preamble,
+            self.budget.as_ref(),
+        );
         let started = std::time::Instant::now();
         let run = self
             .extractor
@@ -1640,6 +1763,7 @@ mod tests {
             &StartData::default(),
             &SpaceCatalog::bootstrap(),
             Some("The website host."),
+            None,
         );
         let v: Value = serde_json::from_str(&prompt).unwrap();
         assert_eq!(v["job_preamble"], "The website host.");
@@ -1649,10 +1773,131 @@ mod tests {
             &StartData::default(),
             &SpaceCatalog::bootstrap(),
             None,
+            None,
         );
         let v: Value = serde_json::from_str(&prompt).unwrap();
         assert!(v["job_preamble"].is_null(), "{v}");
         assert!(PREAMBLE.contains("job_preamble"));
+    }
+
+    #[test]
+    fn budget_keeps_both_ends_of_a_long_message_and_the_request_types() {
+        let b = PromptBudget {
+            message_chars: 120,
+            ..Default::default()
+        };
+        let text = format!("FIRST-ID {} LAST-ORD-58213", "x".repeat(500));
+        let prompt = extraction_prompt(
+            &text,
+            None,
+            &StartData::default(),
+            &SpaceCatalog::bootstrap(),
+            None,
+            Some(&b),
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        let message = v["message"].as_str().unwrap();
+        assert!(message.contains("FIRST-ID"), "{message}");
+        assert!(message.contains("LAST-ORD-58213"), "{message}");
+        assert_eq!(message.chars().count(), 121, "the cap plus its ellipsis");
+        assert_eq!(
+            v["request_types"].as_array().unwrap().len(),
+            SpaceCatalog::bootstrap().spaces().len(),
+            "the job's types are never trimmed"
+        );
+    }
+
+    #[test]
+    fn budget_never_truncates_the_slot_in_flight() {
+        let draft = Draft {
+            request_type: RequestType::new("ebook").unwrap(),
+            slots: Slots::of(&[("email", "a@example.test")]),
+            utterance: "x".repeat(500),
+            awaiting: Some("email".into()),
+        };
+        let preamble = "p".repeat(9_000);
+        let prompt = extraction_prompt(
+            "m",
+            Some(&draft),
+            &StartData::default(),
+            &SpaceCatalog::bootstrap(),
+            Some(&preamble),
+            Some(&PromptBudget {
+                draft_utterance_chars: 80,
+                preamble_chars: 100,
+                ..Default::default()
+            }),
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(v["draft"]["awaiting"], "email");
+        assert_eq!(v["draft"]["slots"]["email"], "a@example.test");
+        assert_eq!(
+            v["draft"]["utterance"].as_str().unwrap().chars().count(),
+            81
+        );
+        assert_eq!(v["job_preamble"].as_str().unwrap().chars().count(), 101);
+    }
+
+    #[test]
+    fn budget_caps_records_without_dropping_the_identifiers() {
+        let orders: Vec<Value> = (0..9)
+            .map(|i| {
+                serde_json::json!({
+                    "order_id": format!("ORD-{i}"),
+                    "item": "x".repeat(1_000)
+                })
+            })
+            .collect();
+        let start = StartData {
+            customer: serde_json::json!({"name": "A. Bakker"}),
+            orders,
+            payments: vec![],
+        };
+        let prompt = extraction_prompt(
+            "m",
+            None,
+            &start,
+            &SpaceCatalog::bootstrap(),
+            None,
+            Some(&PromptBudget {
+                records_chars: 1_500,
+                ..Default::default()
+            }),
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        let orders = v["recent_records"]["orders"].as_array().unwrap();
+        assert!(orders.len() <= 5, "at most five records: {orders:?}");
+        assert_eq!(orders[0]["order_id"], "ORD-0", "identifiers survive");
+        assert!(
+            serde_json::to_string(&v["recent_records"])
+                .unwrap()
+                .chars()
+                .count()
+                <= 1_500,
+            "the records fit their cap"
+        );
+    }
+
+    #[test]
+    fn without_a_budget_the_prompt_is_unchanged() {
+        let text = format!("FIRST-ID {} LAST-ORD-58213", "x".repeat(500));
+        let start = StartData {
+            customer: serde_json::json!({"name": "A. Bakker"}),
+            orders: vec![serde_json::json!({"order_id": "ORD-1", "item": "Lamp"})],
+            payments: vec![],
+        };
+        let prompt = extraction_prompt(
+            &text,
+            None,
+            &start,
+            &SpaceCatalog::bootstrap(),
+            Some("the job preamble"),
+            None,
+        );
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(v["message"], text);
+        assert_eq!(v["recent_records"]["orders"][0]["order_id"], "ORD-1");
+        assert_eq!(v["job_preamble"], "the job preamble");
     }
 
     #[test]

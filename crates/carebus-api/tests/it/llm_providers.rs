@@ -830,8 +830,9 @@ async fn the_qualifier_follows_the_tenants_qualify_binding() {
     let e =
         crate::common::env_with("llm-qualifier", |c| c.source_fetch_allow_loopback = true).await;
     let tenant: uuid::Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let job = crate::common::boot_job(&e).await;
     // unbound: the platform default (keyword rules in tests)
-    let q = qualifier_for(&e.state, tenant).await.unwrap();
+    let q = qualifier_for(&e.state, tenant, job).await.unwrap();
     assert!(Arc::ptr_eq(
         &q,
         &e.state
@@ -854,7 +855,7 @@ async fn the_qualifier_follows_the_tenants_qualify_binding() {
     .await;
     bind(&e, "gates", l["id"].clone(), Value::Null).await;
     assert!(Arc::ptr_eq(
-        &qualifier_for(&e.state, tenant).await.unwrap(),
+        &qualifier_for(&e.state, tenant, job).await.unwrap(),
         &e.state
             .platform
             .fixed_qualifier()
@@ -863,12 +864,12 @@ async fn the_qualifier_follows_the_tenants_qualify_binding() {
 
     let (s, _) = bind(&e, "qualify", id.clone(), json!("local-llm")).await;
     assert_eq!(s, StatusCode::OK);
-    let bound = qualifier_for(&e.state, tenant).await.unwrap();
+    let bound = qualifier_for(&e.state, tenant, job).await.unwrap();
     assert!(matches!(*bound, AnyQualifier::Rig(_)));
     // cached while nothing changed
     assert!(Arc::ptr_eq(
         &bound,
-        &qualifier_for(&e.state, tenant).await.unwrap()
+        &qualifier_for(&e.state, tenant, job).await.unwrap()
     ));
     // a provider update (new updated_at) rebuilds it
     crate::common::send(
@@ -881,12 +882,12 @@ async fn the_qualifier_follows_the_tenants_qualify_binding() {
         ),
     )
     .await;
-    let rebuilt = qualifier_for(&e.state, tenant).await.unwrap();
+    let rebuilt = qualifier_for(&e.state, tenant, job).await.unwrap();
     assert!(matches!(*rebuilt, AnyQualifier::Rig(_)));
     assert!(!Arc::ptr_eq(&bound, &rebuilt));
     // so does a model change on the binding
     bind(&e, "qualify", id.clone(), json!("other-model")).await;
-    let remodelled = qualifier_for(&e.state, tenant).await.unwrap();
+    let remodelled = qualifier_for(&e.state, tenant, job).await.unwrap();
     assert!(!Arc::ptr_eq(&rebuilt, &remodelled));
     // a stored base_url that is not callable (written past the API guard): no client is built for it
     // A write outside the API still has to move `version` — that is the cache key readers order by.
@@ -897,11 +898,11 @@ async fn the_qualifier_follows_the_tenants_qualify_binding() {
     .execute(crate::common::pool(&e))
     .await
     .unwrap();
-    assert!(qualifier_for(&e.state, tenant).await.is_err());
+    assert!(qualifier_for(&e.state, tenant, job).await.is_err());
     // unbound again: back to the platform default
     bind(&e, "qualify", Value::Null, Value::Null).await;
     assert!(Arc::ptr_eq(
-        &qualifier_for(&e.state, tenant).await.unwrap(),
+        &qualifier_for(&e.state, tenant, job).await.unwrap(),
         &e.state
             .platform
             .fixed_qualifier()
@@ -1401,7 +1402,8 @@ async fn the_platform_default_is_a_row_a_super_admin_writes() {
     st.platform = Arc::new(carebus_api::chat_q::PlatformQualifier::new(
         st.cfg.service_actor,
     ));
-    let q = qualifier_for(&st, tenant).await.unwrap();
+    let job = crate::common::boot_job(&e).await;
+    let q = qualifier_for(&st, tenant, job).await.unwrap();
     assert!(matches!(*q, AnyQualifier::Rig(_)));
 }
 

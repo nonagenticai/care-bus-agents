@@ -35,6 +35,7 @@ mod overview;
 mod perf;
 mod procedures;
 mod providers;
+mod qualifier_policy;
 mod recorder;
 mod refinement;
 mod releases;

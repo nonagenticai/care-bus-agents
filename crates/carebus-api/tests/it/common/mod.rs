@@ -363,6 +363,16 @@ pub async fn insert_tenant(db: &PgPool, id: &str) -> uuid::Uuid {
 }
 
 /// Inserts a job in `tenant` through an owner/superuser pool; returns its internal id.
+/// The bootstrap job's UUID (the key in [`BOOT_JOB`]).
+pub async fn boot_job(e: &TestEnv) -> uuid::Uuid {
+    sqlx::query_scalar("SELECT id FROM jobs WHERE tenant_id = $1::uuid AND key = $2")
+        .bind(BOOT_TENANT)
+        .bind(BOOT_JOB)
+        .fetch_one(&e.owner)
+        .await
+        .expect("the bootstrap job")
+}
+
 pub async fn insert_job(db: &PgPool, tenant: uuid::Uuid, key: &str) -> uuid::Uuid {
     sqlx::query_scalar("INSERT INTO jobs (tenant_id, key, label) VALUES ($1, $2, $2) RETURNING id")
         .bind(tenant)
@@ -450,6 +460,7 @@ pub fn test_config(database_url: String, test: &str) -> Config {
         // legacy `secret_enc` form is still read, and tests that exercise it write that form directly.
         provider_keyring: Some(test_keyring()),
         source_fetch_allow_loopback: false,
+        qualifier_faq_bypass: false,
         demo_backends_url: None,
         demo_backends_token: None,
         mcp_url: None,
