@@ -576,7 +576,7 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     // request type the next message can be, without a redeploy.
     let spaces = scope_spaces(cv).await?;
     // The tenant's `qualify` binding, else the platform default (chat_q::qualifier_for).
-    let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant, cv.job_id).await?;
+    let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant).await?;
     // The language every fixed reply of this turn composes in (tenant default, job override wins), and the
     // job's own preamble for the qualifier prompt.
     let (language, preamble) = effective_settings(cv).await;

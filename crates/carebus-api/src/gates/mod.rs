@@ -269,30 +269,6 @@ async fn mint_laya(st: &AppState, tenant: Uuid) -> Result<String, String> {
         .map_err(|e| format!("{}: {e}", e.code()))
 }
 
-/// The bearer of one evaluation's laya calls: the binding's stored token, else the tenant's minted
-/// platform licence when the minter is on, else none.
-async fn bearer_for(
-    st: &AppState,
-    tenant: Uuid,
-    provider: Uuid,
-    secret_enc: Option<&str>,
-    secret_sealed: Option<&str>,
-) -> Result<Bearer, String> {
-    let stored = crate::provider_secret::open(
-        st.cfg.secrets(),
-        tenant,
-        provider,
-        secret_sealed,
-        secret_enc,
-    );
-    match stored {
-        Err(_) => Err("the gates provider's token cannot be read".into()),
-        Ok(Some(t)) if !t.is_empty() => Ok(Bearer::Fixed(Some(t))),
-        Ok(_) if st.strata_tokens.minting() => mint_laya(st, tenant).await.map(Bearer::Minted),
-        Ok(_) => Ok(Bearer::Fixed(None)),
-    }
-}
-
 /// Evaluate one gate point and log its verdict. Errors are database errors (or reading the questions timed out);
 /// laya failures, and running out of [`DECIDE_BUDGET`] while asking, are outcomes under the fail policy.
 pub async fn evaluate(st: &AppState, i: &EvalInput<'_>) -> ApiResult<Evaluation> {
@@ -462,17 +438,21 @@ async fn ask(
     let asked = &plan.asked;
     let fail =
         |error: String, latency_ms: Option<u64>| failed(asked, has_closed, error, latency_ms);
-    let mut bearer = match bearer_for(
-        st,
+    let stored = crate::provider_secret::open(
+        st.cfg.secrets(),
         tenant,
         provider,
-        secret_enc.as_deref(),
         secret_sealed.as_deref(),
-    )
-    .await
-    {
-        Ok(b) => b,
-        Err(e) => return fail(e, None),
+        secret_enc.as_deref(),
+    );
+    let mut bearer = match stored {
+        Err(_) => return fail("the gates provider's token cannot be read".into(), None),
+        Ok(Some(t)) if !t.is_empty() => Bearer::Fixed(Some(t)),
+        Ok(_) if st.strata_tokens.minting() => match mint_laya(st, tenant).await {
+            Ok(t) => Bearer::Minted(t),
+            Err(e) => return fail(e, None),
+        },
+        Ok(_) => Bearer::Fixed(None),
     };
     let model = model.unwrap_or_else(|| DEFAULT_LAYA_MODEL.to_string());
     let started = Instant::now();
@@ -535,93 +515,6 @@ async fn call_all(
         laya::systemone(http, base_url, token, model, text, questions, LAYA_TIMEOUT)
     });
     futures_util::future::join_all(calls).await
-}
-
-/// Ask ONE enabled request-point question by key, for the qualifier's pre-route, and say whether its
-/// firing rule fires for `text`. `None` on every failure (no row, not a message question, unreadable
-/// token, timeout, bad body): routing fails open to the model. This does not evaluate or log a gate
-/// verdict; the request gate still asks the same question later with the whole point.
-pub(crate) async fn faq_candidate_fires(
-    st: &AppState,
-    tenant: Uuid,
-    job_id: Uuid,
-    key: &str,
-    text: &str,
-) -> Option<bool> {
-    let (q, binding): (Option<Question>, Option<Binding>) = {
-        let mut tx = begin_scoped(&st.db, tenant, Some(job_id)).await.ok()?;
-        let q = sqlx::query_as(concat!(
-            "SELECT ",
-            crate::gate_question_columns!(),
-            " FROM gate_questions WHERE key = $1 AND point = 'request' AND enabled"
-        ))
-        .bind(key)
-        .fetch_optional(&mut *tx)
-        .await
-        .ok()?;
-        let binding = sqlx::query_as(
-            "SELECT p.id, p.base_url, p.secret_enc, p.secret_sealed, u.model
-               FROM llm_provider_uses u
-               JOIN llm_providers p ON p.tenant_id = u.tenant_id AND p.id = u.provider_id
-              WHERE u.\"use\" = 'gates' AND p.kind = 'laya' AND p.deleted_at IS NULL",
-        )
-        .fetch_optional(&mut *tx)
-        .await
-        .ok()?;
-        (q, binding)
-    };
-    let q = q?;
-    if q.input != "message" || !q.prechecked(text) {
-        return None;
-    }
-    let (provider, base_url, secret_enc, secret_sealed, model) = binding?;
-    let mut bearer = bearer_for(
-        st,
-        tenant,
-        provider,
-        secret_enc.as_deref(),
-        secret_sealed.as_deref(),
-    )
-    .await
-    .ok()?;
-    let http = netguard::check_and_pin(
-        &laya::systemone_url(&base_url),
-        st.cfg.source_fetch_allow_loopback,
-    )
-    .await
-    .ok()?
-    .1
-    .build()
-    .ok()?;
-    let model = model.unwrap_or_else(|| DEFAULT_LAYA_MODEL.to_string());
-    let mut questions = Map::new();
-    questions.insert(q.key.clone(), q.laya());
-    let mut answer = laya::systemone(
-        &http,
-        &base_url,
-        bearer.token(),
-        &model,
-        text,
-        questions.clone(),
-        LAYA_TIMEOUT,
-    )
-    .await;
-    // A refused minted licence: drop it, mint a new one and ask once more, exactly as the gate path does.
-    if matches!(answer, Err(laya::LayaError::Status(401))) && matches!(bearer, Bearer::Minted(_)) {
-        st.strata_tokens.forget(tenant, LAYA_APP);
-        bearer = mint_laya(st, tenant).await.ok().map(Bearer::Minted)?;
-        answer = laya::systemone(
-            &http,
-            &base_url,
-            bearer.token(),
-            &model,
-            text,
-            questions,
-            LAYA_TIMEOUT,
-        )
-        .await;
-    }
-    q.fires(answer.ok()?.get(&q.key)?)
 }
 
 /// The firing rules over laya's answers (every asked question must have a readable one, else the call failed) and

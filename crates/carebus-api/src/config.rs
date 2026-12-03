@@ -60,9 +60,6 @@ pub struct Config {
     /// Test-only: the api test-connection may reach 127.0.0.0/8 and ::1 (the in-process stub). No environment
     /// variable can set it; `from_lookup` always writes `false`.
     pub source_fetch_allow_loopback: bool,
-    /// `CAREBUS_QUALIFIER_FAQ_BYPASS=on` (default off): the platform qualifier may route a first-turn
-    /// general question to the job's sole question-only type through Laya, without the model.
-    pub qualifier_faq_bypass: bool,
     /// Licence gate 2 (`LICENSE_*`, crate::licence). Off by default.
     pub licence: crate::licence::LicenceConfig,
     /// Usage ledger + metering outbox (`METERING_*`, crate::metering). Off by default.
@@ -149,14 +146,6 @@ impl Config {
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let req = |k: &str| get(k).with_context(|| format!("{k} is not set"));
         let opt = |k: &str| get(k).filter(|v| !v.is_empty());
-        let on = |k: &str| {
-            get(k).is_some_and(|v| {
-                matches!(
-                    v.trim().to_ascii_lowercase().as_str(),
-                    "1" | "on" | "true" | "yes"
-                )
-            })
-        };
         let cors_origins = split_list(&get("CAREBUS_API_CORS_ORIGINS").unwrap_or_default());
         for o in &cors_origins {
             o.parse::<axum::http::HeaderValue>()
@@ -216,7 +205,6 @@ impl Config {
                 opt("PROVIDER_SECRET_KEY_CURRENT"),
             )?,
             source_fetch_allow_loopback: false,
-            qualifier_faq_bypass: on("CAREBUS_QUALIFIER_FAQ_BYPASS"),
             licence: crate::licence::LicenceConfig::from_lookup(&get)?,
             metering: crate::metering::MeteringConfig::from_lookup(&get)?,
             telegram: crate::telegram::TelegramConfig::from_lookup(&get)?,

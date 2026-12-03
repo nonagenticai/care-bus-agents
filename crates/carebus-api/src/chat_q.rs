@@ -153,11 +153,7 @@ impl TenantQualifiers {
 
 /// The qualifier for one turn in `tenant`: its `qualify` binding, else [`PlatformQualifier`].
 /// A bound provider whose token cannot be used is an error, never a silent fallback to another model.
-pub async fn qualifier_for(
-    st: &AppState,
-    tenant: Uuid,
-    job_id: Uuid,
-) -> ApiResult<Arc<AnyQualifier>> {
+pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQualifier>> {
     type Bound = (
         Uuid,
         String,
@@ -179,20 +175,7 @@ pub async fn qualifier_for(
     };
     let Some((provider, base_url, secret_enc, secret_sealed, version, model)) = row else {
         st.qualifiers.forget(tenant);
-        let base = st.platform.resolve(st).await?;
-        if !st.cfg.qualifier_faq_bypass {
-            return Ok(base);
-        }
-        // The pre-route is built per turn: it names this job, while the cached platform qualifier
-        // must stay tenant- and job-independent.
-        return Ok(Arc::new(AnyQualifier::Policy(Box::new(PolicyQualifier {
-            default: base,
-            faq: Arc::new(LayaFaqRoute {
-                st: st.clone(),
-                tenant,
-                job_id,
-            }),
-        }))));
+        return st.platform.resolve(st).await;
     };
     let from = BuiltFrom {
         provider,
@@ -234,96 +217,6 @@ pub async fn qualifier_for(
     Ok(q)
 }
 
-/// The gate question the platform qualifier's FAQ pre-route asks: a request-point `noul` question
-/// reading the customer's message, created for the job by an operator like its other questions.
-pub const FAQ_CANDIDATE_KEY: &str = "faq_candidate";
-
-/// The one request type a general-question bypass may pick: the job's only context space whose
-/// required fields are exactly `question`. Two such spaces are ambiguous and no bypass happens.
-fn faq_candidate_type(spaces: &SpaceCatalog) -> Option<String> {
-    let mut candidates = spaces
-        .spaces()
-        .iter()
-        .filter(|s| !s.required.is_empty() && s.required.iter().all(|field| field == "question"));
-    let first = candidates.next()?;
-    if candidates.next().is_some() {
-        return None;
-    }
-    Some(first.request_type.clone())
-}
-
-/// The Laya half of the pre-route, injectable so the decision is testable without HTTP.
-pub trait FaqRoute: Send + Sync + 'static {
-    fn fires<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool>;
-}
-
-/// The tenant's `gates` binding, asked the `faq_candidate` question for this job.
-struct LayaFaqRoute {
-    st: AppState,
-    tenant: Uuid,
-    job_id: Uuid,
-}
-
-impl FaqRoute for LayaFaqRoute {
-    fn fires<'a>(&'a self, text: &'a str) -> BoxFuture<'a, bool> {
-        Box::pin(async move {
-            crate::gates::faq_candidate_fires(
-                &self.st,
-                self.tenant,
-                self.job_id,
-                FAQ_CANDIDATE_KEY,
-                text,
-            )
-            .await
-            .unwrap_or(false)
-        })
-    }
-}
-
-/// The platform qualifier with the FAQ pre-route. Built per turn: the route names a job, and the
-/// cached platform qualifier is tenant-independent.
-pub struct PolicyQualifier {
-    default: Arc<AnyQualifier>,
-    faq: Arc<dyn FaqRoute>,
-}
-
-impl Qualifier for PolicyQualifier {
-    async fn extract(
-        &self,
-        text: &str,
-        draft: Option<&Draft>,
-        start: &StartData,
-        spaces: &SpaceCatalog,
-    ) -> Result<Extraction> {
-        self.extract_with(text, draft, start, spaces, None).await
-    }
-
-    async fn extract_with(
-        &self,
-        text: &str,
-        draft: Option<&Draft>,
-        start: &StartData,
-        spaces: &SpaceCatalog,
-        job_preamble: Option<&str>,
-    ) -> Result<Extraction> {
-        // Only a first turn can be a general question: a follow-up is supplying the slot the job
-        // asked for, and the model has to extract it.
-        if draft.is_none() {
-            if let Some(request_type) = faq_candidate_type(spaces) {
-                if self.faq.fires(text).await {
-                    return Ok(Extraction {
-                        request_type: Some(request_type),
-                        slots: Default::default(),
-                    });
-                }
-            }
-        }
-        self.default
-            .extract_with_boxed(text, draft, start, spaces, job_preamble)
-            .await
-    }
-}
-
 /// A side effect run by [`AnyQualifier::Then`] (test hook).
 pub type Hook = std::sync::Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
 
@@ -333,9 +226,6 @@ pub type PreambleLog = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<Strin
 pub enum AnyQualifier {
     Rules(RuleQualifier),
     Rig(Box<RigQualifier>),
-    /// The platform qualifier with the Laya FAQ pre-route: a first-turn general question is typed
-    /// without the model; everything else falls through to `default`.
-    Policy(Box<PolicyQualifier>),
     /// Test hook: rules after a delay, so a request can be cancelled mid-qualification.
     Slow(std::time::Duration),
     /// Test hook: the model is down; every extraction fails.
@@ -357,21 +247,6 @@ pub enum AnyQualifier {
         std::time::Duration,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ),
-}
-
-impl AnyQualifier {
-    /// Delegation with a boxed future. The `Qualifier` methods return opaque futures, so
-    /// `AnyQualifier -> PolicyQualifier -> AnyQualifier` is an opaque-type cycle without this break.
-    fn extract_with_boxed<'a>(
-        &'a self,
-        text: &'a str,
-        draft: Option<&'a Draft>,
-        start: &'a StartData,
-        spaces: &'a SpaceCatalog,
-        job_preamble: Option<&'a str>,
-    ) -> BoxFuture<'a, Result<Extraction>> {
-        Box::pin(self.extract_with(text, draft, start, spaces, job_preamble))
-    }
 }
 
 impl Qualifier for AnyQualifier {
@@ -400,10 +275,6 @@ impl Qualifier for AnyQualifier {
             }
             AnyQualifier::Rig(q) => {
                 q.extract_with(text, draft, start, spaces, job_preamble)
-                    .await
-            }
-            AnyQualifier::Policy(p) => {
-                p.extract_with(text, draft, start, spaces, job_preamble)
                     .await
             }
             AnyQualifier::Slow(d) => {
@@ -451,129 +322,5 @@ impl Qualifier for AnyQualifier {
                     .await
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    use carebus::domain::{RequestType, Slots};
-    use carebus::spaces::ContextSpace;
-
-    /// A `FaqRoute` whose answer is fixed and whose call count is observable.
-    struct Route(bool, AtomicUsize);
-
-    impl FaqRoute for Route {
-        fn fires<'a>(&'a self, _text: &'a str) -> BoxFuture<'a, bool> {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            Box::pin(async move { self.0 })
-        }
-    }
-
-    fn space(request_type: &str, required: &[&str]) -> ContextSpace {
-        ContextSpace {
-            key: format!("retail:test:{request_type}"),
-            area: "test".into(),
-            request_type: request_type.into(),
-            required: required.iter().map(|s| (*s).to_string()).collect(),
-            procedure: "p".into(),
-        }
-    }
-
-    fn policy(route: Arc<Route>) -> PolicyQualifier {
-        PolicyQualifier {
-            // Failing proves the bypass did not call the model: any fall-through is an error.
-            default: Arc::new(AnyQualifier::Failing),
-            faq: route,
-        }
-    }
-
-    #[tokio::test]
-    async fn the_bypass_types_a_general_first_turn_as_the_sole_question_only_space() {
-        let route = Arc::new(Route(true, AtomicUsize::new(0)));
-        let q = policy(route.clone());
-        let spaces = SpaceCatalog::new(vec![
-            space("faq", &["question"]),
-            space("ebook", &["email", "language"]),
-        ]);
-        let ex = q
-            .extract(
-                "how long does delivery take?",
-                None,
-                &StartData::default(),
-                &spaces,
-            )
-            .await
-            .expect("the bypass answers without the model");
-        assert_eq!(ex.request_type.as_deref(), Some("faq"));
-        assert_eq!(route.1.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn a_follow_up_is_never_bypassed() {
-        let route = Arc::new(Route(true, AtomicUsize::new(0)));
-        let q = policy(route.clone());
-        let spaces = SpaceCatalog::new(vec![space("faq", &["question"])]);
-        let draft = Draft {
-            request_type: RequestType::new("faq").unwrap(),
-            slots: Slots::default(),
-            utterance: "earlier".into(),
-            awaiting: Some("question".into()),
-        };
-        assert!(
-            q.extract(
-                "my email is a@example.test",
-                Some(&draft),
-                &StartData::default(),
-                &spaces
-            )
-            .await
-            .is_err()
-        );
-        assert_eq!(route.1.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn two_question_only_spaces_are_ambiguous_and_no_bypass_happens() {
-        let route = Arc::new(Route(true, AtomicUsize::new(0)));
-        let q = policy(route.clone());
-        let spaces = SpaceCatalog::new(vec![
-            space("faq", &["question"]),
-            space("general", &["question"]),
-        ]);
-        assert!(
-            q.extract("m", None, &StartData::default(), &spaces)
-                .await
-                .is_err()
-        );
-        assert_eq!(route.1.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn a_space_that_needs_more_than_the_question_is_not_a_bypass_target() {
-        let route = Arc::new(Route(true, AtomicUsize::new(0)));
-        let q = policy(route.clone());
-        let spaces = SpaceCatalog::new(vec![space("ebook", &["question", "email"])]);
-        assert!(
-            q.extract("m", None, &StartData::default(), &spaces)
-                .await
-                .is_err()
-        );
-        assert_eq!(route.1.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn a_route_that_does_not_fire_falls_through_to_the_default() {
-        let route = Arc::new(Route(false, AtomicUsize::new(0)));
-        let q = policy(route.clone());
-        let spaces = SpaceCatalog::new(vec![space("faq", &["question"])]);
-        assert!(
-            q.extract("m", None, &StartData::default(), &spaces)
-                .await
-                .is_err()
-        );
-        assert_eq!(route.1.load(Ordering::SeqCst), 1);
     }
 }
