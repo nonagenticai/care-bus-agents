@@ -20,13 +20,14 @@ use anyhow::{Context, Result};
 use futures_util::future::BoxFuture;
 use reqwest::header::{HeaderName, HeaderValue};
 use rmcp::ClientHandler;
-use rmcp::model::{CallToolRequestParams, CallToolResult};
 use rmcp::model::{
-    ClientConfig, ClientJsonRpcMessage, NumberOrString, ProgressNotificationParam, ProgressToken,
-    RequestParamsMeta,
+    CallToolRequest, CallToolRequestParams, CallToolResult, ClientConfig, ClientJsonRpcMessage,
+    ClientRequest, ProgressNotificationParam, ProgressToken, ServerResult,
 };
 use rmcp::service::ClientServiceExt;
-use rmcp::service::{NotificationContext, RoleClient, RunningService, ServiceError};
+use rmcp::service::{
+    NotificationContext, PeerRequestOptions, RoleClient, RunningService, ServiceError,
+};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::transport::common::client_side_sse::{BoxedSseResponse, ExponentialBackoff};
 use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
@@ -964,8 +965,15 @@ impl HttpMcp {
 
     /// [`Self::call_tool_for`], with `progress`: every `notifications/progress` message the
     /// server sends for this call (its `message` string) is delivered there while it runs. The
-    /// token is generated here and registered before the request is sent; the registration is
-    /// removed when the call ends, however it ends. `None` sends no `_meta.progressToken`.
+    /// registration is removed when the call ends, however it ends. `None` registers no sink
+    /// (the service still sends its token; the server's notifications are then dropped).
+    ///
+    /// The token is not the caller's to choose: rmcp's service stamps every outbound request
+    /// with its own `_meta.progressToken` (a per-session counter) when the request is sent, and
+    /// the server echoes THAT token. The sink is therefore registered under the handle's token;
+    /// keying it by a locally invented token (the shape until 2026-12-03) never matched and
+    /// every notification was dropped — a live website turn then showed one delta and no
+    /// `replace` (care-bus-agents#102's stream was inert).
     pub async fn call_tool_for_with_progress(
         &self,
         tenant: Uuid,
@@ -979,22 +987,41 @@ impl HttpMcp {
         if let Value::Object(m) = arguments {
             params = params.with_arguments(m);
         }
+        let request = ClientRequest::CallToolRequest(CallToolRequest::new(params));
+        let handle = match svc
+            .peer()
+            .send_cancellable_request(request, PeerRequestOptions::no_options())
+            .await
+        {
+            Ok(handle) => handle,
+            Err(e) => {
+                return Err(self
+                    .fail(tenant, generation, &auth, &e, &format!("call {name}"))
+                    .await);
+            }
+        };
         let mut guard = None;
         if let Some(progress) = progress {
-            let token = ProgressToken(NumberOrString::String(
-                format!("carebus-{}", Uuid::new_v4()).into(),
-            ));
+            let token = handle.progress_token.clone();
             if let Ok(mut sinks) = self.sinks.lock() {
                 sinks.insert(token.clone(), progress);
             }
-            params.set_progress_token(token.clone());
             guard = Some(ProgressGuard {
                 sinks: Arc::clone(&self.sinks),
                 token,
             });
         }
-        let out = match svc.peer().call_tool(params).await {
-            Ok(res) => tool_result_to_value(res),
+        let out = match handle.await_response().await {
+            Ok(ServerResult::CallToolResult(res)) => tool_result_to_value(res),
+            Ok(_) => Err(self
+                .fail(
+                    tenant,
+                    generation,
+                    &auth,
+                    &ServiceError::UnexpectedResponse,
+                    &format!("call {name}"),
+                )
+                .await),
             Err(e) => Err(self
                 .fail(tenant, generation, &auth, &e, &format!("call {name}"))
                 .await),
