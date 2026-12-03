@@ -395,6 +395,10 @@ pub async fn apply_reply(
         "/close" => (catalog.handover_close.to_string(), true),
         _ => (text.to_string(), false),
     };
+    // `/close` finishes the conversation: the note promises it, so the topic is actually deleted
+    // (and the mapping dropped, so a later update for that thread resolves to nothing). `/auto`
+    // releases the lock but leaves the topic for the record.
+    let close = command == "/close";
     chat::append_and_publish(&bus, &ChatEvent::new(conv, "human", &say, None))
         .await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!(e)))?;
@@ -418,6 +422,29 @@ pub async fn apply_reply(
             .del(conv_topic_key(&bus, conv))
             .await
             .unwrap_or_default();
+        if close {
+            match telegram(
+                s,
+                cfg,
+                "deleteForumTopic",
+                json!({"chat_id": i.chat_id, "message_thread_id": i.thread_id}),
+            )
+            .await
+            {
+                Ok(_) => {
+                    let _: i64 = admin
+                        .del(topic_key(&s.bus, i.chat_id, i.thread_id))
+                        .await
+                        .unwrap_or_default();
+                }
+                // The topic may already be gone (a redelivered /close); the mapping then keeps
+                // only its TTL. Never fail the reply: the visitor's farewell already went out.
+                Err(_) => tracing::warn!(
+                    thread = i.thread_id,
+                    "handover: deleting the closed topic failed; the mapping expires on its TTL"
+                ),
+            }
+        }
     } else {
         let _: i64 = admin
             .expire(chat::lock_key(&bus, conv), HUMAN_LOCK_SECS as i64)
