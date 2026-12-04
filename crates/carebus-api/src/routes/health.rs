@@ -16,5 +16,9 @@ async fn health(State(s): State<AppState>) -> Json<Value> {
         .fetch_one(&s.db)
         .await
         .is_ok();
-    Json(json!({"redis": if redis_ok {"ok"} else {"down"}, "db": if db_ok {"ok"} else {"down"}}))
+    // Anonymous endpoint: report the verdict only. The individual
+    // redis/db states are internal topology (pentest hardening wave 3,
+    // 2026-12-04). HTTP 200 is preserved on both paths: a dependency probe
+    // must not evict the pod.
+    Json(json!({"status": if redis_ok && db_ok { "ok" } else { "degraded" }}))
 }

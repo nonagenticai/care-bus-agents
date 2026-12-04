@@ -2,12 +2,13 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 
 #[tokio::test]
-async fn health_reports_redis_and_db_without_auth() {
+async fn health_reports_status_only_without_auth() {
     let e = crate::common::env("health").await;
     let (status, body) = crate::common::send(&e.app, crate::common::get("/health", None)).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["redis"], "ok");
-    assert_eq!(body["db"], "ok");
+    // Anonymous endpoint: the verdict only — the per-dependency states are
+    // internal topology (wave 3 minimization, 2026-12-04).
+    assert_eq!(body, serde_json::json!({"status": "ok"}));
 }
 
 #[tokio::test]
