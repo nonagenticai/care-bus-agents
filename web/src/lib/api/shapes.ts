@@ -306,8 +306,8 @@ const CONTEXT_SPACE = k<T.ContextSpace>()({
 const CONTEXT_SPACE_STREAMS = { customer: true, worker_results: true, worker: true } as const;
 export const FIXTURES: Record<string, Spec> = {
 	health: {
-		keys: k<T.Health>()({ redis: true, db: true }),
-		values: { redis: ['ok', 'down'], db: ['ok', 'down'] },
+		keys: k<T.Health>()({ status: true }),
+		values: { status: ['ok', 'degraded'] },
 	},
 	overview: {
 		keys: k<T.Overview>()({ today: true, week_ago: true, health: true, attention: true }),

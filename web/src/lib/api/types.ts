@@ -12,8 +12,7 @@ export type Paged<T> = { items: T[]; next: string | null };
 
 // GET /health (no auth)
 export interface Health {
-	redis: 'ok' | 'down';
-	db: 'ok' | 'down';
+	status: 'ok' | 'degraded';
 }
 // routes::tenancy::me (GET /api/me). `tenant` is the caller's home tenant (null when unprovisioned or for a
 // super_admin without one); `active_tenant` is the tenant a request with the same X-Active-Tenant-Id would act in.
