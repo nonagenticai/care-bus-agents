@@ -145,7 +145,7 @@ fn picker(language: &str) -> Vec<Value> {
         "createSurface": {
             "surfaceId": SURFACE_ID,
             "catalogId": BASIC_CATALOG,
-            "metadata": {"locale": language, "direction": direction(language)},
+            "metadata": {"extensions": {"nonagentic.ai/ui": {"locale": language, "direction": direction(language)}}},
             "components": components,
         },
     })]
@@ -206,7 +206,7 @@ fn email_form(code: &str, language: &str) -> Vec<Value> {
             "createSurface": {
                 "surfaceId": SURFACE_ID,
                 "catalogId": BASIC_CATALOG,
-                "metadata": {"locale": language, "direction": direction(language)},
+                "metadata": {"extensions": {"nonagentic.ai/ui": {"locale": language, "direction": direction(language)}}},
                 "components": components,
             },
         }),
@@ -396,8 +396,14 @@ mod tests {
         }
         let create = messages[0]["createSurface"].as_object().unwrap();
         assert_eq!(create["catalogId"], BASIC_CATALOG);
-        assert_eq!(create["metadata"]["locale"], "en");
-        assert_eq!(create["metadata"]["direction"], "ltr");
+        assert_eq!(
+            create["metadata"]["extensions"]["nonagentic.ai/ui"]["locale"],
+            "en"
+        );
+        assert_eq!(
+            create["metadata"]["extensions"]["nonagentic.ai/ui"]["direction"],
+            "ltr"
+        );
     }
 
     #[test]
@@ -408,7 +414,10 @@ mod tests {
         assert!(validate(&messages).is_ok());
         let create = messages[0]["createSurface"].as_object().unwrap();
         assert_eq!(create["surfaceId"], SURFACE_ID);
-        assert_eq!(create["metadata"]["direction"], "ltr");
+        assert_eq!(
+            create["metadata"]["extensions"]["nonagentic.ai/ui"]["direction"],
+            "ltr"
+        );
         let comps = components(&messages[0]);
         let field = comps
             .iter()
@@ -480,7 +489,10 @@ mod tests {
     #[test]
     fn arabic_is_right_to_left() {
         let messages = for_ask(&asking(&[], "language"), &spaces(), "ar").expect("picker");
-        assert_eq!(messages[0]["createSurface"]["metadata"]["direction"], "rtl");
+        assert_eq!(
+            messages[0]["createSurface"]["metadata"]["extensions"]["nonagentic.ai/ui"]["direction"],
+            "rtl"
+        );
     }
 
     #[test]
