@@ -231,7 +231,7 @@ fn validate(messages: &[Value]) -> Result<(), String> {
             return Err(format!("message {i} is not A2UI 1.0"));
         }
         let kinds = ["createSurface", "updateComponents", "updateDataModel"]
-            .iter()
+            .into_iter()
             .filter(|k| msg.contains_key(*k))
             .count();
         if kinds != 1 {
