@@ -406,14 +406,18 @@ fn unwrap_nested_slots(slots: &mut Slots) {
     slots.set("title", "");
 }
 
-/// The first edition code that appears as a whole word in `text` (`Nederlands edition (nl)` → `nl`).
+/// The first edition that appears as a whole word in `text`: its code (`nl`) or its English name
+/// (`Dutch`). `Nederlands edition (nl)` → `nl`; `English please` → `en`.
 fn language_code(text: &str) -> Option<&'static str> {
-    let codes = crate::language::codes();
     text.split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|word| !word.is_empty())
         .find_map(|word| {
             let word = word.to_ascii_lowercase();
-            codes.iter().copied().find(|code| *code == word.as_str())
+            crate::language::LANGUAGES
+                .iter()
+                .copied()
+                .find(|(code, name)| *code == word.as_str() || name.to_ascii_lowercase() == word)
+                .map(|(code, _)| code)
         })
 }
 
