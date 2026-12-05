@@ -46,22 +46,19 @@ fn direction(language: &str) -> &'static str {
 
 /// The surface for the question the agent is about to ask, or `None` when this turn gets none.
 ///
-/// Order is language first (the edition picker), then email. If the agent's own question order
-/// differs, the card still leads with the edition — the fields are required either way, and the
-/// picker is the only way to choose one.
+/// The card follows the field the agent actually asked for (`draft.awaiting`), never a fixed
+/// order: the live `website:ebook` space requires `["email", "language"]`, so its first question
+/// is the email and its card must be the form, not the picker.
 pub fn for_ask(draft: &Draft, spaces: &SpaceCatalog, language: &str) -> Option<Vec<Value>> {
     if draft.request_type.as_str() != "ebook" {
         return None;
     }
     // Only request types this job still knows; a removed space gets no UI.
     spaces.space_of(&draft.request_type)?;
-    let messages = if draft.slots.get("language").is_none() {
-        picker(language)
-    } else if draft.slots.get("email").is_none() {
-        let code = draft.slots.get("language").unwrap_or("en");
-        email_form(code)
-    } else {
-        return None;
+    let messages = match draft.awaiting.as_deref() {
+        Some("language") => picker(language),
+        Some("email") => email_form(draft.slots.get("language").unwrap_or("")),
+        _ => return None,
     };
     finish(messages)
 }
@@ -154,11 +151,21 @@ fn picker(language: &str) -> Vec<Value> {
     })]
 }
 
+/// `code` is the edition already chosen, or empty when the email is the first question.
 fn email_form(code: &str) -> Vec<Value> {
-    let components = vec![
+    let action = if code.is_empty() {
+        json!({"event": {"name": "send_ebook", "context": {
+            "email": {"@path": "/email"},
+        }}})
+    } else {
+        json!({"event": {"name": "send_ebook", "context": {
+            "language": code,
+            "email": {"@path": "/email"},
+        }}})
+    };
+    let mut children = Vec::new();
+    let mut components = vec![
         json!({"id": "root", "component": "Card", "child": "col"}),
-        json!({"id": "col", "component": "Column", "children": ["chosen", "prompt", "email", "send"]}),
-        json!({"id": "chosen", "component": "Text", "text": format!("{} edition", native_name(code)), "variant": "body"}),
         json!({"id": "prompt", "component": "Text", "text": "Where should we email it?"}),
         json!({
             "id": "email",
@@ -172,13 +179,25 @@ fn email_form(code: &str) -> Vec<Value> {
             "component": "Button",
             "variant": "primary",
             "child": "send-label",
-            "action": {"event": {"name": "send_ebook", "context": {
-                "language": code,
-                "email": {"@path": "/email"},
-            }}},
+            "action": action,
         }),
         json!({"id": "send-label", "component": "Text", "text": "Send my copy"}),
     ];
+    if !code.is_empty() {
+        children.push(Value::from("chosen"));
+        components.push(json!({
+            "id": "chosen",
+            "component": "Text",
+            "text": format!("{} edition", native_name(code)),
+            "variant": "body",
+        }));
+    }
+    children.extend([
+        Value::from("prompt"),
+        Value::from("email"),
+        Value::from("send"),
+    ]);
+    components.push(json!({"id": "col", "component": "Column", "children": children}));
     vec![
         json!({
             "version": "1.0",
@@ -313,6 +332,13 @@ mod tests {
         }
     }
 
+    /// The draft as `Interaction::handle` leaves it on an Ask turn.
+    fn asking(slots: &[(&str, &str)], field: &str) -> Draft {
+        let mut d = draft(slots);
+        d.awaiting = Some(field.into());
+        d
+    }
+
     fn resolution(status: &str, link: &str) -> Resolution {
         let facts = json!({"ebook": {
             "status": status,
@@ -344,7 +370,7 @@ mod tests {
 
     #[test]
     fn the_picker_lists_every_edition_with_an_action() {
-        let messages = for_ask(&draft(&[]), &spaces(), "en").expect("picker");
+        let messages = for_ask(&asking(&[], "language"), &spaces(), "en").expect("picker");
         assert_eq!(messages.len(), 1);
         assert!(validate(&messages).is_ok());
         let comps = components(&messages[0]);
@@ -369,7 +395,8 @@ mod tests {
 
     #[test]
     fn the_email_form_updates_the_same_surface_and_binds_the_field() {
-        let messages = for_ask(&draft(&[("language", "nl")]), &spaces(), "en").expect("form");
+        let messages =
+            for_ask(&asking(&[("language", "nl")], "email"), &spaces(), "en").expect("form");
         assert_eq!(messages.len(), 2);
         assert!(validate(&messages).is_ok());
         let update = messages[0]["updateComponents"].as_object().unwrap();
@@ -444,8 +471,31 @@ mod tests {
 
     #[test]
     fn arabic_is_right_to_left() {
-        let messages = for_ask(&draft(&[]), &spaces(), "ar").expect("picker");
+        let messages = for_ask(&asking(&[], "language"), &spaces(), "ar").expect("picker");
         assert_eq!(messages[0]["createSurface"]["metadata"]["direction"], "rtl");
+    }
+
+    #[test]
+    fn the_live_email_first_question_gets_the_email_form() {
+        // The live space requires ["email", "language"], so this is the sequence the demo sees.
+        let messages = for_ask(&asking(&[], "email"), &spaces(), "en").expect("form");
+        let comps = components(&messages[0]);
+        assert!(
+            comps
+                .iter()
+                .any(|c| c.get("component").and_then(Value::as_str) == Some("TextField"))
+        );
+        assert!(
+            !comps
+                .iter()
+                .any(|c| c.get("id").and_then(Value::as_str) == Some("chosen"))
+        );
+        let send = comps
+            .iter()
+            .find(|c| c.get("id").and_then(Value::as_str) == Some("send"))
+            .expect("send button");
+        assert_eq!(send["action"]["event"]["name"], "send_ebook");
+        assert!(send["action"]["event"]["context"].get("language").is_none());
     }
 
     #[test]
