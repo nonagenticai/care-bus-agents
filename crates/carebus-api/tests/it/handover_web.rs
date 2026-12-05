@@ -466,3 +466,56 @@ async fn the_events_route_carries_the_agents_a2ui_messages() {
         .expect("the event we appended");
     assert_eq!(event["ui"], json!(ui));
 }
+
+/// An action is a visitor message in human-handover mode too: it must reach the operator's topic
+/// and the replayable log with the middleware's synthesized text, and no turn may run.
+#[tokio::test]
+async fn an_a2ui_action_while_handed_over_reaches_the_topic_and_the_log() {
+    let (e, seen) = env_with_bot("handover_action").await;
+    let (key, secret) = register(&e).await;
+    let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
+    open_handover(&e, &id).await;
+    let before = seen.lock().unwrap().len();
+
+    let uri = format!("/api/channel/webchat/{key}/messages");
+    let (s, body) = crate::common::send(
+        &e.app,
+        request(
+            "POST",
+            &uri,
+            Some(&secret),
+            Some(json!({
+                "session_key": "s1",
+                "action": {
+                    "surfaceId": "common-practice",
+                    "name": "select_edition",
+                    "context": {"edition": "de"},
+                },
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{body}");
+    assert_eq!(body["conversation_id"], json!(id));
+
+    let prefix = "A2UI user action:\n";
+    let calls = seen.lock().unwrap().clone();
+    assert!(
+        calls[before..].iter().any(|c| {
+            c["message_thread_id"] == json!(THREAD)
+                && c["text"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with(prefix) && t.contains("\"select_edition\""))
+        }),
+        "the action turn must reach the operator's topic: {calls:?}"
+    );
+
+    let listed = events(&e, &key, &secret, &id).await;
+    assert!(
+        listed.iter().any(|ev| {
+            ev["role"] == "customer" && ev["text"].as_str().is_some_and(|t| t.starts_with(prefix))
+        }),
+        "the action turn is replayed as the customer message: {listed:?}"
+    );
+}
