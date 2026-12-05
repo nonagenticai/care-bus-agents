@@ -650,12 +650,12 @@ async fn relay_reply_routes_to_the_linked_conversation_only() {
         .await
         .unwrap();
     assert!(
-        carebus::chat::relay_reply(bus, "CASE-X", "Your return is approved")
+        carebus::chat::relay_reply(bus, "CASE-X", "Your return is approved", None)
             .await
             .unwrap()
     );
     assert!(
-        !carebus::chat::relay_reply(bus, "CASE-REPL", "hi")
+        !carebus::chat::relay_reply(bus, "CASE-REPL", "hi", None)
             .await
             .unwrap()
     );
@@ -681,7 +681,7 @@ async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
         .await
         .unwrap();
     assert!(
-        carebus::chat::deliver_reply(&bus, "CASE-D", "Your parcel arrives tomorrow")
+        carebus::chat::deliver_reply(&bus, "CASE-D", "Your parcel arrives tomorrow", None)
             .await
             .unwrap()
     );
@@ -695,7 +695,7 @@ async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
     assert!(log[0].contains("Your parcel arrives tomorrow"));
     let t0 = std::time::Instant::now();
     assert!(
-        !carebus::chat::deliver_reply(&bus, "CASE-REPL", "x")
+        !carebus::chat::deliver_reply(&bus, "CASE-REPL", "x", None)
             .await
             .unwrap()
     );

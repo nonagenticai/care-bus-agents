@@ -5,7 +5,9 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use carebus::chat::{Mode, deliver_reply, mode_from};
-use carebus::interaction::{Interaction, Qualifier, RigQualifier, RuleQualifier, Turn};
+use carebus::interaction::{
+    ComposedReply, Interaction, Qualifier, RigQualifier, RuleQualifier, Turn,
+};
 use carebus::spaces::{EnvSpaces, REFRESH, SpaceSource, run_with_catalog};
 use carebus::supervisor::run_per_scope;
 use carebus::{Bus, Scope};
@@ -115,17 +117,19 @@ fn repl_scope(args: &[String]) -> anyhow::Result<Scope> {
 }
 
 /// Relay each composed reply to the web conversation linked to its case (REPL cases have none).
-fn relay(bus: Bus, repl: bool) -> impl Fn(String, String) + Send + Sync + 'static {
-    move |case: String, text: String| {
+fn relay(bus: Bus, repl: bool) -> impl Fn(ComposedReply) + Send + Sync + 'static {
+    move |r: ComposedReply| {
         if repl {
-            println!("\nagent ({case}): {text}\n> ");
+            println!("\nagent ({}): {}\n> ", r.case_id, r.text);
         }
         let bus = bus.clone();
         tokio::spawn(async move {
-            match deliver_reply(&bus, &case, &text).await {
+            match deliver_reply(&bus, &r.case_id, &r.text, r.ui).await {
                 Ok(true) => {}
-                Ok(false) => tracing::debug!(case, "no web conversation for this case"),
-                Err(e) => tracing::error!(case, "relaying reply failed: {e:#}"),
+                Ok(false) => {
+                    tracing::debug!(case = %r.case_id, "no web conversation for this case")
+                }
+                Err(e) => tracing::error!(case = %r.case_id, "relaying reply failed: {e:#}"),
             }
         });
     }

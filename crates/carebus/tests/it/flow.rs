@@ -250,8 +250,8 @@ async fn resolution_comes_back_on_the_departments_customer_bus_and_reaches_the_c
     let replies = agent.clone();
     let task = tokio::spawn(async move {
         replies
-            .run_replies("i-1", move |case, text| {
-                let _ = tx.send((case, text));
+            .run_replies("i-1", move |reply| {
+                let _ = tx.send((reply.case_id, reply.text));
             })
             .await
             .unwrap()
@@ -295,8 +295,8 @@ async fn faq_answer_reaches_the_customer() {
     let replies = agent.clone();
     let task = tokio::spawn(async move {
         replies
-            .run_replies("i-1", move |case, text| {
-                let _ = tx.send((case, text));
+            .run_replies("i-1", move |reply| {
+                let _ = tx.send((reply.case_id, reply.text));
             })
             .await
             .unwrap()

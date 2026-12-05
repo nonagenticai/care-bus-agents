@@ -3,6 +3,7 @@
 use anyhow::Result;
 use redis::AsyncCommands;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::Bus;
 
@@ -49,6 +50,10 @@ pub struct ChatEvent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case_id: Option<String>,
+    /// The A2UI 1.0 messages this reply carries, when the agent rendered a surface. Absent on
+    /// every event written before this field existed and on every turn without UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui: Option<Vec<Value>>,
     pub at_ms: u64,
 }
 
@@ -63,8 +68,15 @@ impl ChatEvent {
             role: role.into(),
             text: text.into(),
             case_id,
+            ui: None,
             at_ms,
         }
+    }
+
+    /// Attach the A2UI messages this reply carries (or clear them with `None`).
+    pub fn with_ui(mut self, ui: Option<Vec<Value>>) -> Self {
+        self.ui = ui;
+        self
     }
 }
 
@@ -185,12 +197,17 @@ pub async fn stranded_inboxes(bus: &Bus, limit: usize) -> Result<Vec<String>> {
 }
 
 /// Called by the interaction bin for every composed reply. Cases from the REPL have no conversation.
-pub async fn relay_reply(bus: &Bus, case_id: &str, text: &str) -> Result<bool> {
+pub async fn relay_reply(
+    bus: &Bus,
+    case_id: &str,
+    text: &str,
+    ui: Option<Vec<Value>>,
+) -> Result<bool> {
     let conv: Option<String> = bus.conn().get(case_conv_key(bus, case_id)).await?;
     let Some(conv) = conv else { return Ok(false) };
     append_and_publish(
         bus,
-        &ChatEvent::new(&conv, "agent", text, Some(case_id.into())),
+        &ChatEvent::new(&conv, "agent", text, Some(case_id.into())).with_ui(ui),
     )
     .await?;
     Ok(true)
@@ -264,9 +281,14 @@ pub fn mode_from(args: &[String], daemon_env: Option<&str>) -> Mode {
 /// Deliver one composed reply to the conversation linked to `case_id`. The link is written right after
 /// the case is published, so retry for up to 2 s before giving up.
 /// Returns false for cases that have no conversation (REPL cases).
-pub async fn deliver_reply(bus: &Bus, case_id: &str, text: &str) -> Result<bool> {
+pub async fn deliver_reply(
+    bus: &Bus,
+    case_id: &str,
+    text: &str,
+    ui: Option<Vec<Value>>,
+) -> Result<bool> {
     for _ in 0..10 {
-        if relay_reply(bus, case_id, text).await? {
+        if relay_reply(bus, case_id, text, ui.clone()).await? {
             return Ok(true);
         }
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -299,5 +321,24 @@ mod tests {
         for off in ["0", "false", "No", "", "maybe"] {
             assert_eq!(mode_from(&a, Some(off)), Mode::Repl, "{off}");
         }
+    }
+
+    #[test]
+    fn a_chat_event_carries_ui_only_when_it_has_one() {
+        let plain = serde_json::to_string(&ChatEvent::new("conv", "agent", "hi", None)).unwrap();
+        assert!(!plain.contains("\"ui\""), "{plain}");
+
+        // Rows written before the field existed still parse.
+        let old: ChatEvent =
+            serde_json::from_str(r#"{"conversation_id":"c","role":"agent","text":"hi","at_ms":1}"#)
+                .unwrap();
+        assert_eq!(old.ui, None);
+
+        let with_ui = ChatEvent::new("conv", "agent", "hi", None).with_ui(Some(vec![
+            serde_json::json!({"version": "1.0", "deleteSurface": {"surfaceId": "s"}}),
+        ]));
+        let round: ChatEvent =
+            serde_json::from_str(&serde_json::to_string(&with_ui).unwrap()).unwrap();
+        assert_eq!(round, with_ui);
     }
 }

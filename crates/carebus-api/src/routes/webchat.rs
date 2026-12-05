@@ -449,13 +449,20 @@ async fn events(
     let mut events = Vec::with_capacity(raw.len());
     for (i, raw) in raw.iter().enumerate() {
         match serde_json::from_str::<ChatEvent>(raw) {
-            Ok(ev) => events.push(json!({
-                "seq": after + i,
-                "role": ev.role,
-                "text": ev.text,
-                "case_id": ev.case_id,
-                "at_ms": ev.at_ms,
-            })),
+            Ok(ev) => {
+                let mut event = json!({
+                    "seq": after + i,
+                    "role": ev.role,
+                    "text": ev.text,
+                    "case_id": ev.case_id,
+                    "at_ms": ev.at_ms,
+                });
+                // The A2UI messages this agent event carries, when the agent rendered a surface.
+                if let Some(ui) = ev.ui {
+                    event["ui"] = Value::Array(ui);
+                }
+                events.push(event);
+            }
             Err(e) => tracing::warn!(error = %e, "skipping an unreadable chat event"),
         }
     }
