@@ -382,6 +382,61 @@ fn fill_question(required: &[String], slots: &mut Slots, text: &str) {
     }
 }
 
+/// Recover a model qualifier's nested wrapper. The platform's Qwen tool parser occasionally returns
+/// `{"title":"Extraction","fields":"{\"email\":…,\"language\":\"nl\"}"}` instead of the flat slot map —
+/// the same nested-object-as-JSON-string behaviour the flattened `Extraction` schema warns about. Scalar
+/// members of `fields` are recovered as slots; a flat extraction is untouched and the wrapper keys are
+/// removed so they can never look like slots.
+fn unwrap_nested_slots(slots: &mut Slots) {
+    let Some(raw) = slots.get("fields") else {
+        return;
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+        return;
+    };
+    for (name, value) in map {
+        match value {
+            Value::String(s) => slots.set(name, s),
+            Value::Number(n) => slots.set(name, n.to_string()),
+            Value::Bool(b) => slots.set(name, b.to_string()),
+            _ => {}
+        }
+    }
+    slots.set("fields", "");
+    slots.set("title", "");
+}
+
+/// The first edition code that appears as a whole word in `text` (`Nederlands edition (nl)` → `nl`).
+fn language_code(text: &str) -> Option<&'static str> {
+    let codes = crate::language::codes();
+    text.split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .find_map(|word| {
+            let word = word.to_ascii_lowercase();
+            codes.iter().copied().find(|code| *code == word.as_str())
+        })
+}
+
+/// A direct answer to the question the agent just asked is that field's value, even when the model's
+/// extraction omits it. Mirrors [`RuleQualifier`]'s custom-space branch and never overwrites an extracted
+/// value; a question back ("what?") is left for the qualifier. The `language` field takes the edition
+/// code from the answer (the ebook tool rejects a name), falling back to the text only when no code is
+/// present.
+fn echo_awaited(draft: &mut Draft, text: &str) {
+    let Some(field) = draft.awaiting.clone() else {
+        return;
+    };
+    let answer = text.trim();
+    if answer.is_empty() || answer.ends_with('?') || draft.slots.get(&field).is_some() {
+        return;
+    }
+    let value = match field.as_str() {
+        "language" => language_code(answer).unwrap_or(answer),
+        _ => answer,
+    };
+    draft.slots.set(field, value);
+}
+
 const PREAMBLE: &str = "You are the intake step of a customer-care desk. From the customer's latest \
 message, the draft request so far and the customer's recent records, extract the request type (one of \
 `request_types`) and any of its `fields` the message provides, each under its field name. Use order ids \
@@ -737,7 +792,7 @@ impl<Q: Qualifier> Interaction<Q> {
     pub async fn handle(&self, draft: &mut Option<Draft>, text: &str) -> Result<Turn> {
         // Once per turn: every fixed string this turn composes reads in the job's language.
         let language = self.language.language(self.bus.scope().cloned()).await;
-        let ex = self
+        let mut ex = self
             .qualifier
             .extract_with(
                 text,
@@ -747,6 +802,7 @@ impl<Q: Qualifier> Interaction<Q> {
                 self.job_preamble.as_deref(),
             )
             .await?;
+        unwrap_nested_slots(&mut ex.slots);
         // Only a request type of this job's context spaces counts; anything else is no request type.
         let named: Option<RequestType> = ex
             .request_type
@@ -782,6 +838,7 @@ impl<Q: Qualifier> Interaction<Q> {
                     answer = Some(Turn::Unclear(self.unclear_in(&language)));
                 }
                 Some(space) => {
+                    echo_awaited(d, text);
                     fill_question(&space.required, &mut d.slots, text);
                     if let Some(first) = d.slots.missing(&space.required).first() {
                         d.awaiting = Some((*first).to_string());
@@ -2055,5 +2112,52 @@ mod tests {
 
         let faq = completed("faq", serde_json::json!({"faq": {"answer": "hi"}}));
         assert!(ui_for(&faq, false, "en").is_none());
+    }
+
+    #[test]
+    fn a_wrapped_extraction_is_unwrapped_and_the_wrapper_is_removed() {
+        let mut slots = Slots::of(&[("title", "Extraction")]);
+        slots.set(
+            "fields",
+            r#"{"email":"reader@example.com","language":"nl"}"#,
+        );
+        unwrap_nested_slots(&mut slots);
+        assert_eq!(slots.get("email"), Some("reader@example.com"));
+        assert_eq!(slots.get("language"), Some("nl"));
+        assert_eq!(slots.get("fields"), None);
+        assert_eq!(slots.get("title"), None);
+
+        let mut flat = Slots::of(&[("language", "nl")]);
+        unwrap_nested_slots(&mut flat);
+        assert_eq!(flat.get("language"), Some("nl"));
+    }
+
+    #[test]
+    fn the_answer_to_the_asked_question_fills_the_field() {
+        let draft = |slots: Slots, awaiting: Option<&str>| Draft {
+            request_type: RequestType::new("ebook").unwrap(),
+            slots,
+            utterance: String::new(),
+            awaiting: awaiting.map(String::from),
+        };
+
+        let mut d = draft(Slots::default(), Some("language"));
+        echo_awaited(&mut d, "Nederlands edition (nl)");
+        assert_eq!(d.slots.get("language"), Some("nl"));
+
+        // An extracted value wins; a question back is not an answer; no question means no echo.
+        let mut extracted = draft(Slots::of(&[("language", "de")]), Some("language"));
+        echo_awaited(&mut extracted, "nl");
+        assert_eq!(extracted.slots.get("language"), Some("de"));
+        let mut question = draft(Slots::default(), Some("language"));
+        echo_awaited(&mut question, "which ones are free?");
+        assert_eq!(question.slots.get("language"), None);
+        let mut idle = draft(Slots::default(), None);
+        echo_awaited(&mut idle, "nl");
+        assert!(idle.slots.is_empty());
+
+        assert_eq!(language_code("Nederlands edition (nl)"), Some("nl"));
+        assert_eq!(language_code("English please"), Some("en"));
+        assert_eq!(language_code("Klingon"), None);
     }
 }
