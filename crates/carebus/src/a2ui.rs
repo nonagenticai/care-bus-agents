@@ -275,10 +275,10 @@ fn validate(messages: &[Value]) -> Result<(), String> {
         }
         for component in components {
             let c = component.as_object().expect("checked above");
-            if let Some(child) = c.get("child").and_then(Value::as_str) {
-                if !ids.contains(child) {
-                    return Err(format!("message {i} references missing child {child:?}"));
-                }
+            if let Some(child) = c.get("child").and_then(Value::as_str)
+                && !ids.contains(child)
+            {
+                return Err(format!("message {i} references missing child {child:?}"));
             }
             if let Some(children) = c.get("children").and_then(Value::as_array) {
                 for child in children {
