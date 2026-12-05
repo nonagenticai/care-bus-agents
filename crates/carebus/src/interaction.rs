@@ -643,6 +643,22 @@ pub enum Turn {
     Gated(String),
 }
 
+/// One composed reply, with the optional A2UI surface the agent emits beside its text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComposedReply {
+    pub case_id: String,
+    pub text: String,
+    pub ui: Option<Vec<Value>>,
+}
+
+/// The surface a composed reply carries: none when the response gate stopped it.
+fn ui_for(res: &Resolution, stopped: bool, language: &str) -> Option<Vec<Value>> {
+    if stopped {
+        return None;
+    }
+    crate::a2ui::for_resolution(res, language)
+}
+
 pub struct Interaction<Q: Qualifier> {
     bus: Bus,
     qualifier: Q,
@@ -898,7 +914,7 @@ impl<Q: Qualifier> Interaction<Q> {
     /// Consume resolutions and hand each composed reply to `reply` once per case.
     pub async fn run_replies<F>(self: Arc<Self>, consumer: &str, reply: F) -> Result<()>
     where
-        F: Fn(String, String) + Send + Sync + 'static,
+        F: Fn(ComposedReply) + Send + Sync + 'static,
     {
         let reply = Arc::new(reply);
         let me = self.clone();
@@ -921,8 +937,10 @@ impl<Q: Qualifier> Interaction<Q> {
                             return Ok(());
                         }
                         let res: Resolution = env.payload_as()?;
+                        let language = me.language.language(me.bus.scope().cloned()).await;
                         // Gated before the reply is claimed, so a redelivery reuses the stored verdict.
-                        let text = me.gated_reply(&res).await?;
+                        let (text, stopped) = me.gated_reply(&res, &language).await?;
+                        let ui = ui_for(&res, stopped, &language);
                         let first = me
                             .bus
                             .conn()
@@ -932,7 +950,11 @@ impl<Q: Qualifier> Interaction<Q> {
                             )
                             .await?;
                         if first {
-                            reply(res.case_id.clone(), text);
+                            reply(ComposedReply {
+                                case_id: res.case_id.clone(),
+                                text,
+                                ui,
+                            });
                         }
                         Ok(())
                     }
@@ -947,11 +969,10 @@ impl<Q: Qualifier> Interaction<Q> {
     /// closed. The first verdict carebus-api returns per case is stored (`gate:{case}`, 24 h) and every redelivery
     /// reuses it. A transport error to carebus-api counts as failed closed for this delivery only (whether the
     /// point has fail-closed questions is unknown then, and the response gate is a safety gate); it is not stored.
-    async fn gated_reply(&self, res: &Resolution) -> Result<String> {
-        let language = self.language.language(self.bus.scope().cloned()).await;
-        let reply = compose_reply_in(res, &language);
+    async fn gated_reply(&self, res: &Resolution, language: &str) -> Result<(String, bool)> {
+        let reply = compose_reply_in(res, language);
         let (Some(gates), Some(scope)) = (&self.gates, self.bus.scope()) else {
-            return Ok(reply);
+            return Ok((reply, false));
         };
         let key = self.bus.streams.key(&format!("gate:{}", res.case_id));
         let mut c = self.bus.conn();
@@ -969,9 +990,10 @@ impl<Q: Qualifier> Interaction<Q> {
                         // Not stored: a transport error is not carebus-api's verdict, so a redelivery asks again.
                         // This delivery still fails closed.
                         tracing::warn!(case = %res.case_id, error = %format!("{e:#}"), "response gate unreachable; failing closed");
-                        return Ok(
-                            Verdict::failed_closed("carebus-api unreachable").text_in(&language)
-                        );
+                        return Ok((
+                            Verdict::failed_closed("carebus-api unreachable").text_in(language),
+                            true,
+                        ));
                     }
                 };
                 // First verdict wins: a concurrent delivery that stored one already decides for both.
@@ -989,9 +1011,9 @@ impl<Q: Qualifier> Interaction<Q> {
             }
         };
         Ok(if verdict.stops() {
-            verdict.text_in(&language)
+            (verdict.text_in(language), true)
         } else {
-            reply
+            (reply, false)
         })
     }
 }
@@ -2019,5 +2041,19 @@ mod tests {
             compose_reply_in(&handover, "de-DE"),
             messages::catalog("de").handover
         );
+    }
+
+    #[test]
+    fn a_completed_ebook_reply_carries_a_surface_unless_the_gate_stopped_it() {
+        let ebook = completed(
+            "ebook",
+            serde_json::json!({"ebook": {"status": "sent", "edition": "Nederlands",
+                "email": "reader@example.com", "link": "https://nonagentic.ai/book/download/1"}}),
+        );
+        assert!(ui_for(&ebook, false, "en").is_some());
+        assert!(ui_for(&ebook, true, "en").is_none());
+
+        let faq = completed("faq", serde_json::json!({"faq": {"answer": "hi"}}));
+        assert!(ui_for(&faq, false, "en").is_none());
     }
 }

@@ -450,7 +450,7 @@ async fn a_relayed_case_result_is_forwarded_once_even_with_two_replicas() {
         .await
         .unwrap();
     assert!(
-        carebus::chat::relay_reply(&bus, "CASE-TG-1", "Your return is approved.")
+        carebus::chat::relay_reply(&bus, "CASE-TG-1", "Your return is approved.", None)
             .await
             .unwrap()
     );

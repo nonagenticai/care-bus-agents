@@ -426,3 +426,43 @@ async fn without_facts_the_handover_note_keeps_the_legacy_opening() {
     );
     assert!(note.contains("Reply here to take over"), "{note}");
 }
+
+/// The webchat events route carries the agent's A2UI messages unchanged — the transport half of
+/// the Poppy surface (chat-bridge reads this field and relays it as the negotiated extension).
+#[tokio::test]
+async fn the_events_route_carries_the_agents_a2ui_messages() {
+    let e = crate::common::env("webchat_ui_events").await;
+    let (key, secret) = register(&e).await;
+    let id = conversation(&e, &key, &secret).await;
+    settle_first_turn(&e, &key, &secret, &id).await;
+
+    let bus = e.state.bus.scoped(&carebus::Scope {
+        tenant: crate::common::BOOT_TENANT.parse().unwrap(),
+        job: crate::common::BOOT_JOB.into(),
+    });
+    let ui = vec![json!({
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": "common-practice",
+            "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            "components": [
+                {"id": "root", "component": "Card", "child": "col"},
+                {"id": "col", "component": "Text", "text": "Choose an edition"},
+            ],
+        },
+    })];
+    carebus::chat::append_and_publish(
+        &bus,
+        &carebus::chat::ChatEvent::new(&id, "agent", "Which edition?", None)
+            .with_ui(Some(ui.clone())),
+    )
+    .await
+    .unwrap();
+
+    let got = events(&e, &key, &secret, &id).await;
+    let event = got
+        .iter()
+        .find(|ev| ev["text"] == "Which edition?")
+        .expect("the event we appended");
+    assert_eq!(event["ui"], json!(ui));
+}

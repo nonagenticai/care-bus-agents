@@ -136,8 +136,8 @@ async fn perf_case_latency() {
     let replies = agent.clone();
     let replies_task = tokio::spawn(async move {
         replies
-            .run_replies("perf-interaction", move |case, text| {
-                let _ = tx.send((case, text));
+            .run_replies("perf-interaction", move |reply| {
+                let _ = tx.send((reply.case_id, reply.text));
             })
             .await
     });

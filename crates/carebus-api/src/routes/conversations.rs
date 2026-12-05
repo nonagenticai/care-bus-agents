@@ -575,6 +575,8 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     // Qualified against the job's effective context spaces, read per turn: a space added in a release is a
     // request type the next message can be, without a redeploy.
     let spaces = scope_spaces(cv).await?;
+    // The turn's spaces are moved into the agent; the A2UI composer needs the same set after it.
+    let ui_spaces = spaces.clone();
     // The tenant's `qualify` binding, else the platform default (chat_q::qualifier_for).
     let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant).await?;
     // The language every fixed reply of this turn composes in (tenant default, job override wins), and the
@@ -634,12 +636,12 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
             .hset(chat::conv_key(&cv.bus, id), "draft", &draft_json)
             .await?;
     }
-    let (kind, reply, case_id) = match turn {
-        Turn::Ask(q) => ("ask", q, None),
-        Turn::Unclear(q) => ("unclear", q, None),
+    let (kind, reply, case_id, ui_ok) = match turn {
+        Turn::Ask(q) => ("ask", q, None, true),
+        Turn::Unclear(q) => ("unclear", q, None, false),
         // A request gate handed off or blocked the request: nothing was published. The web's turn kinds have no
         // separate value for this; `ask` = the agent answered and the conversation stays open.
-        Turn::Gated(q) => ("ask", q, None),
+        Turn::Gated(q) => ("ask", q, None, false),
         Turn::Published(case) => {
             // The case IS published: nothing below may turn this into an error response.
             let mut linked = false;
@@ -666,12 +668,22 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
                 "published",
                 carebus::messages::catalog(&language).checking.to_string(),
                 Some(case),
+                false,
             )
         }
     };
+    // The question the agent just asked, rendered as the surface that answers it (the picker, then
+    // the email form). A gated or unclear turn, and the published acknowledgement, carry none.
+    let ui = if ui_ok {
+        draft
+            .as_ref()
+            .and_then(|d| carebus::a2ui::for_ask(d, &ui_spaces, &language))
+    } else {
+        None
+    };
     if let Err(e) = chat::append_and_publish(
         &cv.bus,
-        &ChatEvent::new(id, "agent", &reply, case_id.clone()),
+        &ChatEvent::new(id, "agent", &reply, case_id.clone()).with_ui(ui),
     )
     .await
     {

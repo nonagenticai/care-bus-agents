@@ -193,8 +193,8 @@ async fn reply_with(test: &str, gates: GateClient, case: &str) -> (carebus::Bus,
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
     let task = tokio::spawn(async move {
         agent
-            .run_replies("i-1", move |case, text| {
-                let _ = tx.send((case, text));
+            .run_replies("i-1", move |reply| {
+                let _ = tx.send((reply.case_id, reply.text));
             })
             .await
             .unwrap()
