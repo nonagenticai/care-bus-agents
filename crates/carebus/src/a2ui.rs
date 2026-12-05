@@ -57,7 +57,7 @@ pub fn for_ask(draft: &Draft, spaces: &SpaceCatalog, language: &str) -> Option<V
     spaces.space_of(&draft.request_type)?;
     let messages = match draft.awaiting.as_deref() {
         Some("language") => picker(language),
-        Some("email") => email_form(draft.slots.get("language").unwrap_or("")),
+        Some("email") => email_form(draft.slots.get("language").unwrap_or(""), language),
         _ => return None,
     };
     finish(messages)
@@ -152,7 +152,9 @@ fn picker(language: &str) -> Vec<Value> {
 }
 
 /// `code` is the edition already chosen, or empty when the email is the first question.
-fn email_form(code: &str) -> Vec<Value> {
+/// A full `createSurface`: the live space asks email first, so this may be the first
+/// surface of the conversation and `updateComponents` alone would have nothing to update.
+fn email_form(code: &str, language: &str) -> Vec<Value> {
     let action = if code.is_empty() {
         json!({"event": {"name": "send_ebook", "context": {
             "email": {"@path": "/email"},
@@ -201,7 +203,12 @@ fn email_form(code: &str) -> Vec<Value> {
     vec![
         json!({
             "version": "1.0",
-            "updateComponents": {"surfaceId": SURFACE_ID, "components": components},
+            "createSurface": {
+                "surfaceId": SURFACE_ID,
+                "catalogId": BASIC_CATALOG,
+                "metadata": {"locale": language, "direction": direction(language)},
+                "components": components,
+            },
         }),
         json!({
             "version": "1.0",
@@ -399,8 +406,9 @@ mod tests {
             for_ask(&asking(&[("language", "nl")], "email"), &spaces(), "en").expect("form");
         assert_eq!(messages.len(), 2);
         assert!(validate(&messages).is_ok());
-        let update = messages[0]["updateComponents"].as_object().unwrap();
-        assert_eq!(update["surfaceId"], SURFACE_ID);
+        let create = messages[0]["createSurface"].as_object().unwrap();
+        assert_eq!(create["surfaceId"], SURFACE_ID);
+        assert_eq!(create["metadata"]["direction"], "ltr");
         let comps = components(&messages[0]);
         let field = comps
             .iter()
