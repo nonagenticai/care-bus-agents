@@ -232,3 +232,130 @@ async fn registration_needs_admin_and_delete_closes_the_door() {
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+/// The turn's customer event is written before any model call, so it appears within moments of
+/// the 202; poll briefly to keep the tests independent of task scheduling.
+async fn wait_for_customer_text(e: &crate::common::TestEnv, uri: &str, secret: &str) -> String {
+    for _ in 0..40 {
+        let (status, page) =
+            crate::common::send(&e.app, request("GET", uri, Some(secret), None)).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        if let Some(ev) = page["events"]
+            .as_array()
+            .expect("events")
+            .iter()
+            .find(|ev| ev["role"] == "customer")
+        {
+            return ev["text"].as_str().expect("text").to_string();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the customer event is written before any model call");
+}
+
+#[tokio::test]
+async fn a2ui_action_becomes_the_user_turn() {
+    let e = crate::common::env("webchat_action").await;
+    let (key, secret) = register(&e).await;
+    let uri = format!("/api/channel/webchat/{key}/messages");
+
+    let action = json!({
+        "surfaceId": "common-practice",
+        "name": "select_edition",
+        "sourceComponentId": "edition-de",
+        "context": {"edition": "de"},
+        // The upstream type's optional click time must not be refused.
+        "timestamp": "2026-12-05T12:00:00Z",
+    });
+    let (status, body) = crate::common::send(
+        &e.app,
+        request(
+            "POST",
+            &uri,
+            Some(&secret),
+            Some(json!({"session_key": "s1", "action": action})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["conversation_id"].as_str().expect("id").to_string();
+
+    let events = format!("/api/channel/webchat/{key}/conversations/{id}/events?after=0");
+    let text = wait_for_customer_text(&e, &events, &secret).await;
+    let payload = text
+        .strip_prefix("A2UI user action:\n")
+        .expect("the turn carries the middleware prefix");
+    let parsed: Value = serde_json::from_str(payload).expect("the action JSON follows the prefix");
+    assert_eq!(
+        parsed,
+        json!({
+            "surfaceId": "common-practice",
+            "name": "select_edition",
+            "sourceComponentId": "edition-de",
+            "context": {"edition": "de"},
+            "timestamp": "2026-12-05T12:00:00Z",
+        })
+    );
+}
+
+#[tokio::test]
+async fn text_combines_with_an_action_and_invalid_actions_are_refused() {
+    let e = crate::common::env("webchat_action_text").await;
+    let (key, secret) = register(&e).await;
+    let uri = format!("/api/channel/webchat/{key}/messages");
+
+    let (status, body) = crate::common::send(
+        &e.app,
+        request(
+            "POST",
+            &uri,
+            Some(&secret),
+            Some(json!({
+                "session_key": "s1",
+                "text": "please",
+                "action": {"surfaceId": "card", "name": "go"},
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let id = body["conversation_id"].as_str().expect("id").to_string();
+
+    let events = format!("/api/channel/webchat/{key}/conversations/{id}/events?after=0");
+    let text = wait_for_customer_text(&e, &events, &secret).await;
+    let payload = text
+        .strip_prefix("please\n\nA2UI user action:\n")
+        .expect("typed text keeps its place above the action line");
+    let parsed: Value = serde_json::from_str(payload).expect("the action JSON follows the prefix");
+    assert_eq!(parsed, json!({"surfaceId": "card", "name": "go"}));
+
+    let (status, err) = crate::common::send(
+        &e.app,
+        request(
+            "POST",
+            &uri,
+            Some(&secret),
+            Some(json!({"session_key": "s2", "text": "", "action": null})),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "empty_message");
+
+    let (status, err) = crate::common::send(
+        &e.app,
+        request(
+            "POST",
+            &uri,
+            Some(&secret),
+            Some(json!({
+                "session_key": "s3",
+                "text": "hi",
+                "action": {"surfaceId": "", "name": "go"},
+            })),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "invalid_action");
+}

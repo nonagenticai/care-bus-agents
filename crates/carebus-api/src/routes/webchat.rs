@@ -18,7 +18,7 @@ use axum::{
 use carebus::chat::{self, ChatEvent};
 use carebus::{Bus, Scope};
 use redis::AsyncCommands;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -101,13 +101,40 @@ struct ConvPath {
     id: String,
 }
 
+/// An A2UI 1.0 surface action from the front end's rendered card, in the upstream a2ui
+/// middleware's wire shape (`surfaceId`, `name`, optional `sourceComponentId` and `context`).
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct UiAction {
+    #[serde(rename = "surfaceId")]
+    surface_id: String,
+    name: String,
+    #[serde(
+        rename = "sourceComponentId",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    source_component_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<Value>,
+    /// The upstream middleware's optional click time; tolerated so a real action is not refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp: Option<String>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MessageInput {
     session_key: String,
     #[serde(default)]
     conversation_id: Option<String>,
+    #[serde(default)]
     text: String,
+    /// An A2UI 1.0 surface action from the front end's rendered card. The upstream a2ui middleware's
+    /// convention: the action becomes the visitor's turn as `A2UI user action:`, a newline, then the
+    /// complete action JSON, so the agent reads the click as user input on the wire it already reads text.
+    #[serde(default)]
+    action: Option<UiAction>,
     #[serde(default)]
     ip: Option<String>,
     #[serde(default)]
@@ -354,10 +381,19 @@ async fn messages(
 ) -> ApiResult<(StatusCode, Json<Value>)> {
     let (scope, bus) = authenticate(&s, &p.channel, &headers).await?;
     let text = m.text.trim();
-    if text.is_empty() {
+    if text.is_empty() && m.action.is_none() {
         return Err(ApiError::BadRequest(
             "empty_message",
             "Type a message first.".into(),
+        ));
+    }
+    if m.action
+        .as_ref()
+        .is_some_and(|a| a.name.trim().is_empty() || a.surface_id.trim().is_empty())
+    {
+        return Err(ApiError::BadRequest(
+            "invalid_action",
+            "action.name and action.surfaceId are required.".into(),
         ));
     }
     let session_key = m.session_key.trim();
@@ -375,20 +411,34 @@ async fn messages(
         _ => conversation_for(&bus, session_key).await?,
     };
     remember(&bus, &id, session_key, &m).await?;
+    // An A2UI action IS the visitor's message: the upstream middleware forwards it as this exact
+    // line. Typed text (rare alongside a click) keeps its place above it.
+    let turn_text = match &m.action {
+        None => text.to_string(),
+        Some(action) => {
+            // UiAction holds only strings and one JSON value, so this cannot fail.
+            let action_json = serde_json::to_string(action).expect("UiAction serializes");
+            if text.is_empty() {
+                format!("A2UI user action:\n{action_json}")
+            } else {
+                format!("{text}\n\nA2UI user action:\n{action_json}")
+            }
+        }
+    };
     // Human mode: a person holds the conversation, so the visitor's words go into the log (the web replays them) and
     // into the handover topic, and no turn runs — the agent must not talk over the operator.
     let locked: bool = bus.conn().exists(chat::lock_key(&bus, &id)).await?;
     if locked {
-        chat::accept_customer(&bus, &ChatEvent::new(&id, "customer", text, None))
+        chat::accept_customer(&bus, &ChatEvent::new(&id, "customer", &turn_text, None))
             .await
             .map_err(ApiError::Internal)?;
-        handover::forward_to_topic(&s, &bus, &id, text).await;
+        handover::forward_to_topic(&s, &bus, &id, &turn_text).await;
         return Ok((StatusCode::ACCEPTED, Json(json!({"conversation_id": id}))));
     }
     let conv = super::conversations::Conv::for_scope(&s, &scope)
         .await
         .map_err(ApiError::Internal)?;
-    let (turn_id, turn_text) = (id.clone(), text.to_string());
+    let (turn_id, turn_text) = (id.clone(), turn_text);
     // The qualifier (and then the pipeline) runs in its own task: the front end gets its 202 at
     // once and reads the answer on the events route, exactly like Telegram's webhook.
     tokio::spawn(async move {
