@@ -367,3 +367,116 @@ fn reclaim_window_must_exceed_the_largest_budget_plus_slack() {
         "{err:#}"
     );
 }
+
+/// Set one Redis key the way the worker or the recorder would have.
+async fn set_key(bus: &Bus, key: &str, value: &str) {
+    let _: () = redis::cmd("SET")
+        .arg(key)
+        .arg(value)
+        .query_async(&mut bus.conn())
+        .await
+        .unwrap();
+}
+
+/// Every `agent_delta` text in a conversation's log, in log order.
+async fn preview_texts(bus: &Bus, conv: &str) -> Vec<String> {
+    let log: Vec<String> = redis::cmd("LRANGE")
+        .arg(carebus::chat::log_key(bus, conv))
+        .arg(0)
+        .arg(-1)
+        .query_async(&mut bus.conn())
+        .await
+        .unwrap();
+    log.iter()
+        .map(|raw| serde_json::from_str::<carebus::chat::ChatEvent>(raw).unwrap())
+        .filter(|e| e.role == carebus::chat::AGENT_DELTA)
+        .map(|e| e.text)
+        .collect()
+}
+
+/// The visitor's preview of a streamed answer is appended by the one executor that runs the call,
+/// in the order the frames arrive. It used to be appended by the `faq` worker, whose group has
+/// several members: one call's deltas landed as each consumer happened to finish, so the visitor
+/// read the answer scrambled.
+#[tokio::test]
+async fn a_streamed_answer_previews_in_order_from_the_one_executor() {
+    let bus = bus("ex-preview-order").await;
+    let case = "CASE-X";
+    set_key(&bus, &carebus::chat::case_conv_key(&bus, case), "conv-1").await;
+    let pass = carebus::gates::Verdict {
+        outcome: "pass".into(),
+        ..Default::default()
+    };
+    set_key(
+        &bus,
+        &carebus::chat::gate_key(&bus, case),
+        &serde_json::to_string(&pass).unwrap(),
+    )
+    .await;
+    let mcp = FakeMcp::new(FakeTools::default());
+    mcp.progress_next(
+        "faq_ask",
+        vec![
+            json!({"type": "retrieval", "retrieval": {}}).to_string(),
+            json!({"type": "delta", "text": "Conveyor "}).to_string(),
+            json!({"type": "delta", "text": "is a game "}).to_string(),
+            json!({"type": "delta", "text": "of life."}).to_string(),
+        ],
+    );
+    let mut ex = ToolExecutor::new(bus.clone(), mcp);
+    ex.consume = executor_fast(&ex);
+    let ex = Arc::new(ex);
+    let task = tokio::spawn(async move { ex.run("e-order").await.unwrap() });
+    send(
+        &bus,
+        &call(
+            "C-P",
+            "faq",
+            "ask",
+            json!({"question": "What is Conveyor?"}),
+        ),
+    )
+    .await;
+    let _ = wait_entries(&bus, &bus.streams.tool("faq"), 1, is_response).await;
+    task.abort();
+    assert_eq!(
+        preview_texts(&bus, "conv-1").await,
+        vec!["Conveyor ", "is a game ", "of life."],
+        "the deltas are appended in the order the model produced them"
+    );
+}
+
+/// A stopping verdict suppresses the preview exactly as it did when the worker appended it: the
+/// composed answer (or the stop text) still arrives as the final `agent` event.
+#[tokio::test]
+async fn a_stopping_verdict_suppresses_the_preview() {
+    let bus = bus("ex-preview-stopped").await;
+    let case = "CASE-X";
+    set_key(&bus, &carebus::chat::case_conv_key(&bus, case), "conv-2").await;
+    let stopped = carebus::gates::Verdict::failed_closed("gate unreachable");
+    set_key(
+        &bus,
+        &carebus::chat::gate_key(&bus, case),
+        &serde_json::to_string(&stopped).unwrap(),
+    )
+    .await;
+    let mcp = FakeMcp::new(FakeTools::default());
+    mcp.progress_next(
+        "faq_ask",
+        vec![
+            json!({"type": "retrieval", "retrieval": {}}).to_string(),
+            json!({"type": "delta", "text": "this must not reach the visitor"}).to_string(),
+        ],
+    );
+    let mut ex = ToolExecutor::new(bus.clone(), mcp);
+    ex.consume = executor_fast(&ex);
+    let ex = Arc::new(ex);
+    let task = tokio::spawn(async move { ex.run("e-stopped").await.unwrap() });
+    send(&bus, &call("C-S", "faq", "ask", json!({"question": "q"}))).await;
+    let _ = wait_entries(&bus, &bus.streams.tool("faq"), 1, is_response).await;
+    task.abort();
+    assert!(
+        preview_texts(&bus, "conv-2").await.is_empty(),
+        "a failed-closed gate previews nothing"
+    );
+}

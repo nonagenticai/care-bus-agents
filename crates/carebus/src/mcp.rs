@@ -128,6 +128,7 @@ pub struct FakeMcp {
     slow: Arc<Mutex<HashMap<String, Duration>>>,
     failing: Arc<Mutex<HashMap<String, String>>>,
     dropped: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    progress: Arc<Mutex<HashMap<String, Vec<String>>>>,
 }
 
 impl FakeMcp {
@@ -138,7 +139,17 @@ impl FakeMcp {
             slow: Arc::default(),
             failing: Arc::default(),
             dropped: Arc::default(),
+            progress: Arc::default(),
         }
+    }
+
+    /// The next call to `mcp_tool` sends these progress frames, in this order, before answering —
+    /// the shape of a streamed `faq_ask` (a retrieval frame, then one frame per content delta).
+    pub fn progress_next(&self, mcp_tool: &str, frames: Vec<String>) {
+        self.progress
+            .lock()
+            .unwrap()
+            .insert(mcp_tool.into(), frames);
     }
 
     /// Every call to `mcp_tool` sleeps `d` first (an MCP server that stopped answering).
@@ -171,6 +182,20 @@ impl FakeMcp {
 }
 
 impl McpClient for FakeMcp {
+    async fn call_tool_with_progress(
+        &self,
+        name: &str,
+        arguments: Value,
+        progress: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Result<Value, ToolError> {
+        if let Some(frames) = self.progress.lock().unwrap().remove(name) {
+            for frame in frames {
+                let _ = progress.send(frame);
+            }
+        }
+        self.call_tool(name, arguments).await
+    }
+
     async fn call_tool(&self, name: &str, arguments: Value) -> Result<Value, ToolError> {
         let delay = self.delays.lock().unwrap().remove(name);
         let delay = delay.or_else(|| self.slow.lock().unwrap().get(name).copied());

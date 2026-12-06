@@ -30,6 +30,11 @@ pub fn cases_key(bus: &Bus, id: &str) -> String {
 pub fn case_conv_key(bus: &Bus, case_id: &str) -> String {
     bus.streams.key(&format!("case_conv:{case_id}"))
 }
+/// The response gate's verdict for one case: written by the worker when it evaluates the retrieval
+/// frame, read by the executor before it previews any text. One definition, so the two cannot drift.
+pub fn gate_key(bus: &Bus, case_id: &str) -> String {
+    bus.streams.key(&format!("gate:{case_id}"))
+}
 
 pub const TTL_SECS: u64 = 7 * 24 * 3600;
 
