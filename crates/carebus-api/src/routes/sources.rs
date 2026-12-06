@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::auth::{Caller, CallerKind};
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::netguard::{self, ApiSample, Auth};
 use crate::page::{
@@ -20,7 +21,7 @@ use crate::runs::{self, SourceDeleted, SourceRun, Upload};
 use crate::sources::{self, CredentialsChange, SealedChange, SourceType, SourceView};
 use crate::state::AppState;
 use crate::tabular::{self, ColumnPreview, PreviewError, TableFormat};
-use crate::tenancy::{JobAdmin, JobCtx, JobMember};
+use crate::tenancy::{JobAdmin, JobCtx, JobMember, TenantCtx, active_tenant_from};
 use crate::walls;
 
 /// The source `id`, or 404 when it writes into a store walled for a matter the caller is not a member of
@@ -521,6 +522,111 @@ async fn resync(
         sources::audit_source(&s, &ctx, "resync", &id.to_string(), ok, details).await?;
     }
     res.map(|(st, r)| (st, Json(r)))
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The publish trigger
+
+/// The publish trigger's actor, recorded as the run's `started_by`.
+pub const REFRESH_ACTOR: &str = "service:carebus-api-source-refresh";
+
+/// `POST /api/internal/knowledge/sources/{id}/resync`: a site's deploy pipeline starts one re-sync of a named
+/// source once its deploy is green, so a newly published page is ingested with no manual step.
+///
+/// - `Authorization: Bearer $KNOWLEDGE_REFRESH_KEY`, compared in constant time. Unset → 503
+///   `refresh_not_configured` (the seam is closed unless an operator opens it); mismatch → 401. Its own key,
+///   never a `CAREBUS_API_SERVICE_TOKENS` entry: those are read-only everywhere.
+/// - `X-Active-Tenant-Id`: the tenant the source lives in. A source id alone names no tenant, and `sources` is
+///   row-level secured per tenant, so the caller names it — the same header every other tenant-scoped call uses.
+/// - The run starts through the re-sync button's own path (`runs::start`), as [`REFRESH_ACTOR`], and is audited
+///   `source.resync`. It only starts the run: the ingest is strata_ingest's, and strata_rag dedupes on
+///   sha256(text), so an unchanged page costs no embedding downstream.
+pub fn internal_routes() -> Router<AppState> {
+    Router::new().route(
+        "/api/internal/knowledge/sources/{id}/resync",
+        post(internal_resync),
+    )
+}
+
+async fn internal_resync(
+    State(s): State<AppState>,
+    headers: axum::http::HeaderMap,
+    ApiPath(IdPath { id }): ApiPath<IdPath>,
+) -> ApiResult<(StatusCode, Json<SourceRun>)> {
+    let Some(key) = s.cfg.knowledge_refresh.as_ref() else {
+        return Err(ApiError::Unavailable(
+            "refresh_not_configured",
+            "The publish trigger is not configured.".into(),
+        ));
+    };
+    if !key.verify(&headers) {
+        // Name the reason, never the key or the header value.
+        tracing::warn!(reason = "refresh_key_mismatch", "refresh_key_rejected");
+        return Err(ApiError::Unauthorized);
+    }
+    let Some(tenant) = active_tenant_from(&headers)? else {
+        return Err(ApiError::BadRequest(
+            "invalid_active_tenant",
+            "X-Active-Tenant-Id names the tenant the source lives in.".into(),
+        ));
+    };
+    let (job_id, job_key) = source_job(&s, tenant, id).await?;
+    let ctx = system_ctx(tenant, job_id, job_key);
+    let src = sources::record(&s, &ctx, id).await?;
+    let res = runs::start(&s, &ctx, &src, REFRESH_ACTOR, Vec::new()).await;
+    let (ok, details) = match &res {
+        Ok((_, r)) => (
+            matches!(r.status.as_str(), "running" | "completed"),
+            json!({"run_id": r.id, "status": r.status, "jobs": r.ingest_job_ids.len(), "trigger": "publish"}),
+        ),
+        Err(e) => {
+            let (st, code) = e.status_and_code();
+            (
+                false,
+                json!({"status": st.as_u16(), "code": code, "trigger": "publish"}),
+            )
+        }
+    };
+    let reached_ingest = !matches!(&res, Err(ApiError::BadRequest(..) | ApiError::Conflict(..)));
+    if res.is_ok() || reached_ingest {
+        sources::audit_source(&s, &ctx, "resync", &id.to_string(), ok, details).await?;
+    }
+    res.map(|(st, r)| (st, Json(r)))
+}
+
+/// The `(job id, job key)` a source belongs to, in `tenant`'s scope: 404 `source_not_found` when no source of
+/// that id exists there.
+async fn source_job(s: &AppState, tenant: Uuid, id: Uuid) -> ApiResult<(Uuid, String)> {
+    let mut tx = crate::tenancy::begin_scoped(&s.db, tenant, None).await?;
+    let row: Option<(Uuid, String)> = sqlx::query_as(
+        "SELECT s.job_id, j.key FROM sources s JOIN jobs j ON j.id = s.job_id \
+          WHERE s.id = $1 AND s.tenant_id = $2",
+    )
+    .bind(id)
+    .bind(tenant)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    row.ok_or_else(|| ApiError::NotFound(format!("source {id}")))
+}
+
+/// The job context a publish-triggered run starts in: a service caller, no tenant role (the route guard is the
+/// refresh key, not a role set).
+fn system_ctx(tenant: Uuid, job_id: Uuid, job_key: String) -> JobCtx {
+    let caller = Caller {
+        sub: REFRESH_ACTOR.to_string(),
+        actor: REFRESH_ACTOR.to_string(),
+        kind: CallerKind::Service,
+    };
+    JobCtx {
+        t: TenantCtx {
+            tenant,
+            role: None,
+            caller,
+        },
+        job_id,
+        job_key,
+    }
 }
 
 #[derive(Deserialize)]
