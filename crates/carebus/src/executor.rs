@@ -300,9 +300,11 @@ impl<M: McpClient> ToolExecutor<M> {
 }
 
 /// How long the first content frame waits for the response gate's verdict: the retrieval frame is
-/// published just before it, and the worker evaluates the gate on that. Past this, the preview is
-/// dropped (fail closed) and the composed answer still reaches the visitor.
-const PREVIEW_VERDICT_WAIT: Duration = Duration::from_millis(1_000);
+/// published just before it, and the worker evaluates the gate on that. The budget is the whole
+/// gate budget (`gates::GATE_BUDGET_SECS`), because the worker has to pick the retrieval frame up
+/// from its own stream first. Past this, the preview is dropped (fail closed) and the composed
+/// answer still reaches the visitor.
+const PREVIEW_VERDICT_WAIT: Duration = Duration::from_secs(crate::gates::GATE_BUDGET_SECS);
 
 /// The visitor's preview of one call's answer: its content frames appended to the conversation log
 /// as `agent_delta`, in the order the model produced them, and only when the response gate allows.
