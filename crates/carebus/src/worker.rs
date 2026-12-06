@@ -380,43 +380,41 @@ impl Worker {
         let Ok(frame) = serde_json::from_str::<Value>(&progress.chunk) else {
             return Ok(());
         };
-        let key = chat::gate_key(&self.bus, &w.case_id);
-        match frame.get("type").and_then(Value::as_str).unwrap_or("") {
-            "retrieval" => {
-                let (Some(gates), Some(scope)) = (self.gates.as_ref(), self.bus.scope()) else {
-                    return Ok(()); // no gate available: no stream permission, no deltas
-                };
-                let retrieval = frame.get("retrieval").cloned().unwrap_or(Value::Null);
-                let state = stream_response_state(w.request_type.as_str(), &retrieval);
-                let verdict = match gates
-                    .evaluate(scope, "response", &state, Some(&w.case_id), None)
-                    .await
-                {
-                    Ok(v) => v,
-                    Err(e) => {
-                        // Fail closed for the preview only: not stored, so the response point
-                        // still fails closed at resolution as it always did.
-                        tracing::warn!(
-                            case = %w.case_id,
-                            error = %format!("{e:#}"),
-                            "response gate unreachable for the retrieval frame; deltas suppressed"
-                        );
-                        return Ok(());
-                    }
-                };
-                // First verdict wins, exactly as `gated_reply` stores it.
-                let mut c = self.bus.conn();
-                let _: Option<String> = redis::cmd("SET")
-                    .arg(&key)
-                    .arg(serde_json::to_string(&verdict)?)
-                    .arg("NX")
-                    .arg("EX")
-                    .arg(86_400)
-                    .query_async(&mut c)
-                    .await?;
-            }
-            _ => {}
+        if frame.get("type").and_then(Value::as_str) != Some("retrieval") {
+            return Ok(()); // content frames are the executor's to preview; nothing else to do here
         }
+        let key = chat::gate_key(&self.bus, &w.case_id);
+        let (Some(gates), Some(scope)) = (self.gates.as_ref(), self.bus.scope()) else {
+            return Ok(()); // no gate available: no stream permission, no deltas
+        };
+        let retrieval = frame.get("retrieval").cloned().unwrap_or(Value::Null);
+        let state = stream_response_state(w.request_type.as_str(), &retrieval);
+        let verdict = match gates
+            .evaluate(scope, "response", &state, Some(&w.case_id), None)
+            .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                // Fail closed for the preview only: not stored, so the response point
+                // still fails closed at resolution as it always did.
+                tracing::warn!(
+                    case = %w.case_id,
+                    error = %format!("{e:#}"),
+                    "response gate unreachable for the retrieval frame; deltas suppressed"
+                );
+                return Ok(());
+            }
+        };
+        // First verdict wins, exactly as `gated_reply` stores it.
+        let mut c = self.bus.conn();
+        let _: Option<String> = redis::cmd("SET")
+            .arg(&key)
+            .arg(serde_json::to_string(&verdict)?)
+            .arg("NX")
+            .arg("EX")
+            .arg(86_400)
+            .query_async(&mut c)
+            .await?;
         Ok(())
     }
 
