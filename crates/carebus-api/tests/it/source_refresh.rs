@@ -17,9 +17,28 @@ use crate::common::{self, fakes};
 const KEY: &str = "refresh-key-0123456789abcdefghij";
 const WRONG: &str = "refresh-key-xxxxxxxxxxxxxxxxxxxxxxxx";
 const SRC: &str = "/api/internal/knowledge/sources/{id}/resync";
+const RUN: &str = "/api/internal/knowledge/sources/{id}/run";
 
 fn set_key(c: &mut carebus_api::config::Config) {
     c.knowledge_refresh = carebus_api::config::RefreshKey::new(KEY);
+}
+
+/// One request to `uri` with `bearer` and the tenant header, either of which may be absent.
+async fn call(
+    e: &common::TestEnv,
+    method: &str,
+    uri: String,
+    bearer: Option<&str>,
+    tenant: Option<&str>,
+) -> (StatusCode, Value) {
+    let mut b = Request::builder().method(method).uri(uri);
+    if let Some(t) = bearer {
+        b = b.header("authorization", format!("Bearer {t}"));
+    }
+    if let Some(t) = tenant {
+        b = b.header("x-active-tenant-id", t);
+    }
+    common::send(&e.app, b.body(Body::empty()).unwrap()).await
 }
 
 fn website(name: &str, enabled: bool) -> Value {
@@ -45,16 +64,17 @@ async fn trigger(
     bearer: Option<&str>,
     tenant: Option<&str>,
 ) -> (StatusCode, Value) {
-    let mut b = Request::builder()
-        .method("POST")
-        .uri(SRC.replace("{id}", id));
-    if let Some(t) = bearer {
-        b = b.header("authorization", format!("Bearer {t}"));
-    }
-    if let Some(t) = tenant {
-        b = b.header("x-active-tenant-id", t);
-    }
-    common::send(&e.app, b.body(Body::empty()).unwrap()).await
+    call(e, "POST", SRC.replace("{id}", id), bearer, tenant).await
+}
+
+/// The read half: the newest run of the source, refreshed before it is answered.
+async fn read_run(
+    e: &common::TestEnv,
+    id: &str,
+    bearer: Option<&str>,
+    tenant: Option<&str>,
+) -> (StatusCode, Value) {
+    call(e, "GET", RUN.replace("{id}", id), bearer, tenant).await
 }
 
 #[tokio::test]
@@ -144,4 +164,47 @@ async fn disabled_source_409_source_disabled() {
     let (s, b) = trigger(&e, &id, Some(KEY), Some(common::BOOT_TENANT)).await;
     assert_eq!(s, StatusCode::CONFLICT, "{b}");
     assert_eq!(b["error"]["code"], "source_disabled", "{b}");
+}
+
+#[tokio::test]
+async fn run_read_requires_the_key_and_the_tenant() {
+    let (e, _fake) = fakes::sources_env_with("run-read-auth", set_key).await;
+    let id = create(&e, website("Help centre", true)).await;
+    let (s, b) = read_run(&e, &id, Some(WRONG), Some(common::BOOT_TENANT)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{b}");
+    // the key alone is not enough: a source id names no tenant
+    let (s, b) = read_run(&e, &id, Some(KEY), None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert_eq!(b["error"]["code"], "invalid_active_tenant", "{b}");
+    let (s, b) = read_run(
+        &e,
+        &uuid::Uuid::new_v4().to_string(),
+        Some(KEY),
+        Some(common::BOOT_TENANT),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{b}");
+}
+
+#[tokio::test]
+async fn run_read_follows_the_run_to_its_outcome() {
+    let (e, fake) = fakes::sources_env_with("run-read-follow", set_key).await;
+    let id = create(&e, website("Help centre", true)).await;
+    let (s, run) = trigger(&e, &id, Some(KEY), Some(common::BOOT_TENANT)).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{run}");
+
+    // Nothing has finished in strata_ingest yet: the run is still running.
+    let (s, r) = read_run(&e, &id, Some(KEY), Some(common::BOOT_TENANT)).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["id"], run["id"]);
+    assert_eq!(r["status"], "running");
+
+    // The ingest jobs complete: the read settles the row and reports the outcome, with the documents it produced.
+    for j in run["ingest_job_ids"].as_array().unwrap() {
+        fakes::complete(&fake, j.as_str().unwrap(), &[fakes::doc_id(1)]);
+    }
+    let (s, r) = read_run(&e, &id, Some(KEY), Some(common::BOOT_TENANT)).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["status"], "completed", "{r}");
+    assert_eq!(r["document_ids"], json!([fakes::doc_id(1)]), "{r}");
 }
