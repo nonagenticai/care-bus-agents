@@ -357,13 +357,14 @@ impl Worker {
         self.finish(outcome(&w, res)).await
     }
 
-    /// One partial frame from a running `faq.ask` call (the answer stream). The retrieval frame
-    /// is the response gate's trigger: the gate is evaluated on the facts/citations, and its
-    /// verdict is stored under `gate:{case}` — the same key `gated_reply` reuses, so the final
-    /// reply can never contradict the pre-gate. A stopping verdict, an unreachable gate, or a
-    /// missing verdict suppress content frames: the composed answer (or the stop text) still
-    /// arrives as the final `agent` event. A passing verdict relays the chunk as an
-    /// `agent_delta` chat event, which the web bridge streams to the visitor as preview text.
+    /// The retrieval frame of a running `faq.ask` call (the answer stream): the response gate's
+    /// trigger. The gate is evaluated on the facts/citations, and its verdict is stored under
+    /// `gate:{case}` — the same key `gated_reply` reuses, so the final reply can never contradict
+    /// the pre-gate. A stopping verdict, an unreachable gate, or a missing verdict suppresses the
+    /// preview: the composed answer (or the stop text) still arrives as the final `agent` event.
+    /// Content deltas are previewed by the **executor** instead of here — this group has several
+    /// members, and appends from them land as each consumer happens to finish, which scrambled
+    /// the visitor's text.
     async fn on_progress(&self, env: Envelope) -> Result<()> {
         let progress: ToolProgress = env.payload_as()?;
         let raw: Option<String> = self
@@ -379,7 +380,7 @@ impl Worker {
         let Ok(frame) = serde_json::from_str::<Value>(&progress.chunk) else {
             return Ok(());
         };
-        let key = self.bus.streams.key(&format!("gate:{}", w.case_id));
+        let key = chat::gate_key(&self.bus, &w.case_id);
         match frame.get("type").and_then(Value::as_str).unwrap_or("") {
             "retrieval" => {
                 let (Some(gates), Some(scope)) = (self.gates.as_ref(), self.bus.scope()) else {
@@ -413,43 +414,6 @@ impl Worker {
                     .arg(86_400)
                     .query_async(&mut c)
                     .await?;
-            }
-            "delta" => {
-                // The retrieval frame precedes content by seconds in practice; still wait
-                // briefly for its verdict, then fail closed.
-                let mut verdict: Option<Verdict> = None;
-                for _ in 0..10 {
-                    let stored: Option<String> = self.bus.conn().get(&key).await?;
-                    if let Some(stored) = stored {
-                        verdict = serde_json::from_str::<Verdict>(&stored).ok();
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                let Some(verdict) = verdict else {
-                    return Ok(());
-                };
-                if verdict.stops() {
-                    return Ok(());
-                }
-                let Some(text) = frame
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .filter(|t| !t.is_empty())
-                else {
-                    return Ok(());
-                };
-                let conv: Option<String> = self
-                    .bus
-                    .conn()
-                    .get(chat::case_conv_key(&self.bus, &w.case_id))
-                    .await?;
-                let Some(conv) = conv else {
-                    return Ok(());
-                };
-                let event =
-                    chat::ChatEvent::new(&conv, chat::AGENT_DELTA, text, Some(w.case_id.clone()));
-                chat::append_and_publish(&self.bus, &event).await?;
             }
             _ => {}
         }

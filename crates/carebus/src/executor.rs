@@ -9,10 +9,12 @@ use anyhow::Result;
 use redis::AsyncCommands;
 
 use crate::bus::{Bus, ConsumeOptions, Envelope};
+use crate::chat;
 use crate::domain::{
     TOOL_CALL, TOOL_PROGRESS, TOOL_RESPONSE, TOOLS, ToolCall, ToolProgress, ToolResponse,
     with_event,
 };
+use crate::gates::Verdict;
 use crate::mcp::{McpClient, unconfirmed_scope};
 
 pub const GROUP: &str = "tool-executor";
@@ -225,10 +227,15 @@ impl<M: McpClient> ToolExecutor<M> {
                 let case_id = call.work.case_id.clone();
                 let progress_topic = progress_topic.to_string();
                 tokio::spawn(async move {
+                    // The visitor's preview text is appended here, by the one process that runs
+                    // this call, in the order the frames arrive. The worker group has several
+                    // members, so appends from there landed as each consumer happened to finish
+                    // and the visitor read the answer scrambled. One process, one call, one order.
+                    let mut preview = Preview::default();
                     while let Some(chunk) = rx.recv().await {
                         let progress = ToolProgress {
                             call_id: call_id.clone(),
-                            chunk,
+                            chunk: chunk.clone(),
                         };
                         let Ok(env) = Envelope::new(
                             &progress_topic,
@@ -241,6 +248,7 @@ impl<M: McpClient> ToolExecutor<M> {
                         if bus.publish(&bus.streams.tool(&worker), &env).await.is_err() {
                             break;
                         }
+                        preview.offer(&bus, &case_id, &chunk).await;
                     }
                 })
             };
@@ -288,5 +296,82 @@ impl<M: McpClient> ToolExecutor<M> {
             retryable,
             latency_ms,
         }
+    }
+}
+
+/// How long the first content frame waits for the response gate's verdict: the retrieval frame is
+/// published just before it, and the worker evaluates the gate on that. Past this, the preview is
+/// dropped (fail closed) and the composed answer still reaches the visitor.
+const PREVIEW_VERDICT_WAIT: Duration = Duration::from_millis(1_000);
+
+/// The visitor's preview of one call's answer: its content frames appended to the conversation log
+/// as `agent_delta`, in the order the model produced them, and only when the response gate allows.
+///
+/// The verdict is read once, when the first content frame arrives, and remembered: a call's deltas
+/// share one gate result, so reading it per frame would only add latency to the later frames.
+#[derive(Default)]
+struct Preview {
+    /// `None` until the gate's verdict is known; `Some(true)` means preview text may be shown.
+    allowed: Option<bool>,
+}
+
+impl Preview {
+    /// Append `chunk` when it is a content delta and the gate allows it.
+    async fn offer(&mut self, bus: &Bus, case_id: &str, chunk: &str) {
+        if self.allowed == Some(false) {
+            return;
+        }
+        let Ok(frame) = serde_json::from_str::<serde_json::Value>(chunk) else {
+            return;
+        };
+        if frame.get("type").and_then(serde_json::Value::as_str) != Some("delta") {
+            return;
+        }
+        let Some(text) = frame
+            .get("text")
+            .and_then(serde_json::Value::as_str)
+            .filter(|t| !t.is_empty())
+        else {
+            return;
+        };
+        if self.allowed.is_none() {
+            self.allowed = Some(preview_allowed(bus, case_id).await);
+        }
+        if self.allowed != Some(true) {
+            return;
+        }
+        let conv: Option<String> = bus
+            .conn()
+            .get(chat::case_conv_key(bus, case_id))
+            .await
+            .ok()
+            .flatten();
+        let Some(conv) = conv else {
+            return;
+        };
+        let event = chat::ChatEvent::new(&conv, chat::AGENT_DELTA, text, Some(case_id.to_string()));
+        if let Err(e) = chat::append_and_publish(bus, &event).await {
+            tracing::warn!(case = %case_id, error = %format!("{e:#}"), "preview delta not appended");
+        }
+    }
+}
+
+/// Whether the response gate lets preview text through: the verdict the worker stores on the
+/// retrieval frame. Waits up to [`PREVIEW_VERDICT_WAIT`] for it, then fails closed.
+async fn preview_allowed(bus: &Bus, case_id: &str) -> bool {
+    let key = chat::gate_key(bus, case_id);
+    let deadline = Instant::now() + PREVIEW_VERDICT_WAIT;
+    loop {
+        let stored: Option<String> = bus.conn().get(&key).await.ok().flatten();
+        if let Some(stored) = stored {
+            return match serde_json::from_str::<Verdict>(&stored) {
+                Ok(verdict) => !verdict.stops(),
+                Err(_) => false,
+            };
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
