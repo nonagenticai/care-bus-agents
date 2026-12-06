@@ -44,6 +44,7 @@ mod researcher;
 mod rls;
 mod signups;
 mod source_preview;
+mod source_refresh;
 mod source_runs;
 mod source_test_connection;
 mod sources;

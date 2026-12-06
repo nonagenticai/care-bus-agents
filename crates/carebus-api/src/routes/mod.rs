@@ -50,6 +50,7 @@ pub fn all() -> Router<AppState> {
         .merge(handover::internal_routes())
         .merge(knowledge::internal_routes())
         .merge(mcp_credentials::internal_routes())
+        .merge(sources::internal_routes())
         .merge(health::routes())
         .merge(crate::audit::routes())
         .merge(ingest::routes())

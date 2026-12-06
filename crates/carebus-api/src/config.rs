@@ -1,11 +1,46 @@
 use anyhow::{Context, Result};
 
+use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 use crate::crypto::SourceKey;
 use crate::error::{ApiError, ApiResult};
 use crate::provider_keyring::Keyring;
 use crate::upstream::Auth;
+
+/// The shortest `KNOWLEDGE_REFRESH_KEY` accepted (characters), the same floor the other internal seams use.
+pub const MIN_REFRESH_KEY_CHARS: usize = 32;
+
+/// `KNOWLEDGE_REFRESH_KEY`, as a type so it cannot be printed: `Debug` shows no key, and the only way to read
+/// it is [`RefreshKey::verify`].
+#[derive(Clone)]
+pub struct RefreshKey(String);
+
+impl RefreshKey {
+    /// `None` when shorter than [`MIN_REFRESH_KEY_CHARS`].
+    pub fn new(k: impl Into<String>) -> Option<Self> {
+        let k = k.into();
+        (k.chars().count() >= MIN_REFRESH_KEY_CHARS).then_some(Self(k))
+    }
+
+    /// `Authorization: Bearer <key>` in constant time.
+    pub fn verify(&self, headers: &axum::http::HeaderMap) -> bool {
+        let Some(got) = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.strip_prefix("Bearer "))
+        else {
+            return false;
+        };
+        self.0.as_bytes().ct_eq(got.as_bytes()).into()
+    }
+}
+
+impl std::fmt::Debug for RefreshKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RefreshKey(<redacted>)")
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -48,6 +83,11 @@ pub struct Config {
     /// unset = the origin of `MCP_URL`.
     pub mcp_internal_url: Option<String>,
     pub service_tokens: Vec<String>,
+    /// `KNOWLEDGE_REFRESH_KEY`: the bearer `POST /api/internal/knowledge/sources/{id}/resync` accepts — the
+    /// publish trigger a site's deploy pipeline fires. `None` = that route is closed (503
+    /// `refresh_not_configured`) and nothing else changes. Its own key, never a `CAREBUS_API_SERVICE_TOKENS`
+    /// entry: those are read-only everywhere, and this one starts a re-sync.
+    pub knowledge_refresh: Option<RefreshKey>,
     /// Allowed browser origins (`CAREBUS_API_CORS_ORIGINS`); empty = no CORS layer.
     pub cors_origins: Vec<String>,
     /// `CAREBUS_SOURCE_KEY`: AES-256-GCM key for source credentials. `None` = credentials can be neither stored
@@ -198,6 +238,14 @@ impl Config {
             mcp_url: opt("MCP_URL"),
             mcp_internal_url: opt("MCP_INTERNAL_URL"),
             service_tokens: split_list(&get("CAREBUS_API_SERVICE_TOKENS").unwrap_or_default()),
+            knowledge_refresh: match opt("KNOWLEDGE_REFRESH_KEY") {
+                Some(k) => Some(RefreshKey::new(k).with_context(|| {
+                    format!(
+                        "KNOWLEDGE_REFRESH_KEY must be at least {MIN_REFRESH_KEY_CHARS} characters"
+                    )
+                })?),
+                None => None,
+            },
             cors_origins,
             source_key: parse_source_key(opt("CAREBUS_SOURCE_KEY"))?,
             provider_keyring: parse_provider_keyring(

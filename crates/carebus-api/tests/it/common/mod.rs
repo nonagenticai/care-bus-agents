@@ -455,6 +455,7 @@ pub fn test_config(database_url: String, test: &str) -> Config {
         mcp_url: None,
         mcp_internal_url: None,
         service_tokens: vec!["svc-test-token".into()],
+        knowledge_refresh: None,
         cors_origins: vec![],
         licence: Default::default(),
         metering: Default::default(),
