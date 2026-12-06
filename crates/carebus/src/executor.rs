@@ -366,10 +366,8 @@ async fn preview_allowed(bus: &Bus, case_id: &str) -> bool {
     loop {
         let stored: Option<String> = bus.conn().get(&key).await.ok().flatten();
         if let Some(stored) = stored {
-            return match serde_json::from_str::<Verdict>(&stored) {
-                Ok(verdict) => !verdict.stops(),
-                Err(_) => false,
-            };
+            // An unreadable verdict is a closed one: the preview is not something to guess at.
+            return serde_json::from_str::<Verdict>(&stored).is_ok_and(|v| !v.stops());
         }
         if Instant::now() >= deadline {
             return false;
