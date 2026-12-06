@@ -542,10 +542,64 @@ pub const REFRESH_ACTOR: &str = "service:carebus-api-source-refresh";
 ///   `source.resync`. It only starts the run: the ingest is strata_ingest's, and strata_rag dedupes on
 ///   sha256(text), so an unchanged page costs no embedding downstream.
 pub fn internal_routes() -> Router<AppState> {
-    Router::new().route(
-        "/api/internal/knowledge/sources/{id}/resync",
-        post(internal_resync),
-    )
+    Router::new()
+        .route(
+            "/api/internal/knowledge/sources/{id}/resync",
+            post(internal_resync),
+        )
+        // The read half: a caller cannot see the outcome without it, and care-bus only advances a run when the
+        // run is READ (no background worker) — so this is also what settles the row the resync started.
+        .route(
+            "/api/internal/knowledge/sources/{id}/run",
+            get(internal_run),
+        )
+}
+
+/// The trigger's door: the key in constant time, then the tenant header, then the source's job context. Every
+/// internal knowledge route takes the same three things, so they are resolved once here.
+fn trigger_scope(s: &AppState, headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
+    let Some(key) = s.cfg.knowledge_refresh.as_ref() else {
+        return Err(ApiError::Unavailable(
+            "refresh_not_configured",
+            "The publish trigger is not configured.".into(),
+        ));
+    };
+    if !key.verify(headers) {
+        // Name the reason, never the key or the header value.
+        tracing::warn!(reason = "refresh_key_mismatch", "refresh_key_rejected");
+        return Err(ApiError::Unauthorized);
+    }
+    active_tenant_from(headers)?.ok_or_else(|| {
+        ApiError::BadRequest(
+            "invalid_active_tenant",
+            "X-Active-Tenant-Id names the tenant the source lives in.".into(),
+        )
+    })
+}
+
+/// `GET /api/internal/knowledge/sources/{id}/run`: the newest run of the source, refreshed before it is answered.
+///
+/// This is the half the publish trigger needs to be honest. Without it a caller sees only "started", cannot tell
+/// a completed ingest from a failed one, and cannot see that a stuck `running` row is what made its next
+/// `POST` a `409 run_in_progress`. With it, the caller follows the run it started and reports the outcome.
+async fn internal_run(
+    State(s): State<AppState>,
+    headers: axum::http::HeaderMap,
+    ApiPath(IdPath { id }): ApiPath<IdPath>,
+) -> ApiResult<Json<SourceRun>> {
+    let tenant = trigger_scope(&s, &headers)?;
+    let (job_id, job_key) = source_job(&s, tenant, id).await?;
+    let ctx = system_ctx(tenant, job_id, job_key);
+    // Settle a running run first, exactly as a person reading the run would.
+    if let Some(run) = runs::running_of(&s, &ctx, id).await? {
+        runs::refresh(&s, &ctx, run).await?;
+    }
+    runs::page(&s, &ctx, id, None, 1, &[])
+        .await?
+        .into_iter()
+        .next()
+        .map(Json)
+        .ok_or_else(|| ApiError::NotFound(format!("run of source {id}")))
 }
 
 async fn internal_resync(
@@ -553,23 +607,7 @@ async fn internal_resync(
     headers: axum::http::HeaderMap,
     ApiPath(IdPath { id }): ApiPath<IdPath>,
 ) -> ApiResult<(StatusCode, Json<SourceRun>)> {
-    let Some(key) = s.cfg.knowledge_refresh.as_ref() else {
-        return Err(ApiError::Unavailable(
-            "refresh_not_configured",
-            "The publish trigger is not configured.".into(),
-        ));
-    };
-    if !key.verify(&headers) {
-        // Name the reason, never the key or the header value.
-        tracing::warn!(reason = "refresh_key_mismatch", "refresh_key_rejected");
-        return Err(ApiError::Unauthorized);
-    }
-    let Some(tenant) = active_tenant_from(&headers)? else {
-        return Err(ApiError::BadRequest(
-            "invalid_active_tenant",
-            "X-Active-Tenant-Id names the tenant the source lives in.".into(),
-        ));
-    };
+    let tenant = trigger_scope(&s, &headers)?;
     let (job_id, job_key) = source_job(&s, tenant, id).await?;
     let ctx = system_ctx(tenant, job_id, job_key);
     let src = sources::record(&s, &ctx, id).await?;
