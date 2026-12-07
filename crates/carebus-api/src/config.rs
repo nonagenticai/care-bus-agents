@@ -76,6 +76,9 @@ pub struct Config {
     pub strata_bundle: Option<crate::strata_tokens::BundleTokenConfig>,
     pub demo_backends_url: Option<String>,
     pub demo_backends_token: Option<String>,
+    /// `CONVEYOR_URL`: uploaded images are also stored there as documents (the upload dual-write) and the
+    /// researcher's `drawing_vectorise` tool calls it. `None` = both refuse visibly; nothing else changes.
+    pub conveyor: Option<crate::conveyor::ConveyorCfg>,
     /// nonagenticai MCP server endpoint (`MCP_URL`, ends in `/mcp`): the tool list and the overview health probe, called
     /// as each tenant with its own minted licences (crate::mcp_credentials).
     pub mcp_url: Option<String>,
@@ -235,6 +238,7 @@ impl Config {
             strata_bundle,
             demo_backends_url: opt("DEMO_BACKENDS_URL"),
             demo_backends_token: opt("DEMO_BACKENDS_TOKEN"),
+            conveyor: crate::conveyor::ConveyorCfg::from_lookup(&get)?,
             mcp_url: opt("MCP_URL"),
             mcp_internal_url: opt("MCP_INTERNAL_URL"),
             service_tokens: split_list(&get("CAREBUS_API_SERVICE_TOKENS").unwrap_or_default()),

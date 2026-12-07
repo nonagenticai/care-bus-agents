@@ -2,6 +2,7 @@ pub mod audit;
 pub mod auth;
 pub mod chat_q;
 pub mod config;
+pub mod conveyor;
 pub mod crypto;
 pub mod error;
 pub mod gates;

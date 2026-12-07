@@ -452,6 +452,7 @@ pub fn test_config(database_url: String, test: &str) -> Config {
         source_fetch_allow_loopback: false,
         demo_backends_url: None,
         demo_backends_token: None,
+        conveyor: None,
         mcp_url: None,
         mcp_internal_url: None,
         service_tokens: vec!["svc-test-token".into()],

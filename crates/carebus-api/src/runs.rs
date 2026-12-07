@@ -38,6 +38,8 @@ pub struct SourceRun {
     pub started_by: String,
     pub ingest_job_ids: Vec<String>,
     pub document_ids: Vec<String>,
+    /// The conveyor documents created for this run's uploaded images (the dual-write), in upload order.
+    pub conveyor_document_ids: Vec<String>,
     pub error: Option<String>,
     pub replaced_run_id: Option<Uuid>,
     pub replace_report: Option<Value>,
@@ -66,7 +68,7 @@ pub struct Upload {
     pub bytes: Vec<u8>,
 }
 
-const RUN_COLUMNS: &str = "id, source_id, status, started_at, finished_at, started_by, ingest_job_ids, document_ids, error, replaced_run_id, replace_report";
+const RUN_COLUMNS: &str = "id, source_id, status, started_at, finished_at, started_by, ingest_job_ids, document_ids, conveyor_document_ids, error, replaced_run_id, replace_report";
 
 // Every function acts in one job (`ctx`) and opens its own short transaction per database step: none is held
 // across a strata call. Inserts take `tenant_id` / `job_id` from the transaction's GUC defaults (migration 0007).
@@ -184,11 +186,12 @@ fn website_body(config: &Value, store_id: Uuid, source_id: Uuid, options: Option
     body
 }
 
-/// The strata_ingest request for this source (see the table in the plan's Task 7).
+/// The strata_ingest request for this source (see the table in the plan's Task 7). `files` is borrowed so the
+/// caller still holds the uploads for the conveyor dual-write after the ingest is accepted.
 fn ingest_payload(
     src: &SourceRecord,
     creds: Option<&Credentials>,
-    files: Vec<Upload>,
+    files: &[Upload],
 ) -> ApiResult<Payload> {
     let options = options_of(&src.config);
     match src.kind {
@@ -230,9 +233,10 @@ fn ingest_payload(
                 form = form.text("options", o.to_string());
             }
             for f in files {
-                let mut part = reqwest::multipart::Part::bytes(f.bytes).file_name(f.file_name);
-                if let Some(ct) = f.content_type {
-                    part = part.mime_str(&ct).map_err(|_| {
+                let mut part =
+                    reqwest::multipart::Part::bytes(f.bytes.clone()).file_name(f.file_name.clone());
+                if let Some(ct) = f.content_type.as_deref() {
+                    part = part.mime_str(ct).map_err(|_| {
                         sources::bad(
                             "invalid_body",
                             "An uploaded file has an invalid content type.",
@@ -266,7 +270,7 @@ pub async fn start(
     } else {
         None
     };
-    let payload = ingest_payload(src, creds.as_ref(), files)?;
+    let payload = ingest_payload(src, creds.as_ref(), &files)?;
     if let Some(prev) = running_of(s, ctx, src.id).await? {
         refresh(s, ctx, prev).await?;
     }
@@ -299,6 +303,10 @@ pub async fn start(
                 .execute(&mut *tx)
                 .await?;
             tx.commit().await?;
+            // The bytes reach conveyor only here: no route in care-bus or strata returns the upload again.
+            // It never fails the ingest that has already started, and it runs off the response path (a slow
+            // conveyor must not delay the answer by one 120 s document timeout per image).
+            dual_write_images(s, ctx, run_id, files);
             // A source that could not be fetched or parsed is a 202 with its job already `failed`
             // (source_auth, fetch_blocked, no_records, …): the run takes the job's outcome now.
             if jobs.iter().any(|j| j.is_terminal()) {
@@ -342,6 +350,99 @@ pub async fn start(
             Err(e)
         }
     }
+}
+
+/// Store this upload's images in conveyor beside the strata ingest and record their conveyor document ids on
+/// the run. Spawned off the response path: conveyor may take up to one 120 s `documents.create` timeout per
+/// image, and the upload has already been answered by the time the ids are recorded. Never fails the run: an
+/// unconfigured conveyor, a tenant that cannot be minted a care-bus licence, or a refused document is logged
+/// and skipped. The bearer is the tenant's own care-bus licence, the same one its MCP calls carry (conveyor
+/// accepts a licence bearer).
+fn dual_write_images(s: &AppState, ctx: &JobCtx, run_id: Uuid, files: Vec<Upload>) {
+    let Some(cfg) = s.cfg.conveyor.clone() else {
+        return;
+    };
+    let mut images: Vec<(String, String, Vec<u8>)> = vec![];
+    for f in files {
+        let Some(ct) = f.content_type else {
+            continue;
+        };
+        if !ct.trim().to_ascii_lowercase().starts_with("image/") {
+            continue;
+        }
+        if f.bytes.len() > crate::conveyor::MAX_DOCUMENT_BYTES {
+            tracing::info!(
+                file = f.file_name,
+                bytes = f.bytes.len(),
+                "upload: file is over conveyor's 10 MiB document cap; not stored in conveyor"
+            );
+            continue;
+        }
+        images.push((f.file_name, ct, f.bytes));
+    }
+    if images.is_empty() {
+        return;
+    }
+    // Owned data and Arc/Pool/Client clones only: nothing the task holds borrows the request or the response.
+    let (db, http, tokens, ctx) = (
+        s.db.clone(),
+        s.http.clone(),
+        s.strata_tokens.clone(),
+        ctx.clone(),
+    );
+    tokio::spawn(async move {
+        let token = match tokens
+            .minted(
+                crate::mcp_credentials::CARE_BUS_APP,
+                Some(crate::mcp_credentials::CARE_BUS_BUNDLE),
+                ctx.t.tenant,
+            )
+            .await
+        {
+            Ok((t, _)) => t,
+            Err(e) => {
+                tracing::warn!(
+                    run = %run_id,
+                    error = %e,
+                    "upload: conveyor dual-write skipped (no care-bus licence token for the tenant)"
+                );
+                return;
+            }
+        };
+        // Borrow the owned parts for the call; an explicit loop keeps the lifetimes concrete for `dual_write`.
+        let mut refs: Vec<(&str, &str, &[u8])> = Vec::with_capacity(images.len());
+        for (title, ct, bytes) in &images {
+            refs.push((title.as_str(), ct.as_str(), bytes.as_slice()));
+        }
+        let ids = crate::conveyor::dual_write(&http, &cfg, &token, refs).await;
+        if ids.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+        // The task opens its own short transaction AFTER the conveyor calls: none is held across the HTTP call.
+        let saved = match ctx.begin(&db).await {
+            Err(e) => Err(e.to_string()),
+            Ok(mut tx) => {
+                let updated =
+                    sqlx::query("UPDATE source_runs SET conveyor_document_ids = $2 WHERE id = $1")
+                        .bind(run_id)
+                        .bind(&ids)
+                        .execute(&mut *tx)
+                        .await;
+                match updated {
+                    Err(e) => Err(e.to_string()),
+                    Ok(_) => tx.commit().await.map(|_| ()).map_err(|e| e.to_string()),
+                }
+            }
+        };
+        if let Err(e) = saved {
+            tracing::error!(
+                run = %run_id,
+                error = %e,
+                "upload: conveyor document ids not recorded on the run"
+            );
+        }
+    });
 }
 
 /// The source's decrypted secret, or `None` (no credentials, no key, unreadable): only used to scrub messages.

@@ -603,6 +603,8 @@ export interface SourceRun {
 	started_by: string;
 	ingest_job_ids: string[];
 	document_ids: string[];
+	/** The conveyor documents created for this run's uploaded images (the dual-write), in upload order. */
+	conveyor_document_ids: string[];
 	error: string | null;
 	replaced_run_id: string | null;
 	replace_report: ReplaceReport | null;

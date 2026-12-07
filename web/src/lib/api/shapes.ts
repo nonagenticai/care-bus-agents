@@ -203,6 +203,7 @@ const SOURCE_RUN = k<T.SourceRun>()({
 	started_by: true,
 	ingest_job_ids: true,
 	document_ids: true,
+	conveyor_document_ids: true,
 	error: true,
 	replaced_run_id: true,
 	replace_report: true,
