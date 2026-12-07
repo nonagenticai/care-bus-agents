@@ -1178,7 +1178,8 @@ fn contains_url(haystack: &str, url: &str) -> bool {
         if before && after {
             return true;
         }
-        from = start + 1;
+        // Resume after the occurrence: `start + 1` could land inside a multi-byte character.
+        from = end;
     }
     false
 }
