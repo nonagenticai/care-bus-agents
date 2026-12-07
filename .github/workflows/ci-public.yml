@@ -421,7 +421,7 @@ jobs:
     # The guard every job in this file carries: a private repo cannot start a hosted job in this
     # org's billing state, so it skips rather than failing unstarted.
     if: ${{ !github.event.repository.private }}
-    uses: nonagenticai/coding/.github/workflows/gate.yml@f3fc1f5513eee2253bcdb2931ec83d1b381a1dea
+    uses: nonagenticai/coding/.github/workflows/gate.yml@5ad2865669d353c5990180adef9c9ce4c3fb48de
     with:
       client_ref: f3fc1f5513eee2253bcdb2931ec83d1b381a1dea
     secrets: inherit
