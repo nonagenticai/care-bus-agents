@@ -1235,7 +1235,7 @@ fn source_urls_once(
                 let mut chosen: Vec<&str> = Vec::new();
                 for n in numbers {
                     let Some(url) = urls.get(&n) else { continue };
-                    if written.iter().any(|w| w == url) || contains_url(text, url) {
+                    if written.contains(url) || contains_url(text, url) {
                         continue;
                     }
                     written.push(url.clone());
@@ -1253,8 +1253,8 @@ fn source_urls_once(
                     out.pop();
                 }
                 if !chosen.is_empty() {
-                    if !out.is_empty() && !out.ends_with(char::is_whitespace) && !out.ends_with('(')
-                    {
+                    let after_space = out.chars().next_back().is_some_and(char::is_whitespace);
+                    if !out.is_empty() && !after_space && !out.ends_with('(') {
                         out.push(' ');
                     }
                     out.push('(');
