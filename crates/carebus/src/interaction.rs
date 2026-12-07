@@ -1,6 +1,7 @@
 //! Interaction agent: talks to the customer, holds a draft until every
 //! required field is known, and only then publishes to `bus:customer`.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -1156,6 +1157,183 @@ fn without_citation_markers(text: &str, max: usize) -> String {
     }
 }
 
+/// Whether `url` already appears in `haystack` as a whole link — preceded by the start, whitespace
+/// or `(`, and followed by the end, whitespace or punctuation. A bare `contains` would treat
+/// `https://x/a` as present in `https://x/ab` and drop the link from a different source.
+fn contains_url(haystack: &str, url: &str) -> bool {
+    let mut from = 0;
+    while let Some(i) = haystack[from..].find(url) {
+        let start = from + i;
+        let end = start + url.len();
+        let before = start == 0
+            || haystack[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_whitespace() || c == '(');
+        let after = end == haystack.len()
+            || haystack[end..].chars().next().is_some_and(|c| {
+                c.is_whitespace()
+                    || matches!(c, ')' | '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'')
+            });
+        if before && after {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
+}
+
+/// One pass of [`with_source_urls`]: scan the text and replace every citation marker this pass
+/// encounters with the URL of the source it names.
+///
+/// The visitor's reply has no numbered source list to follow a marker to, so the document's URL is
+/// the only useful form of a citation there; the case facts keep the markers and their citation
+/// ids untouched (the audit trail). A number the sources do not map to an absolute URL — a file
+/// source, an ambiguous number — is dropped, and a marker whose every part resolves to nothing
+/// disappears exactly as [`strip_once`] removes it. A bracket outside `1..=max`, or one that is
+/// not a comma list of numbers (`[2026]`, `[x]`, `[+1]`), is prose and stays.
+///
+/// The URLs take the marker's place as ` (url1 url2)` — the space BEFORE the marker goes, the one
+/// after it stays (matching strata_rag's rewrite) — and a URL already in the text, or already
+/// written by an earlier marker, is not written twice.
+fn source_urls_once(
+    text: &str,
+    max: usize,
+    urls: &HashMap<usize, String>,
+    written: &mut Vec<String>,
+) -> String {
+    // The marker's inner text as citation numbers: every comma part an integer in `1..=max`, none
+    // with a leading `+` (the Lean model's rule, shared with `strip_once`).
+    let cited = |inner: &str| -> Option<Vec<usize>> {
+        let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let mut numbers = Vec::with_capacity(parts.len());
+        for part in parts {
+            if part.starts_with('+') {
+                return None;
+            }
+            let n = part.parse::<usize>().ok()?;
+            if !(1..=max).contains(&n) {
+                return None;
+            }
+            numbers.push(n);
+        }
+        Some(numbers)
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        let marker = after
+            .find(']')
+            .and_then(|close| cited(&after[..close]).map(|numbers| (close, numbers)));
+        match marker {
+            Some((close, numbers)) => {
+                let mut chosen: Vec<&str> = Vec::new();
+                for n in numbers {
+                    let Some(url) = urls.get(&n) else { continue };
+                    if written.iter().any(|w| w == url) || contains_url(text, url) {
+                        continue;
+                    }
+                    written.push(url.clone());
+                    chosen.push(url);
+                }
+                // The marker goes with the space BEFORE it (as in `strip_once`): "source [1] and"
+                // reads "source (url) and", and a marker with nothing to show reads "source and".
+                if out.ends_with(' ') {
+                    out.pop();
+                }
+                // A `[` immediately before the marker was opened for prose that this marker was
+                // part of (`[[1]2]`); once the marker resolves, the stray opener would reach the
+                // visitor, so it goes with it.
+                if out.ends_with('[') {
+                    out.pop();
+                }
+                if !chosen.is_empty() {
+                    if !out.is_empty() && !out.ends_with(char::is_whitespace) && !out.ends_with('(')
+                    {
+                        out.push(' ');
+                    }
+                    out.push('(');
+                    out.push_str(&chosen.join(" "));
+                    out.push(')');
+                }
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push('[');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// The answer with every citation marker replaced by the URL of the document it cites, at a
+/// fixpoint.
+///
+/// The scan repeats for the same reason [`without_citation_markers`] repeats: removing an inner
+/// marker can join `[[1]2]` into a new `[2]` that names a different source. Each changing pass
+/// removes one `[` and no URL written here contains a bracket (the map refuses those), so the text
+/// cannot grow a new marker and the loop terminates.
+fn with_source_urls(text: &str, max: usize, urls: &HashMap<usize, String>) -> String {
+    let mut written = Vec::new();
+    let mut current = text.to_string();
+    loop {
+        let next = source_urls_once(&current, max, urls, &mut written);
+        if next == current {
+            return next;
+        }
+        current = next;
+    }
+}
+
+/// The number → absolute URL map a visitor's citation is resolved through.
+///
+/// `number` is strata's own prompt number, so it is authoritative only when the sources all carry
+/// one; with a mix of numbered and unnumbered sources a positional number would name the wrong
+/// document, so only the numbered entries are mapped and the rest fall back to marker removal.
+/// A duplicate number is ambiguous and gets no entry, and only an absolute http(s) `source` is a
+/// link — a file's name is not.
+fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String> {
+    let positional = !sources.iter().any(|s| s.get("number").is_some());
+    let mut out: HashMap<usize, String> = HashMap::new();
+    let mut seen: Vec<usize> = Vec::new();
+    for (index, source) in sources.iter().enumerate() {
+        let number = if positional {
+            index + 1
+        } else {
+            match source.get("number").and_then(Value::as_u64) {
+                Some(n) => n as usize,
+                None => continue,
+            }
+        };
+        if !(1..=max).contains(&number) {
+            continue;
+        }
+        let Some(url) = source.get("source").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
+        if !(url.starts_with("http://") || url.starts_with("https://"))
+            || url.contains('[')
+            || url.contains(']')
+        {
+            continue;
+        }
+        if seen.contains(&number) {
+            out.remove(&number);
+            continue;
+        }
+        seen.push(number);
+        out.insert(number, url.to_string());
+    }
+    out
+}
+
 /// Template replies in English, the default language. A rig agent can phrase these instead; the
 /// facts stay the same.
 pub fn compose_reply(r: &Resolution) -> String {
@@ -1256,33 +1434,39 @@ pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
             }
             // faq_ask returns `{answer, citations, sources, timings_ms}`. Only an answer
             // that cites at least one source is grounded; anything else escalates. The stored
-            // answer keeps its markers and ids (the audit trail); what the visitor reads does not.
+            // answer keeps its markers and ids (the audit trail); the visitor's text carries the
+            // article URL where the source has one, and no marker otherwise.
             "faq" => {
                 let faq = f.get("faq");
                 let cited = faq
                     .and_then(|x| x["citations"].as_array())
                     .map_or(0, Vec::len);
+                let sources: &[Value] = faq
+                    .and_then(|x| x["sources"].as_array())
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
                 // The sources' own numbering bounds what can be a citation. `cited` is a DEDUPED
                 // count, not that bound: an answer citing [1] and [5] over five sources has two
                 // citations, and bounding by the count left `[5]` in the visitor's text (measured
                 // live 2026-11-27). Per-document sources carry their prompt `number`; chunk
                 // sources are numbered 1..n by position.
-                let bound = faq
-                    .and_then(|x| x["sources"].as_array())
-                    .and_then(|s| {
-                        s.iter()
-                            .filter_map(|v| v.get("number").and_then(serde_json::Value::as_u64))
-                            .max()
-                            .map(|n| n as usize)
-                            .or((!s.is_empty()).then_some(s.len()))
-                    })
+                let bound = sources
+                    .iter()
+                    .filter_map(|v| v.get("number").and_then(serde_json::Value::as_u64))
+                    .max()
+                    .map(|n| n as usize)
+                    .or((!sources.is_empty()).then_some(sources.len()))
                     .unwrap_or(cited);
+                let urls = source_urls_by_number(sources, bound);
                 let answer = faq
                     .and_then(|x| x["answer"].as_str())
                     .map(str::trim)
                     .filter(|a| !a.is_empty());
                 match answer {
-                    Some(a) if cited > 0 => without_citation_markers(&unescaped_newlines(a), bound),
+                    Some(a) if cited > 0 => without_citation_markers(
+                        &with_source_urls(&unescaped_newlines(a), bound, &urls),
+                        bound,
+                    ),
                     _ => c.faq_fallback.into(),
                 }
             }
@@ -1535,6 +1719,205 @@ mod tests {
             compose_reply(&r),
             "Care Bus is open source.\n\nhttps://github.com/nonagenticai/care-bus-agents"
         );
+    }
+
+    /// A grounded FAQ resolution over the live fixture: the answer, the cited ids and the sources
+    /// exactly as `faq_ask` hands them over.
+    fn faq_resolution(answer: &str, cited: &[&str], sources: Value) -> Resolution {
+        let mut r: Resolution = serde_json::from_str(LIVE_FAQ_RESOLVED).unwrap();
+        r.facts["faq"] = serde_json::json!({
+            "answer": answer, "citations": cited, "sources": sources, "timings_ms": {}
+        });
+        r
+    }
+
+    #[test]
+    fn faq_reply_links_the_cited_article_url() {
+        // The owner's report, 2026-12-07: a visitor needs the article's URL, not `[1]`. The URL is
+        // in the source the answer already cites; the reply writes it where the marker stood.
+        let r = faq_resolution(
+            "Throughput is money the system generates [1].",
+            &["a"],
+            serde_json::json!([{
+                "number": 1,
+                "chunk_id": "a",
+                "document_id": "d1",
+                "source": "https://nonagentic.ai/blog/the-goal-is-throughput",
+                "title": "The goal is throughput"
+            }]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput is money the system generates (https://nonagentic.ai/blog/the-goal-is-throughput)."
+        );
+        // The facts keep what the model wrote: the case record is the audit trail.
+        assert_eq!(
+            r.facts["faq"]["answer"],
+            "Throughput is money the system generates [1]."
+        );
+    }
+
+    #[test]
+    fn faq_reply_links_a_mixed_citation_and_drops_the_file_source() {
+        let r = faq_resolution(
+            "Throughput [1, 2] is the measure.",
+            &["a", "b"],
+            serde_json::json!([
+                {"number": 1, "chunk_id": "a", "source": "https://nonagentic.ai/blog/the-goal-is-throughput"},
+                {"number": 2, "chunk_id": "b", "source": "annual-report-2025.pdf"}
+            ]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput (https://nonagentic.ai/blog/the-goal-is-throughput) is the measure."
+        );
+    }
+
+    #[test]
+    fn faq_reply_links_the_same_article_once() {
+        let r = faq_resolution(
+            "Throughput [1]. Profit [1].",
+            &["a"],
+            serde_json::json!([{"number": 1, "chunk_id": "a", "source": "https://nonagentic.ai/blog/x"}]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput (https://nonagentic.ai/blog/x). Profit."
+        );
+    }
+
+    #[test]
+    fn faq_reply_keeps_a_url_the_answer_already_carries() {
+        let r = faq_resolution(
+            "See https://example.test/a [1].",
+            &["a"],
+            serde_json::json!([{"number": 1, "chunk_id": "a", "source": "https://example.test/a"}]),
+        );
+        assert_eq!(compose_reply(&r), "See https://example.test/a.");
+
+        // A longer URL with the same prefix is a different source: the link is not suppressed.
+        let r = faq_resolution(
+            "See https://example.test/ab [1].",
+            &["a"],
+            serde_json::json!([{"number": 1, "chunk_id": "a", "source": "https://example.test/a"}]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "See https://example.test/ab (https://example.test/a)."
+        );
+    }
+
+    #[test]
+    fn faq_reply_leaves_prose_brackets_alone() {
+        let r = faq_resolution(
+            "The 2026 [5] review [x] and [+1] cite [2026].",
+            &["a"],
+            serde_json::json!([{"number": 1, "chunk_id": "a", "source": "https://example.test/a"}]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "The 2026 [5] review [x] and [+1] cite [2026]."
+        );
+    }
+
+    #[test]
+    fn faq_reply_does_not_number_a_mixed_source_list_positionally() {
+        // One source carries strata's prompt number and one does not: a positional number for the
+        // second would name the wrong document, so only the numbered entry is a link and the other
+        // marker is removed as before.
+        let r = faq_resolution(
+            "Throughput [1] and margin [2].",
+            &["a", "b"],
+            serde_json::json!([
+                {"number": 1, "chunk_id": "a", "source": "https://nonagentic.ai/blog/x"},
+                {"chunk_id": "b", "source": "https://nonagentic.ai/blog/y"}
+            ]),
+        );
+        // `[2]` is out of the bound the numbered sources set (max number 1), so the proven strip
+        // leaves it as prose; only the numbered source is linked.
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput (https://nonagentic.ai/blog/x) and margin [2]."
+        );
+    }
+
+    #[test]
+    fn faq_reply_numbers_unnumbered_sources_by_position() {
+        // Older strata hands chunk sources without a prompt number; they are numbered 1..n by
+        // position, the same rule the citation bound already uses.
+        let r = faq_resolution(
+            "Throughput [1] and margin [2].",
+            &["a", "b"],
+            serde_json::json!([
+                {"chunk_id": "a", "source": "https://nonagentic.ai/blog/x"},
+                {"chunk_id": "b", "source": "annual-report-2025.pdf"}
+            ]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput (https://nonagentic.ai/blog/x) and margin."
+        );
+    }
+
+    #[test]
+    fn faq_reply_treats_a_duplicate_source_number_as_ambiguous() {
+        let r = faq_resolution(
+            "Throughput [1].",
+            &["a"],
+            serde_json::json!([
+                {"number": 1, "chunk_id": "a", "source": "https://nonagentic.ai/blog/x"},
+                {"number": 1, "chunk_id": "b", "source": "https://nonagentic.ai/blog/y"}
+            ]),
+        );
+        assert_eq!(compose_reply(&r), "Throughput.");
+    }
+
+    #[test]
+    fn url_substitution_terminates_on_a_rejoined_marker() {
+        let urls: HashMap<usize, String> = [
+            (1, "https://example.test/1".to_string()),
+            (2, "https://example.test/2".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        // Removing the inner marker must not join `2]` back into a citation without a URL.
+        assert_eq!(
+            with_source_urls("[[1]2]", 2, &urls),
+            "(https://example.test/1)2]"
+        );
+        assert!(!with_source_urls("[[1]2]", 2, &urls).contains('['));
+    }
+
+    #[test]
+    fn url_substitution_is_idempotent_exhaustively() {
+        let urls: HashMap<usize, String> = [(1, "https://x/1".to_string())].into_iter().collect();
+        fn visit(
+            text: &mut String,
+            remaining: usize,
+            urls: &HashMap<usize, String>,
+            checked: &mut usize,
+        ) {
+            let once = with_source_urls(text, 2, urls);
+            assert_eq!(
+                with_source_urls(&once, 2, urls),
+                once,
+                "url substitution is not idempotent for {text:?}"
+            );
+            *checked += 1;
+            if remaining == 0 {
+                return;
+            }
+            for c in ['[', ']', '1', '2', 'a', ' '] {
+                text.push(c);
+                visit(text, remaining - 1, urls, checked);
+                text.pop();
+            }
+        }
+
+        let mut checked = 0usize;
+        let mut text = String::new();
+        visit(&mut text, 5, &urls, &mut checked);
+        assert_eq!(checked, 9_331, "every shape of length 0..=5 was checked");
     }
 
     #[test]
