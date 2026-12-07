@@ -17,10 +17,12 @@ use uuid::Uuid;
 
 use super::store::RunScope;
 use super::{Profile, SourceKind};
+use crate::conveyor::ConveyorCfg;
 use crate::upstream::{self, Auth};
 
 pub const SUBMIT_REPORT: &str = "submit_report";
 pub const STRATA_SEARCH: &str = "strata_search";
+pub const DRAWING_VECTORISE: &str = "drawing_vectorise";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepStatus {
@@ -195,6 +197,24 @@ pub fn strata_search_spec() -> Value {
     )
 }
 
+/// The run's uploaded images, stored in conveyor beside the strata ingest (the upload dual-write); the ids
+/// are the run's `conveyor_document_ids`. Slow: one render at a time, about 85 seconds.
+pub fn drawing_vectorise_spec() -> Value {
+    function_spec(
+        DRAWING_VECTORISE,
+        "Vectorise an image uploaded to this run into an SVG drawing. Takes about 85 seconds. `document` is \
+         one of the run's conveyor document ids (`conveyor_document_ids`).",
+        json!({
+            "type": "object",
+            "properties": {
+                "document": {"type": "string",
+                    "description": "One of the run's conveyor document ids (a uuid)."}
+            },
+            "required": ["document"]
+        }),
+    )
+}
+
 /// A tool result as text: a JSON string as is, anything else as pretty JSON.
 pub fn value_text(v: &Value) -> String {
     match v {
@@ -225,6 +245,8 @@ const MCP_LIST_TTL: Duration = Duration::from_secs(300);
 pub struct LiveTools {
     pub mcp: Option<Arc<HttpMcp>>,
     pub strata: Option<StrataCfg>,
+    /// conveyor (`CONVEYOR_URL`): `drawing_vectorise`. `None` = the tool is not offered and refuses visibly.
+    pub conveyor: Option<ConveyorCfg>,
     pub http: reqwest::Client,
     /// Long-running MCP tools (`MCP_TASK_TOOLS`) and the database their tasks are kept in; `None` = none.
     pub tasks: Option<TaskTools>,
@@ -249,11 +271,18 @@ impl LiveTools {
         Self {
             mcp,
             strata,
+            conveyor: None,
             http,
             listed: Mutex::new(None),
             warned: Mutex::new(HashSet::new()),
             tasks: None,
         }
+    }
+
+    /// Offer `drawing_vectorise` against this conveyor.
+    pub fn with_conveyor(mut self, conveyor: Option<ConveyorCfg>) -> Self {
+        self.conveyor = conveyor;
+        self
     }
 
     /// Start the configured long-running tools as MCP tasks kept in `db` (crate::mcp_tasks).
@@ -496,6 +525,44 @@ impl LiveTools {
             Err(e) => ToolOutcome::error(e),
         }
     }
+
+    /// conveyor's `media.generate_svg` for one uploaded image. Acts for the run's tenant with that tenant's
+    /// care-bus licence (the same one its MCP calls carry): no licence, no tool.
+    async fn drawing_vectorise(&self, ctx: &ToolCtx<'_>, args: &Value) -> ToolOutcome {
+        let Some(cfg) = self.conveyor.as_ref() else {
+            return ToolOutcome::denied(
+                "drawing_vectorise is not available: conveyor is not configured (CONVEYOR_URL)",
+            );
+        };
+        let Some(mcp) = &self.mcp else {
+            return ToolOutcome::denied(
+                "drawing_vectorise needs the tenant's care-bus licence, which comes with MCP (MCP_URL)",
+            );
+        };
+        let Some(document) = args["document"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|s| Uuid::parse_str(s).ok())
+        else {
+            return ToolOutcome::error(
+                "`document` must be a conveyor document id (a uuid) from this run's `conveyor_document_ids`",
+            );
+        };
+        let creds = match mcp.credentials(ctx.tenant).await {
+            Ok(c) => c,
+            Err(e) => {
+                return ToolOutcome::error(format!(
+                    "the tenant's care-bus licence is unavailable: {e:#}"
+                ));
+            }
+        };
+        match crate::conveyor::generate_svg(&self.http, cfg, creds.licence_token(), document).await
+        {
+            Ok(svg) => ToolOutcome::ok(svg),
+            Err(e) => ToolOutcome::error(e),
+        }
+    }
 }
 
 /// strata_rag `/api/query` results as the tool result: JSON `{"results": [{chunk_id, document_id, title, source,
@@ -555,6 +622,9 @@ impl ToolSet for LiveTools {
         if self.strata_for(ctx).is_some() {
             out.push(strata_search_spec());
         }
+        if self.conveyor.is_some() && self.mcp.is_some() {
+            out.push(drawing_vectorise_spec());
+        }
         let listed = self.mcp_tools(ctx.tenant).await;
         for name in ctx.profile.mcp_allow_list() {
             match listed.iter().find(|t| t.name == *name) {
@@ -588,6 +658,9 @@ impl ToolSet for LiveTools {
     async fn call(&self, ctx: &ToolCtx<'_>, name: &str, args: &Value) -> ToolOutcome {
         if name == STRATA_SEARCH {
             return self.strata_search(ctx, args).await;
+        }
+        if name == DRAWING_VECTORISE {
+            return self.drawing_vectorise(ctx, args).await;
         }
         if !ctx.profile.mcp_allow_list().contains(&name) {
             return ToolOutcome::denied(format!("{name} is not available to this profile"));

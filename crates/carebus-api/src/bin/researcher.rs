@@ -151,6 +151,14 @@ async fn main() -> Result<()> {
         }
         None => {}
     }
+    // Uploaded images are stored in conveyor at upload time; `drawing_vectorise` vectorises one. Unset =
+    // the tool is not offered and refuses visibly.
+    tools =
+        tools.with_conveyor(
+            env("CONVEYOR_URL").map(|url| carebus_api::conveyor::ConveyorCfg {
+                url: url.trim_end_matches('/').to_string(),
+            }),
+        );
     let tools = Arc::new(tools);
     // The platform model is migration 0033's row (carebus-api seeds it; this may start first, so
     // seed it here too when absent). The env variables are bootstrap only: they are the fallback

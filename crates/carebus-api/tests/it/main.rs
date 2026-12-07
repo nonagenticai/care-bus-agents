@@ -10,6 +10,7 @@ mod context_space_create;
 mod context_space_override;
 mod contract_fixtures;
 mod conversations;
+mod conveyor;
 mod demo;
 mod effective;
 mod events;
