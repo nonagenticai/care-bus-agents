@@ -1625,8 +1625,15 @@ mod tests {
     fn field_hints_name_every_edition_language_and_the_given_email() {
         assert_eq!(
             field_hint("email"),
-            "The email address the customer gives, exactly as given."
+            "Only the email address, exactly as given (e.g. ada@example.com); never a whole sentence."
         );
+        for field in ["name", "company"] {
+            assert!(
+                field_hint(field).ends_with("never a whole sentence."),
+                "{field}: {}",
+                field_hint(field)
+            );
+        }
         let hint = field_hint("language");
         for code in crate::language::codes() {
             assert!(hint.contains(code), "{code} missing from {hint}");
