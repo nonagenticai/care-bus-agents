@@ -46,7 +46,9 @@ pub struct ToolExecutor<M: McpClient> {
 pub fn tool_timeout(tool: &str, get: impl Fn(&str) -> Option<String>) -> Duration {
     let (key, default) = match tool {
         "faq" => ("TOOL_TIMEOUT_MS_FAQ", 300_000),
-        "ebook" | "early-access" | "handover" => ("TOOL_TIMEOUT_MS_ACTION", 30_000),
+        // Website actions, including the conveyor capture family: a capture makes four sequential
+        // writes (the card and three field values), so the 3 s read budget cut a live capture off.
+        "ebook" | "early-access" | "handover" | "crm" => ("TOOL_TIMEOUT_MS_ACTION", 30_000),
         _ => ("TOOL_TIMEOUT_MS", 3_000),
     };
     Duration::from_millis(get(key).and_then(|v| v.parse().ok()).unwrap_or(default))
