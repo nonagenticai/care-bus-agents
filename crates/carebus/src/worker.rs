@@ -36,12 +36,11 @@ pub const CASE_NO_CONVERSATION: &str =
 /// The steps whose tool takes the case's conversation id: the website handover and the conveyor
 /// capture family. The id comes from the case link (`chat::case_conv_key`), never from a slot the
 /// model fills, so every retry of a turn reuses the tool's own idempotency key.
-pub const CONVERSATION_TOOLS: [(&str, &str); 5] = [
+pub const CONVERSATION_TOOLS: [(&str, &str); 4] = [
     ("handover", "request"),
     ("crm", "capture_lead"),
     ("crm", "add_note"),
     ("crm", "link_contact_company"),
-    ("helpdesk", "create_ticket"),
 ];
 
 /// Whether `worker.action` is one of [`CONVERSATION_TOOLS`].

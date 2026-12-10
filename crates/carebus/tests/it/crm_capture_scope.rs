@@ -56,7 +56,6 @@ fn only_the_conversation_tools_take_the_cases_conversation() {
         ("crm", "capture_lead"),
         ("crm", "add_note"),
         ("crm", "link_contact_company"),
-        ("helpdesk", "create_ticket"),
     ] {
         assert!(takes_conversation(worker, action), "{worker}.{action}");
     }
@@ -65,6 +64,7 @@ fn only_the_conversation_tools_take_the_cases_conversation() {
         ("order", "get_order"),
         ("faq", "ask"),
         ("handover", "status"),
+        ("helpdesk", "create_ticket"),
     ] {
         assert!(!takes_conversation(worker, action), "{worker}.{action}");
     }
