@@ -157,7 +157,7 @@ fn tool_timeout_defaults_and_overrides() {
     let none = |_: &str| None;
     assert_eq!(tool_timeout("order", none), Duration::from_millis(3_000));
     assert_eq!(tool_timeout("faq", none), Duration::from_millis(300_000));
-    for action in ["ebook", "early-access", "handover"] {
+    for action in ["ebook", "early-access", "handover", "crm"] {
         assert_eq!(
             tool_timeout(action, none),
             Duration::from_millis(30_000),
@@ -170,7 +170,8 @@ fn tool_timeout_defaults_and_overrides() {
         "TOOL_TIMEOUT_MS_ACTION" => Some("12000".to_string()),
         _ => None,
     };
-    assert_eq!(tool_timeout("crm", set), Duration::from_millis(1_500));
+    assert_eq!(tool_timeout("order", set), Duration::from_millis(1_500));
+    assert_eq!(tool_timeout("crm", set), Duration::from_millis(12_000));
     assert_eq!(tool_timeout("faq", set), Duration::from_millis(9_000));
     assert_eq!(tool_timeout("ebook", set), Duration::from_millis(12_000));
     assert_eq!(

@@ -62,10 +62,12 @@ pub fn field_hint(field: &str) -> &str {
         // book-fulfillment refused it (invalid_language; it takes edition codes). The email is the
         // address the customer gives (which need not be the record's), and every edition the worker
         // accepts is listed: a missing pl made a live Polish request default to en (2026-11-30).
-        "email" => "The email address the customer gives, exactly as given.",
+        "email" => {
+            "Only the email address, exactly as given (e.g. ada@example.com); never a whole sentence."
+        }
         // The lead space: what the visitor is called and where they work, in their own words.
-        "name" => "The visitor's own name.",
-        "company" => "The visitor's company name.",
+        "name" => "Only the visitor's personal name (e.g. Ada Lovelace), never a whole sentence.",
+        "company" => "Only the company name (e.g. Analytical Engines), never a whole sentence.",
         "language" => "The edition's language code: en, nl, de, fr, es, pl, he or ar.",
         other => other,
     }
@@ -423,6 +425,88 @@ fn language_code(text: &str) -> Option<&'static str> {
                 .find(|(code, name)| *code == word.as_str() || name.to_ascii_lowercase() == word)
                 .map(|(code, _)| code)
         })
+}
+
+/// The first email address in `text`, as written: the run of address characters around the `@`,
+/// with the sentence's trailing punctuation trimmed. `None` without a dot in the domain.
+fn first_email(text: &str) -> Option<&str> {
+    let at = text.find('@')?;
+    let mut start = at;
+    for (i, c) in text[..at].char_indices().rev() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '%' | '+' | '-') {
+            start = i;
+        } else {
+            break;
+        }
+    }
+    let mut end = at + 1;
+    for (i, c) in text[at + 1..].char_indices() {
+        if c.is_ascii_alphanumeric() || matches!(c, '.' | '-') {
+            end = at + 1 + i + c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let candidate = text[start..end].trim_matches('.');
+    let (_, domain) = candidate.split_once('@')?;
+    domain.contains('.').then_some(candidate)
+}
+
+/// `s` without any of `prefixes` (case-insensitive) at its start.
+fn strip_prefix_ci<'a>(s: &'a str, prefixes: &[&str]) -> &'a str {
+    let lower = s.to_ascii_lowercase();
+    for p in prefixes {
+        if lower.starts_with(p) {
+            return s[p.len()..].trim_start();
+        }
+    }
+    s
+}
+
+/// `s` without surrounding whitespace, quotes or sentence punctuation.
+fn trim_edges(s: &str) -> &str {
+    s.trim()
+        .trim_matches(|c: char| matches!(c, ',' | '.' | '!' | ';' | ':' | '"' | '\''))
+}
+
+/// The qualifier echoes whole sentences into the lead's slots ("I'm Ada Lovelace,
+/// ada@example.com, from Analytical Engines"); a card wants the three values alone. Deterministic:
+/// the email becomes the address in the sentence, the name the person's own words, the company the
+/// part after "from". A value with nothing to clean is unchanged.
+fn normalize_lead_slots(slots: &mut Slots) {
+    if let Some(v) = slots.get("email").map(str::to_owned)
+        && let Some(email) = first_email(&v)
+        && email != v
+    {
+        slots.set("email", email);
+    }
+    if let Some(v) = slots.get("name").map(str::to_owned) {
+        let v = strip_prefix_ci(
+            v.trim(),
+            &[
+                "i'm ",
+                "i am ",
+                "my name is ",
+                "this is ",
+                "it's ",
+                "we're ",
+                "we are ",
+            ],
+        );
+        let v = match v.split_once(',') {
+            Some((head, _)) => head,
+            None => v,
+        };
+        let v = match v.to_ascii_lowercase().find(" from ") {
+            Some(i) => &v[..i],
+            None => v,
+        };
+        slots.set("name", trim_edges(v));
+    }
+    if let Some(v) = slots.get("company").map(str::to_owned) {
+        let v = strip_prefix_ci(v.trim(), &["from ", "we're ", "we are ", "at "]);
+        slots.set("company", trim_edges(v));
+    }
 }
 
 /// A direct answer to the question the agent just asked is that field's value, even when the model's
@@ -848,6 +932,7 @@ impl<Q: Qualifier> Interaction<Q> {
                 Some(space) => {
                     echo_awaited(d, text);
                     fill_question(&space.required, &mut d.slots, text);
+                    normalize_lead_slots(&mut d.slots);
                     if let Some(first) = d.slots.missing(&space.required).first() {
                         d.awaiting = Some((*first).to_string());
                         answer = Some(Turn::Ask(self.question_in(first, &language)));
@@ -2133,6 +2218,36 @@ mod tests {
             ),
             (Some("return"), Some("ORD-58213"), None)
         );
+    }
+
+    #[test]
+    fn lead_slots_are_the_values_alone_not_the_sentence() {
+        let mut slots = Slots::of(&[
+            (
+                "name",
+                "I'm Ada Lovelace, ada.lovelace@example.com, from Analytical Engines.",
+            ),
+            ("email", "It's ada.lovelace@example.com."),
+            ("company", "from Analytical Engines."),
+        ]);
+        normalize_lead_slots(&mut slots);
+        assert_eq!(slots.get("name"), Some("Ada Lovelace"));
+        assert_eq!(slots.get("email"), Some("ada.lovelace@example.com"));
+        assert_eq!(slots.get("company"), Some("Analytical Engines"));
+        // A value with nothing to clean is unchanged.
+        let mut clean = Slots::of(&[
+            ("name", "Ada Lovelace"),
+            ("email", "ada@example.com"),
+            ("company", "Analytical Engines"),
+        ]);
+        normalize_lead_slots(&mut clean);
+        assert_eq!(clean.get("name"), Some("Ada Lovelace"));
+        assert_eq!(clean.get("email"), Some("ada@example.com"));
+        assert_eq!(clean.get("company"), Some("Analytical Engines"));
+        // No address in the value: the email slot keeps what the visitor said.
+        let mut no_mail = Slots::of(&[("email", "I would rather not say")]);
+        normalize_lead_slots(&mut no_mail);
+        assert_eq!(no_mail.get("email"), Some("I would rather not say"));
     }
 
     #[test]
