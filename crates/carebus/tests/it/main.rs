@@ -1,6 +1,7 @@
 //! One integration-test binary per crate: a single link, and libtest runs every test in parallel.
 mod ack;
 mod common;
+mod crm_capture_scope;
 mod deadline;
 mod effective_tenant;
 mod executor;

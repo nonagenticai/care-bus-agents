@@ -63,6 +63,9 @@ pub fn field_hint(field: &str) -> &str {
         // address the customer gives (which need not be the record's), and every edition the worker
         // accepts is listed: a missing pl made a live Polish request default to en (2026-11-30).
         "email" => "The email address the customer gives, exactly as given.",
+        // The lead space: what the visitor is called and where they work, in their own words.
+        "name" => "The visitor's own name.",
+        "company" => "The visitor's company name.",
         "language" => "The edition's language code: en, nl, de, fr, es, pl, he or ar.",
         other => other,
     }

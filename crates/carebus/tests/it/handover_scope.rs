@@ -7,7 +7,7 @@ use carebus::domain::{
     RequestType, TOOL_CALL, WORK_FAILED, WORK_REQUESTED, WorkOutcome, WorkRequest,
 };
 use carebus::spaces::{ContextSpace, SpaceCatalog};
-use carebus::worker::{HANDOVER_NO_CONVERSATION, Worker};
+use carebus::worker::{CASE_NO_CONVERSATION, Worker};
 use serde_json::json;
 
 use crate::common::{bus, entries, wait_entries};
@@ -83,7 +83,7 @@ async fn a_case_without_a_conversation_fails_before_any_call() {
         .iter()
         .map(|e| e.payload_as().unwrap())
         .collect();
-    assert_eq!(failed[0].error.as_deref(), Some(HANDOVER_NO_CONVERSATION));
+    assert_eq!(failed[0].error.as_deref(), Some(CASE_NO_CONVERSATION));
     assert!(!failed[0].retryable);
     assert!(
         entries(&bus, &bus.streams.tool("handover"))

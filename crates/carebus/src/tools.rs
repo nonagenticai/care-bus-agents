@@ -38,6 +38,7 @@ pub trait ToolClient: Send + Sync + 'static {
 pub fn requirements(tool: &str, method: &str) -> Option<&'static [&'static str]> {
     Some(match (tool, method) {
         ("crm", "verify_customer") => &["customer_id"],
+        ("crm", "capture_lead") => &["name", "source", "email", "company_name"],
         ("order", "get_order" | "get_payments") => &["order_id"],
         ("order", "create_rma") => &["order_id", "reason"],
         ("order", "create_warranty_claim") => &["order_id", "defect"],
@@ -202,6 +203,17 @@ impl FakeTools {
             }
             ("handover", "request") => self.once(key, |n| {
                 json!({"status": "handed_over", "topic": format!("visitor-{}", 100 + n)})
+            }),
+            // The conveyor capture tool idempotent per conversation: one card per call key.
+            ("crm", "capture_lead") => self.once(key, |n| {
+                json!({
+                    "id": format!("card-{}", 500 + n),
+                    "name": s("name"),
+                    "source": s("source"),
+                    "email": s("email"),
+                    "company_name": s("company_name"),
+                    "conversation_id": s("conversation_id"),
+                })
             }),
             _ => return Err(ToolError::fatal(format!("unknown tool {tool}.{method}"))),
         })
