@@ -28,10 +28,39 @@ pub const FAQ_SCOPE_UNAVAILABLE: &str =
     "faq_scope_unavailable: carebus-api could not say which stores chat may search";
 /// The error of a `faq.ask` step when every store of the tenant is walled for a legal matter (non-retryable).
 pub const FAQ_NO_STORES: &str = "faq_no_stores: every knowledge store is walled for a legal matter";
-/// The error of a `handover.request` step whose case has no conversation link (non-retryable): there is
-/// nothing to hand over to a person.
-pub const HANDOVER_NO_CONVERSATION: &str =
+/// The error of a step whose tool takes the case's conversation id when the case has no
+/// conversation link (non-retryable): there is nothing to hand over or capture against.
+pub const CASE_NO_CONVERSATION: &str =
     "handover_no_conversation: the case is not linked to a conversation";
+
+/// The steps whose tool takes the case's conversation id: the website handover and the conveyor
+/// capture family. The id comes from the case link (`chat::case_conv_key`), never from a slot the
+/// model fills, so every retry of a turn reuses the tool's own idempotency key.
+pub const CONVERSATION_TOOLS: [(&str, &str); 4] = [
+    ("handover", "request"),
+    ("crm", "capture_lead"),
+    ("crm", "add_note"),
+    ("crm", "link_contact_company"),
+];
+
+/// Whether `worker.action` is one of [`CONVERSATION_TOOLS`].
+pub fn takes_conversation(worker: &str, action: &str) -> bool {
+    CONVERSATION_TOOLS
+        .iter()
+        .any(|(w, a)| *w == worker && *a == action)
+}
+
+/// `w` with the conversation id in its arguments (and an object body, whatever the plan sent).
+pub fn with_conversation(w: &WorkRequest, conversation_id: &str) -> WorkRequest {
+    let mut w = w.clone();
+    if !w.args.is_object() {
+        w.args = Value::Object(serde_json::Map::new());
+    }
+    if let Value::Object(args) = &mut w.args {
+        args.insert("conversation_id".into(), Value::from(conversation_id));
+    }
+    w
+}
 
 /// The consumer group of the worker for `tool`; also what `Streams::consumer_group` reports.
 pub fn group_for(tool: &str) -> String {
@@ -161,8 +190,8 @@ impl Worker {
             Ok(w) => w,
             Err((msg, retryable)) => return self.finish(outcome(&w, Err((msg, retryable)))).await,
         };
-        // `handover.request` takes the case's own conversation, never one the plan or the model names.
-        let w = match self.handover_scoped(&w).await {
+        // The conversation-taking tools get the case's own conversation, never one the plan or the model names.
+        let w = match self.conversation_scoped(&w).await {
             Ok(w) => w,
             Err(msg) => return self.finish(outcome(&w, Err((msg, false)))).await,
         };
@@ -293,11 +322,11 @@ impl Worker {
         Ok(w)
     }
 
-    /// `handover.request` hands over the case's own conversation: its id comes from the case link
-    /// (`chat::case_conv_key`), never from a slot the model fills. A case with no live link fails the
-    /// step non-retryably — there is nothing to hand over.
-    async fn handover_scoped(&self, w: &WorkRequest) -> Result<WorkRequest, String> {
-        if w.worker != "handover" || w.action != "request" {
+    /// The conversation-taking tools ([`CONVERSATION_TOOLS`]) act on the case's own conversation: its id comes
+    /// from the case link (`chat::case_conv_key`), never from a slot the model fills. A case with no live link
+    /// fails the step non-retryably — there is nothing to hand over or capture against.
+    async fn conversation_scoped(&self, w: &WorkRequest) -> Result<WorkRequest, String> {
+        if !takes_conversation(&w.worker, &w.action) {
             return Ok(w.clone());
         }
         let conv: Option<String> = self
@@ -305,18 +334,11 @@ impl Worker {
             .conn()
             .get(chat::case_conv_key(&self.bus, &w.case_id))
             .await
-            .map_err(|e| format!("handover conversation lookup failed: {e}"))?;
+            .map_err(|e| format!("conversation lookup failed: {e}"))?;
         let Some(conv) = conv.filter(|c| !c.is_empty()) else {
-            return Err(HANDOVER_NO_CONVERSATION.into());
+            return Err(CASE_NO_CONVERSATION.into());
         };
-        let mut w = w.clone();
-        if !w.args.is_object() {
-            w.args = Value::Object(serde_json::Map::new());
-        }
-        if let Value::Object(args) = &mut w.args {
-            args.insert("conversation_id".into(), Value::from(conv));
-        }
-        Ok(w)
+        Ok(with_conversation(w, &conv))
     }
 
     /// The customer's request text of `case` from the orchestrator's case hash (`case:{id}` field `request`);
