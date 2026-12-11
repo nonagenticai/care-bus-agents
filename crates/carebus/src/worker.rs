@@ -33,6 +33,11 @@ pub const FAQ_NO_STORES: &str = "faq_no_stores: every knowledge store is walled 
 pub const CASE_NO_CONVERSATION: &str =
     "handover_no_conversation: the case is not linked to a conversation";
 
+/// How long a conversation-taking step waits for the case's conversation link (the API writes it
+/// right after publishing the case, in the same request task), and how often it re-reads it.
+pub const CONVERSATION_LINK_WAIT: Duration = Duration::from_millis(1_000);
+pub const CONVERSATION_LINK_POLL: Duration = Duration::from_millis(20);
+
 /// The steps whose tool takes the case's conversation id: the website handover and the conveyor
 /// capture family. The id comes from the case link (`chat::case_conv_key`), never from a slot the
 /// model fills, so every retry of a turn reuses the tool's own idempotency key.
@@ -329,16 +334,26 @@ impl Worker {
         if !takes_conversation(&w.worker, &w.action) {
             return Ok(w.clone());
         }
-        let conv: Option<String> = self
-            .bus
-            .conn()
-            .get(chat::case_conv_key(&self.bus, &w.case_id))
-            .await
-            .map_err(|e| format!("conversation lookup failed: {e}"))?;
-        let Some(conv) = conv.filter(|c| !c.is_empty()) else {
-            return Err(CASE_NO_CONVERSATION.into());
-        };
-        Ok(with_conversation(w, &conv))
+        // carebus-api writes the case↔conversation link right after it publishes the case; a fast
+        // pipeline can reach this step first (measured: the capture work was dispatched 63 ms after
+        // publish, before the API's link, and the case failed non-retryably). The link is one Redis
+        // SET in the same request task, so a bounded wait covers it; nothing user-facing is awaited.
+        let deadline = tokio::time::Instant::now() + CONVERSATION_LINK_WAIT;
+        loop {
+            let conv: Option<String> = self
+                .bus
+                .conn()
+                .get(chat::case_conv_key(&self.bus, &w.case_id))
+                .await
+                .map_err(|e| format!("conversation lookup failed: {e}"))?;
+            if let Some(conv) = conv.filter(|c| !c.is_empty()) {
+                return Ok(with_conversation(w, &conv));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(CASE_NO_CONVERSATION.into());
+            }
+            tokio::time::sleep(CONVERSATION_LINK_POLL).await;
+        }
     }
 
     /// The customer's request text of `case` from the orchestrator's case hash (`case:{id}` field `request`);

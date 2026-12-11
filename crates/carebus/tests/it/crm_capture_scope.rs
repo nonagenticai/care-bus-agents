@@ -101,6 +101,34 @@ async fn the_capture_call_carries_the_cases_own_conversation() {
 }
 
 #[tokio::test]
+async fn a_link_written_just_after_the_case_publishes_is_waited_for() {
+    // carebus-api links the case right after publishing it, in its own task; the step may arrive
+    // first (measured 63 ms). The worker waits for the link instead of failing the case.
+    let bus = bus("capture-race").await;
+    let linked = bus.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        let _: Result<(), _> = redis::cmd("SET")
+            .arg(chat::case_conv_key(&linked, "CASE-r1"))
+            .arg("conv-race")
+            .query_async(&mut linked.conn())
+            .await;
+    });
+    let sp = lead_space();
+    let w = Worker::new(bus.clone(), "crm").with_spaces(SpaceCatalog::new(vec![sp.clone()]));
+    work(&w, &sp, &capture("CASE-r1")).await;
+    let calls: Vec<carebus::domain::ToolCall> = entries(&bus, &bus.streams.tool("crm"))
+        .await
+        .iter()
+        .filter(|e| e.event() == Some(TOOL_CALL))
+        .map(|e| e.payload_as().unwrap())
+        .collect();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].mcp_tool, "crm_capture_lead");
+    assert_eq!(calls[0].arguments["conversation_id"], "conv-race");
+}
+
+#[tokio::test]
 async fn a_case_without_a_conversation_fails_before_any_capture() {
     let bus = bus("capture-nolink").await;
     let sp = lead_space();
