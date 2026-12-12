@@ -78,6 +78,10 @@ pub const MCP_CREDENTIALS_PATH: &str = "/api/internal/mcp-credentials";
 /// Longest lifetime a credentials answer is believed for (licences caps bundle tokens at 60 minutes).
 const MAX_LIFETIME: Duration = Duration::from_secs(3600);
 
+/// Largest number of tool schemas cached per tenant. A catalogue larger than this is not cached beyond
+/// the cap: those calls are sent unvalidated (the server validates them), never refused.
+const MAX_SCHEMAS_PER_TENANT: usize = 1024;
+
 /// A token that can travel in a header as is: non-empty visible ASCII.
 fn header_safe(t: &str) -> bool {
     !t.is_empty() && t.len() <= 8192 && t.bytes().all(|b| b.is_ascii_graphic())
@@ -741,9 +745,11 @@ pub struct HttpMcp {
     pub sse_retry_base: Duration,
     /// Progress registrations, shared with every session's [`ProgressRouter`].
     sinks: Arc<ProgressSinks>,
-    /// The `input_schema` of each tool the last `tools/list` returned (tool name -> schema). A call is
-    /// validated against it before dispatch; a tool the listing did not carry keeps the server-side check.
-    tool_schemas: std::sync::Mutex<HashMap<String, Value>>,
+    /// The `input_schema` of each tool the last `tools/list` returned, keyed by tenant then tool name.
+    /// A call is validated against its OWN tenant's entry before dispatch, so one tenant's catalogue can
+    /// never be applied to another's call. A tool the listing did not carry, a tool listed without an
+    /// object schema, or a schema beyond [`MAX_SCHEMAS_PER_TENANT`], keeps the server-side check.
+    tool_schemas: std::sync::Mutex<HashMap<Uuid, HashMap<String, Value>>>,
 }
 
 impl HttpMcp {
@@ -954,25 +960,55 @@ impl HttpMcp {
         // Map through JSON so field names follow the MCP wire format, whatever rmcp's Rust types are.
         let v = serde_json::json!({ "tools": serde_json::to_value(&tools)? });
         let parsed = mcp_tools_from_list_result(&v);
-        // Remember each tool's schema so a later call is validated before it reaches the server. A tool
-        // listed without an object schema is removed: the server validates it, as before.
-        let mut schemas = self.tool_schemas.lock().unwrap_or_else(|p| p.into_inner());
+        // Remember each tool's schema FOR THIS TENANT, so a later call is validated before it reaches
+        // the server. The tenant's map is replaced on every listing, so it is bounded by the catalogue
+        // (and by MAX_SCHEMAS_PER_TENANT); a tool listed without an object schema, or beyond the cap,
+        // is absent and keeps the server-side validation.
+        let mut schemas: HashMap<String, Value> =
+            HashMap::with_capacity(parsed.len().min(MAX_SCHEMAS_PER_TENANT));
         for tool in &parsed {
-            if tool.input_schema.is_object() {
+            if tool.input_schema.is_object() && schemas.len() < MAX_SCHEMAS_PER_TENANT {
                 schemas.insert(tool.name.clone(), tool.input_schema.clone());
-            } else {
-                schemas.remove(&tool.name);
             }
         }
-        Ok(parsed)
-    }
-
-    /// The object `input_schema` the last `tools/list` gave for `name`, if any.
-    fn tool_schema(&self, name: &str) -> Option<Value> {
+        if parsed.len() > MAX_SCHEMAS_PER_TENANT {
+            tracing::warn!(
+                %tenant,
+                tools = parsed.len(),
+                cap = MAX_SCHEMAS_PER_TENANT,
+                "mcp: tool catalogue beyond the schema cache cap; the rest is sent unvalidated"
+            );
+        }
         self.tool_schemas
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .get(name)
+            .insert(tenant, schemas);
+        Ok(parsed)
+    }
+
+    /// Make sure `tenant`'s tool catalogue is cached, ONCE: the production executor calls this before
+    /// it consumes any call, so every dispatch is validated before it sends. A no-op once the tenant's
+    /// catalogue is cached. An error leaves the catalogue uncached and only means this tenant's calls
+    /// are sent unvalidated (the server validates them), so callers may continue.
+    pub async fn warm_catalogue(&self, tenant: Uuid) -> Result<()> {
+        if self
+            .tool_schemas
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .contains_key(&tenant)
+        {
+            return Ok(());
+        }
+        self.list_tools(tenant).await.map(|_| ())
+    }
+
+    /// The object `input_schema` the last `tools/list` gave `tenant` for `name`, if any.
+    fn tool_schema(&self, tenant: Uuid, name: &str) -> Option<Value> {
+        self.tool_schemas
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&tenant)
+            .and_then(|schemas| schemas.get(name))
             .cloned()
     }
 
@@ -1006,10 +1042,10 @@ impl HttpMcp {
         progress: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<Value, ToolError> {
         // Refuse a malformed call before it reaches the server: if the last `tools/list` gave this
-        // tool an `input_schema`, the arguments must satisfy it. A refusal is permanent (the model
-        // must correct the call), names the field, and sends no request at all — not even a session
-        // open. A tool the listing did not carry keeps the server-side validation.
-        if let Some(schema) = self.tool_schema(name) {
+        // tenant's tool an `input_schema`, the arguments must satisfy it. A refusal is permanent (the
+        // model must correct the call), names the field, and sends no request at all — not even a
+        // session open. A tool the listing did not carry keeps the server-side validation.
+        if let Some(schema) = self.tool_schema(tenant, name) {
             crate::toolschema::validate(&schema, &arguments)
                 .map_err(|e| ToolError::fatal(format!("mcp call {name} arguments refused: {e}")))?;
         }
@@ -1108,6 +1144,16 @@ impl McpClient for TenantMcp {
         self.mcp
             .call_tool_for_with_progress(self.tenant, name, arguments, Some(progress))
             .await
+    }
+
+    async fn warm_catalogue(&self) -> Result<(), ToolError> {
+        self.mcp
+            .warm_catalogue(self.tenant)
+            .await
+            .map_err(|e| ToolError {
+                message: format!("mcp tools/list: {e:#}"),
+                retryable: true,
+            })
     }
 }
 

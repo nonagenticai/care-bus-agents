@@ -8,10 +8,36 @@
 //! array of those), `required`, `properties` (recursively), `enum`, and `additionalProperties: false`.
 //! Every other keyword is ignored, never an error: a schema this subset does not model accepts what
 //! the server will judge.
+//!
+//! Some keywords change what is valid in a way this subset cannot model — `$ref`, `allOf`/`anyOf`/
+//! `oneOf` (they can add properties a closed object would otherwise refuse), array `items`, and the
+//! like. A schema anywhere in that position is treated as "cannot validate locally": the call is
+//! sent and the server judges it. That is deliberate — never falsely refuse a valid call.
 
 use std::fmt;
 
 use serde_json::{Map, Value};
+
+/// Keywords whose presence means this client cannot decide locally whether a value is valid.
+const UNSUPPORTED: &[&str] = &[
+    "$ref",
+    "allOf",
+    "anyOf",
+    "oneOf",
+    "not",
+    "patternProperties",
+    "propertyNames",
+    "items",
+    "prefixItems",
+    "contains",
+    "if",
+    "then",
+    "else",
+    "dependentSchemas",
+    "dependentRequired",
+    "unevaluatedProperties",
+    "unevaluatedItems",
+];
 
 /// A call whose arguments do not satisfy the tool's schema: which field, what was expected, what was sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,7 +82,36 @@ pub fn validate(schema: &Value, arguments: &Value) -> Result<(), SchemaError> {
     let Value::Object(schema) = schema else {
         return Ok(());
     };
+    // A schema using a construct this subset does not model cannot be judged locally: send the
+    // call and let the server decide, rather than false-refuse a valid one.
+    if cannot_validate(schema) {
+        return Ok(());
+    }
     check(schema, arguments, "")
+}
+
+/// Whether `schema`, or any subschema it nests, uses a keyword this subset cannot model. Only
+/// schema-bearing positions are followed, so a literal in `enum`/`default` is never mistaken for a
+/// keyword.
+fn cannot_validate(schema: &Map<String, Value>) -> bool {
+    if schema.keys().any(|k| UNSUPPORTED.contains(&k.as_str())) {
+        return true;
+    }
+    for key in ["properties", "definitions", "$defs"] {
+        if let Some(Value::Object(map)) = schema.get(key)
+            && map
+                .values()
+                .any(|v| v.as_object().is_some_and(cannot_validate))
+        {
+            return true;
+        }
+    }
+    if let Some(Value::Object(sub)) = schema.get("additionalProperties")
+        && cannot_validate(sub)
+    {
+        return true;
+    }
+    false
 }
 
 fn check(schema: &Map<String, Value>, value: &Value, path: &str) -> Result<(), SchemaError> {
@@ -331,5 +386,28 @@ mod tests {
     fn additional_properties_are_allowed_unless_the_schema_closes_them() {
         let s = json!({"type": "object", "properties": {"x": {"type": "string"}}});
         assert!(validate(&s, &json!({"x": "a", "y": 1})).is_ok());
+    }
+
+    #[test]
+    fn unsupported_constructs_are_not_false_refused() {
+        // `allOf` can add properties a closed object would otherwise refuse: the call is sent.
+        let all_of = json!({
+            "type": "object",
+            "properties": {"a": {"type": "string"}},
+            "additionalProperties": false,
+            "allOf": [{"properties": {"b": {"type": "string"}}}]
+        });
+        assert!(validate(&all_of, &json!({"a": "x", "b": "y"})).is_ok());
+
+        // A `$ref` property's target lives elsewhere: not judged locally.
+        let reference = json!({"type": "object", "properties": {"a": {"$ref": "#/$defs/a"}}});
+        assert!(validate(&reference, &json!({"a": {"anything": 1}})).is_ok());
+
+        // Array `items` constraints are not modelled: a non-string element is not refused locally.
+        let items = json!({
+            "type": "object",
+            "properties": {"ids": {"type": "array", "items": {"type": "string"}}}
+        });
+        assert!(validate(&items, &json!({"ids": [1, 2]})).is_ok());
     }
 }

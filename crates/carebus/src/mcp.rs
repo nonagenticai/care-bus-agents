@@ -61,6 +61,13 @@ pub trait McpClient: Send + Sync + 'static {
         let _ = progress;
         self.call_tool(name, arguments)
     }
+
+    /// Fetch and cache the tool catalogue once, so a later [`Self::call_tool`] can validate its
+    /// arguments before dispatching. The production executor calls this before it consumes. The
+    /// default fetches nothing: a client without a catalogue keeps the server-side validation.
+    fn warm_catalogue(&self) -> impl Future<Output = Result<(), ToolError>> + Send {
+        async { Ok(()) }
+    }
 }
 
 fn prefix(tool: &str) -> &str {
