@@ -741,6 +741,9 @@ pub struct HttpMcp {
     pub sse_retry_base: Duration,
     /// Progress registrations, shared with every session's [`ProgressRouter`].
     sinks: Arc<ProgressSinks>,
+    /// The `input_schema` of each tool the last `tools/list` returned (tool name -> schema). A call is
+    /// validated against it before dispatch; a tool the listing did not carry keeps the server-side check.
+    tool_schemas: std::sync::Mutex<HashMap<String, Value>>,
 }
 
 impl HttpMcp {
@@ -754,6 +757,7 @@ impl HttpMcp {
             list_timeout: Duration::from_secs(10),
             sse_retry_base: Duration::from_secs(1),
             sinks: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            tool_schemas: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -949,7 +953,27 @@ impl HttpMcp {
         };
         // Map through JSON so field names follow the MCP wire format, whatever rmcp's Rust types are.
         let v = serde_json::json!({ "tools": serde_json::to_value(&tools)? });
-        Ok(mcp_tools_from_list_result(&v))
+        let parsed = mcp_tools_from_list_result(&v);
+        // Remember each tool's schema so a later call is validated before it reaches the server. A tool
+        // listed without an object schema is removed: the server validates it, as before.
+        let mut schemas = self.tool_schemas.lock().unwrap_or_else(|p| p.into_inner());
+        for tool in &parsed {
+            if tool.input_schema.is_object() {
+                schemas.insert(tool.name.clone(), tool.input_schema.clone());
+            } else {
+                schemas.remove(&tool.name);
+            }
+        }
+        Ok(parsed)
+    }
+
+    /// The object `input_schema` the last `tools/list` gave for `name`, if any.
+    fn tool_schema(&self, name: &str) -> Option<Value> {
+        self.tool_schemas
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(name)
+            .cloned()
     }
 
     /// One tool call as `tenant`.
@@ -981,6 +1005,14 @@ impl HttpMcp {
         arguments: Value,
         progress: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<Value, ToolError> {
+        // Refuse a malformed call before it reaches the server: if the last `tools/list` gave this
+        // tool an `input_schema`, the arguments must satisfy it. A refusal is permanent (the model
+        // must correct the call), names the field, and sends no request at all — not even a session
+        // open. A tool the listing did not carry keeps the server-side validation.
+        if let Some(schema) = self.tool_schema(name) {
+            crate::toolschema::validate(&schema, &arguments)
+                .map_err(|e| ToolError::fatal(format!("mcp call {name} arguments refused: {e}")))?;
+        }
         // Holding the Arc keeps this call's session open even if a licence rotation replaces it meanwhile.
         let (generation, svc, auth) = self.session(tenant).await?;
         let mut params = CallToolRequestParams::new(name.to_string());

@@ -208,11 +208,26 @@ struct Post {
     session: Option<String>,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct McpLog {
     posts: Arc<Mutex<Vec<Post>>>,
     /// An `initialize` carrying this `X-Tenant-Id` never gets an answer (a hung server, for that tenant).
     hang_initialize_for: Arc<Mutex<Option<String>>>,
+    /// The tools a `tools/list` answers with (the wire objects, `inputSchema` included).
+    tools: Arc<Mutex<Vec<serde_json::Value>>>,
+    /// How long `tools/list` waits before answering; the default is the hung-server fixture (5 s).
+    list_delay_ms: Arc<Mutex<u64>>,
+}
+
+impl Default for McpLog {
+    fn default() -> Self {
+        Self {
+            posts: Arc::default(),
+            hang_initialize_for: Arc::default(),
+            tools: Arc::default(),
+            list_delay_ms: Arc::new(Mutex::new(5_000)),
+        }
+    }
 }
 
 impl McpLog {
@@ -282,8 +297,12 @@ async fn mcp_server(log: McpLog) -> String {
                         "jsonrpc": "2.0", "id": id,
                         "error": {"code": -32602, "message": "unknown tool nope"}}),
                     "tools/list" => {
-                        tokio::time::sleep(Duration::from_secs(5)).await; // a hung server
-                        json!({"jsonrpc": "2.0", "id": id, "result": {"tools": []}})
+                        let delay = *log.list_delay_ms.lock().unwrap();
+                        if delay > 0 {
+                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                        }
+                        let tools = log.tools.lock().unwrap().clone();
+                        json!({"jsonrpc": "2.0", "id": id, "result": {"tools": tools}})
                     }
                     "tools/call" => json!({"jsonrpc": "2.0", "id": id, "result": {
                         "content": [{"type": "text", "text": "{\"ok\":true}"}], "isError": false}}),
@@ -589,6 +608,58 @@ async fn list_tools_is_bounded_by_a_timeout() {
         format!("{err:#}").contains("no answer within 200 ms"),
         "{err:#}"
     );
+}
+
+/// RS.1-RS.4 at the client: once the listing carries a tool's schema, a call whose arguments fail it
+/// is refused with a permanent error naming the field and sends no MCP request; a valid call is sent once.
+#[tokio::test]
+async fn a_malformed_call_is_refused_before_any_request_and_a_valid_one_is_sent_once() {
+    let issuer = Issuer::default();
+    let log = McpLog::default();
+    log.tools.lock().unwrap().push(json!({
+        "name": "crm_verify_customer",
+        "description": "Verify a customer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["customer_id"],
+            "properties": {"customer_id": {"type": "string"}},
+            "additionalProperties": false
+        }
+    }));
+    *log.list_delay_ms.lock().unwrap() = 0;
+    let mcp = Arc::new(HttpMcp::new(
+        mcp_server(log.clone()).await,
+        issuer.creds(long),
+    ));
+    let a = mcp.for_tenant(A);
+    assert_eq!(mcp.list_tools(A).await.unwrap().len(), 1, "schema listed");
+
+    let calls = || {
+        log.posts()
+            .into_iter()
+            .filter(|p| p.method == "tools/call")
+            .count()
+    };
+    let before = log.posts().len();
+
+    // RS.1: customer_id sent as a number is refused, permanently, naming the field; nothing is sent.
+    let err = a
+        .call_tool("crm_verify_customer", json!({"customer_id": 42}))
+        .await
+        .unwrap_err();
+    assert!(!err.retryable, "{}", err.message);
+    assert!(err.message.contains("customer_id"), "{}", err.message);
+    assert!(err.message.contains("string"), "{}", err.message);
+    assert_eq!(log.posts().len(), before, "a refused call sends nothing");
+    assert_eq!(calls(), 0);
+
+    // RS.4: a valid argument reaches the server exactly once.
+    let v = a
+        .call_tool("crm_verify_customer", json!({"customer_id": "C-10482"}))
+        .await
+        .unwrap();
+    assert_eq!(v, json!({"ok": true}));
+    assert_eq!(calls(), 1);
 }
 
 #[test]

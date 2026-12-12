@@ -39,6 +39,7 @@ pub mod scopes;
 pub mod spaces;
 pub mod supervisor;
 pub mod tools;
+pub mod toolschema;
 pub mod worker;
 
 pub use bus::{Bus, ConsumeOptions, Envelope, Streams};
