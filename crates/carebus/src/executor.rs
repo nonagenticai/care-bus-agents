@@ -121,10 +121,13 @@ impl<M: McpClient> ToolExecutor<M> {
     /// Refuses to start (see `check_reclaim`) before consuming anything.
     pub async fn run(self: Arc<Self>, consumer: &str) -> Result<()> {
         self.check_reclaim()?;
-        // Obtain the tool catalogue ONCE, before consuming any call: a call is then validated against
-        // its tool's schema before it reaches the server. A catalogue that cannot be fetched does not
-        // stop the executor — its calls are sent unvalidated and the MCP server validates them, exactly
-        // as before this validation existed.
+        // Obtain the tool catalogue before consuming any call: a call is then validated against
+        // its tool's schema before it reaches the server. A failed warm is retried here (bounded) and
+        // again on demand at the next call, and the client refreshes the catalogue after its TTL, so a
+        // transient failure or an upstream schema change does not disable validation for the
+        // process's life. A catalogue that cannot be fetched at all does not stop the executor — its
+        // calls are sent unvalidated and the MCP server validates them, exactly as before this
+        // validation existed.
         if let Err(e) = self.mcp.warm_catalogue().await {
             tracing::warn!(
                 error = %e.message,

@@ -82,6 +82,24 @@ const MAX_LIFETIME: Duration = Duration::from_secs(3600);
 /// the cap: those calls are sent unvalidated (the server validates them), never refused.
 const MAX_SCHEMAS_PER_TENANT: usize = 1024;
 
+/// Default bounded lifetime of a tenant's cached tool catalogue. Once it is older than this, the next
+/// call re-lists the tenant's tools, so a schema changed upstream is picked up without a restart (and
+/// a call the stale schema would have refused is not false-refused for longer than this).
+pub const CATALOGUE_TTL: Duration = Duration::from_secs(60);
+
+/// Attempts one warm makes before it gives up. A transient failure at start-up is retried with a small
+/// backoff, so an empty catalogue cannot persist silently; each attempt is still bounded by `list_timeout`.
+const CATALOGUE_WARM_ATTEMPTS: usize = 3;
+
+/// First delay between warm attempts; it doubles per attempt (100 ms, then 200 ms).
+const CATALOGUE_RETRY_BACKOFF: Duration = Duration::from_millis(100);
+
+/// One tenant's cached tool catalogue and when it was fetched (`tools/list`).
+struct Catalogue {
+    schemas: HashMap<String, Value>,
+    fetched_at: Instant,
+}
+
 /// A token that can travel in a header as is: non-empty visible ASCII.
 fn header_safe(t: &str) -> bool {
     !t.is_empty() && t.len() <= 8192 && t.bytes().all(|b| b.is_ascii_graphic())
@@ -745,11 +763,19 @@ pub struct HttpMcp {
     pub sse_retry_base: Duration,
     /// Progress registrations, shared with every session's [`ProgressRouter`].
     sinks: Arc<ProgressSinks>,
-    /// The `input_schema` of each tool the last `tools/list` returned, keyed by tenant then tool name.
-    /// A call is validated against its OWN tenant's entry before dispatch, so one tenant's catalogue can
-    /// never be applied to another's call. A tool the listing did not carry, a tool listed without an
-    /// object schema, or a schema beyond [`MAX_SCHEMAS_PER_TENANT`], keeps the server-side check.
-    tool_schemas: std::sync::Mutex<HashMap<Uuid, HashMap<String, Value>>>,
+    /// Each tenant's cached tool catalogue (the `input_schema` of every tool the last `tools/list`
+    /// returned) and when it was fetched. A call is validated against its OWN tenant's entry before
+    /// dispatch, so one tenant's catalogue can never be applied to another's call. A tool the listing
+    /// did not carry, a tool listed without an object schema, or a schema beyond
+    /// [`MAX_SCHEMAS_PER_TENANT`], keeps the server-side check.
+    catalogues: std::sync::Mutex<HashMap<Uuid, Catalogue>>,
+    /// When each tenant's last catalogue refresh FAILED. A refresh that fails leaves the stale
+    /// catalogue in place and is not retried on every call: the next attempt is due one TTL later.
+    /// A tenant's presence here also means the catalogue lifecycle was entered (a warm was attempted),
+    /// so a client that never warmed keeps the server-side validation, exactly as before.
+    catalogue_failed_at: std::sync::Mutex<HashMap<Uuid, Instant>>,
+    /// How long a fetched catalogue is trusted before a call re-lists it (see [`CATALOGUE_TTL`]).
+    pub catalogue_ttl: Duration,
 }
 
 impl HttpMcp {
@@ -763,7 +789,9 @@ impl HttpMcp {
             list_timeout: Duration::from_secs(10),
             sse_retry_base: Duration::from_secs(1),
             sinks: Arc::new(std::sync::Mutex::new(HashMap::new())),
-            tool_schemas: std::sync::Mutex::new(HashMap::new()),
+            catalogues: std::sync::Mutex::new(HashMap::new()),
+            catalogue_failed_at: std::sync::Mutex::new(HashMap::new()),
+            catalogue_ttl: CATALOGUE_TTL,
         }
     }
 
@@ -979,36 +1007,117 @@ impl HttpMcp {
                 "mcp: tool catalogue beyond the schema cache cap; the rest is sent unvalidated"
             );
         }
-        self.tool_schemas
+        self.catalogues
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .insert(tenant, schemas);
+            .insert(
+                tenant,
+                Catalogue {
+                    schemas,
+                    fetched_at: Instant::now(),
+                },
+            );
+        self.catalogue_failed_at
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&tenant);
         Ok(parsed)
     }
 
-    /// Make sure `tenant`'s tool catalogue is cached, ONCE: the production executor calls this before
-    /// it consumes any call, so every dispatch is validated before it sends. A no-op once the tenant's
-    /// catalogue is cached. An error leaves the catalogue uncached and only means this tenant's calls
-    /// are sent unvalidated (the server validates them), so callers may continue.
-    pub async fn warm_catalogue(&self, tenant: Uuid) -> Result<()> {
-        if self
-            .tool_schemas
+    /// Whether `tenant`'s cached catalogue may be used without a new `tools/list`: it exists and is
+    /// younger than [`Self::catalogue_ttl`], or its last refresh failed within one TTL (a failed
+    /// refresh keeps the stale schema and must not re-list on every call).
+    fn catalogue_fresh(&self, tenant: Uuid) -> bool {
+        let fetched = self
+            .catalogues
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&tenant)
+            .map(|c| c.fetched_at);
+        let Some(fetched_at) = fetched else {
+            return false;
+        };
+        if fetched_at.elapsed() < self.catalogue_ttl {
+            return true;
+        }
+        self.catalogue_failed_at
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .get(&tenant)
+            .is_some_and(|failed_at| failed_at.elapsed() < self.catalogue_ttl)
+    }
+
+    /// Whether `tenant` has any catalogue at all (fresh or stale).
+    fn has_catalogue(&self, tenant: Uuid) -> bool {
+        self.catalogues
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .contains_key(&tenant)
-        {
+    }
+
+    /// Make sure `tenant`'s tool catalogue is cached and fresh: list it with a few bounded retries, so
+    /// a transient failure at start-up does not leave this tenant unvalidated for the process's life.
+    /// A no-op while the cached catalogue is fresh. A failed refresh keeps an existing (stale) catalogue
+    /// — its calls stay validated — and only fails when there is NO catalogue to fall back on; callers
+    /// then send this tenant's calls unvalidated and the MCP server validates them.
+    pub async fn warm_catalogue(&self, tenant: Uuid) -> Result<()> {
+        if self.catalogue_fresh(tenant) {
             return Ok(());
         }
-        self.list_tools(tenant).await.map(|_| ())
+        let mut last = anyhow::anyhow!("tool catalogue not fetched");
+        for attempt in 0..CATALOGUE_WARM_ATTEMPTS {
+            match self.list_tools(tenant).await {
+                Ok(_) => return Ok(()),
+                Err(e) => last = e,
+            }
+            if attempt + 1 < CATALOGUE_WARM_ATTEMPTS {
+                tokio::time::sleep(CATALOGUE_RETRY_BACKOFF * (1u32 << attempt)).await;
+            }
+        }
+        self.catalogue_failed_at
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(tenant, Instant::now());
+        if self.has_catalogue(tenant) {
+            tracing::warn!(%tenant, error = %last, "tool catalogue refresh failed; keeping the cached schema");
+            Ok(())
+        } else {
+            Err(last)
+        }
+    }
+
+    /// Warm `tenant`'s catalogue on demand, best effort: called before a call is validated, so an
+    /// empty catalogue left by a transient start-up failure is retried on the very next call instead
+    /// of silently disabling validation for the process's life. A refresh of a stale catalogue happens
+    /// on the same TTL schedule. Only a client past the lifecycle's start (a warm was attempted for
+    /// this tenant) warms here: a client that never warmed keeps the server-side validation, exactly
+    /// as before. A failure leaves this call to the server-side validation, as before.
+    async fn ensure_catalogue(&self, tenant: Uuid) {
+        let lifecycle_started = self.has_catalogue(tenant)
+            || self
+                .catalogue_failed_at
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(&tenant);
+        if !lifecycle_started || self.catalogue_fresh(tenant) {
+            return;
+        }
+        if let Err(e) = self.warm_catalogue(tenant).await {
+            tracing::warn!(
+                %tenant,
+                error = %e,
+                "tool catalogue unavailable; this call is sent unvalidated and the MCP server validates it"
+            );
+        }
     }
 
     /// The object `input_schema` the last `tools/list` gave `tenant` for `name`, if any.
     fn tool_schema(&self, tenant: Uuid, name: &str) -> Option<Value> {
-        self.tool_schemas
+        self.catalogues
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .get(&tenant)
-            .and_then(|schemas| schemas.get(name))
+            .and_then(|c| c.schemas.get(name))
             .cloned()
     }
 
@@ -1041,6 +1150,9 @@ impl HttpMcp {
         arguments: Value,
         progress: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     ) -> Result<Value, ToolError> {
+        // An empty catalogue must not outlive the transient failure that left it empty: fetch it
+        // here, best effort, when the start-up warm did not (and refresh it after the TTL).
+        self.ensure_catalogue(tenant).await;
         // Refuse a malformed call before it reaches the server: if the last `tools/list` gave this
         // tenant's tool an `input_schema`, the arguments must satisfy it. A refusal is permanent (the
         // model must correct the call), names the field, and sends no request at all — not even a
