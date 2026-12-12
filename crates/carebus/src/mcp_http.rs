@@ -771,6 +771,8 @@ pub struct HttpMcp {
     catalogues: std::sync::Mutex<HashMap<Uuid, Catalogue>>,
     /// When each tenant's last catalogue refresh FAILED. A refresh that fails leaves the stale
     /// catalogue in place and is not retried on every call: the next attempt is due one TTL later.
+    /// A tenant's presence here also means the catalogue lifecycle was entered (a warm was attempted),
+    /// so a client that never warmed keeps the server-side validation, exactly as before.
     catalogue_failed_at: std::sync::Mutex<HashMap<Uuid, Instant>>,
     /// How long a fetched catalogue is trusted before a call re-lists it (see [`CATALOGUE_TTL`]).
     pub catalogue_ttl: Duration,
@@ -1087,9 +1089,17 @@ impl HttpMcp {
     /// Warm `tenant`'s catalogue on demand, best effort: called before a call is validated, so an
     /// empty catalogue left by a transient start-up failure is retried on the very next call instead
     /// of silently disabling validation for the process's life. A refresh of a stale catalogue happens
-    /// on the same TTL schedule. A failure leaves this call to the server-side validation, as before.
+    /// on the same TTL schedule. Only a client past the lifecycle's start (a warm was attempted for
+    /// this tenant) warms here: a client that never warmed keeps the server-side validation, exactly
+    /// as before. A failure leaves this call to the server-side validation, as before.
     async fn ensure_catalogue(&self, tenant: Uuid) {
-        if self.catalogue_fresh(tenant) {
+        let lifecycle_started = self.has_catalogue(tenant)
+            || self
+                .catalogue_failed_at
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains_key(&tenant);
+        if !lifecycle_started || self.catalogue_fresh(tenant) {
             return;
         }
         if let Err(e) = self.warm_catalogue(tenant).await {

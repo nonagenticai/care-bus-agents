@@ -741,13 +741,6 @@ async fn a_warm_after_the_ttl_picks_up_a_changed_schema() {
     mcp.catalogue_ttl = Duration::from_millis(500);
     let mcp = Arc::new(mcp);
     let a = mcp.for_tenant(A);
-
-    // Cold start: the listing carries the narrow schema and a conforming call is sent once.
-    let v = a
-        .call_tool("crm_verify_customer", json!({"customer_id": "C-1"}))
-        .await
-        .unwrap();
-    assert_eq!(v, json!({"ok": true}));
     let lists = || {
         log.posts()
             .into_iter()
@@ -760,6 +753,17 @@ async fn a_warm_after_the_ttl_picks_up_a_changed_schema() {
             .filter(|p| p.method == "tools/call")
             .count()
     };
+
+    // The executor warms at start-up; the listing carries the narrow schema.
+    mcp.warm_catalogue(A).await.unwrap();
+    assert_eq!((lists(), calls()), (1, 0), "the start-up warm listed");
+
+    // A conforming call is sent once.
+    let v = a
+        .call_tool("crm_verify_customer", json!({"customer_id": "C-1"}))
+        .await
+        .unwrap();
+    assert_eq!(v, json!({"ok": true}));
     assert_eq!((lists(), calls()), (1, 1));
 
     // Upstream widens the schema: `customer_id` is no longer required.
