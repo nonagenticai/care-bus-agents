@@ -217,6 +217,9 @@ struct McpLog {
     tools: Arc<Mutex<Vec<serde_json::Value>>>,
     /// How long `tools/list` waits before answering; the default is the hung-server fixture (5 s).
     list_delay_ms: Arc<Mutex<u64>>,
+    /// While this is > 0 a `tools/list` request is answered with HTTP 500 and the count decremented
+    /// (a transient warm failure); the default answers normally.
+    fail_lists: Arc<Mutex<usize>>,
 }
 
 impl Default for McpLog {
@@ -226,6 +229,7 @@ impl Default for McpLog {
             hang_initialize_for: Arc::default(),
             tools: Arc::default(),
             list_delay_ms: Arc::new(Mutex::new(5_000)),
+            fail_lists: Arc::default(),
         }
     }
 }
@@ -274,6 +278,13 @@ async fn mcp_server(log: McpLog) -> String {
                     authorization: hdr(&headers, "authorization"),
                     session: hdr(&headers, "mcp-session-id"),
                 });
+                if m == "tools/list" {
+                    let mut fails = log.fail_lists.lock().unwrap();
+                    if *fails > 0 {
+                        *fails -= 1;
+                        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+                    }
+                }
                 let id = req["id"].clone();
                 let hang = log.hang_initialize_for.lock().unwrap().clone();
                 if m == "initialize" && hang.as_deref() == Some(tenant.as_str()) {
@@ -660,6 +671,130 @@ async fn a_malformed_call_is_refused_before_any_request_and_a_valid_one_is_sent_
         .unwrap();
     assert_eq!(v, json!({"ok": true}));
     assert_eq!(calls(), 1);
+}
+
+/// A transient catalogue warm failure at start-up must not leave every later call unvalidated for the
+/// process's life: the start-up `tools/list` attempts all fail, the warm gives up, and a later malformed
+/// call still lists on demand and is refused with its field named — and no `tools/call` sent at all.
+#[tokio::test]
+async fn a_transient_warm_failure_still_validates_later_calls() {
+    let issuer = Issuer::default();
+    let log = McpLog::default();
+    *log.list_delay_ms.lock().unwrap() = 0;
+    log.tools.lock().unwrap().push(json!({
+        "name": "crm_verify_customer",
+        "description": "Verify a customer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["customer_id"],
+            "properties": {"customer_id": {"type": "string"}},
+            "additionalProperties": false
+        }
+    }));
+    // The outage: every start-up listing attempt fails, so the warm exhausts its bounded retries.
+    *log.fail_lists.lock().unwrap() = 100;
+    let mcp = Arc::new(HttpMcp::new(
+        mcp_server(log.clone()).await,
+        issuer.creds(long),
+    ));
+    let a = mcp.for_tenant(A);
+
+    assert!(
+        mcp.warm_catalogue(A).await.is_err(),
+        "a start-up warm with no cached catalogue and an unreachable listing fails"
+    );
+
+    // The outage ends. The next malformed call warms on demand, so it is still validated.
+    *log.fail_lists.lock().unwrap() = 0;
+    let err = a
+        .call_tool("crm_verify_customer", json!({"customer_id": 42}))
+        .await
+        .unwrap_err();
+    assert!(!err.retryable, "{}", err.message);
+    assert!(err.message.contains("customer_id"), "{}", err.message);
+    let calls = log
+        .posts()
+        .into_iter()
+        .filter(|p| p.method == "tools/call")
+        .count();
+    assert_eq!(calls, 0, "a refused call sends no tools/call upstream");
+}
+
+/// A schema widened upstream must be picked up without a restart: a call the cached schema would
+/// refuse is refused before the TTL, then accepted (and sent once) after the next re-listing.
+#[tokio::test]
+async fn a_warm_after_the_ttl_picks_up_a_changed_schema() {
+    let issuer = Issuer::default();
+    let log = McpLog::default();
+    *log.list_delay_ms.lock().unwrap() = 0;
+    log.tools.lock().unwrap().push(json!({
+        "name": "crm_verify_customer",
+        "description": "Verify a customer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["customer_id"],
+            "properties": {"customer_id": {"type": "string"}},
+            "additionalProperties": false
+        }
+    }));
+    let mut mcp = HttpMcp::new(mcp_server(log.clone()).await, issuer.creds(long));
+    mcp.catalogue_ttl = Duration::from_millis(500);
+    let mcp = Arc::new(mcp);
+    let a = mcp.for_tenant(A);
+
+    // Cold start: the listing carries the narrow schema and a conforming call is sent once.
+    let v = a
+        .call_tool("crm_verify_customer", json!({"customer_id": "C-1"}))
+        .await
+        .unwrap();
+    assert_eq!(v, json!({"ok": true}));
+    let lists = || {
+        log.posts()
+            .into_iter()
+            .filter(|p| p.method == "tools/list")
+            .count()
+    };
+    let calls = || {
+        log.posts()
+            .into_iter()
+            .filter(|p| p.method == "tools/call")
+            .count()
+    };
+    assert_eq!((lists(), calls()), (1, 1));
+
+    // Upstream widens the schema: `customer_id` is no longer required.
+    *log.tools.lock().unwrap() = vec![json!({
+        "name": "crm_verify_customer",
+        "description": "Verify a customer.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"customer_id": {"type": "string"}}
+        }
+    })];
+
+    // Before the TTL the cached (narrow) schema still refuses the call, and nothing is re-listed.
+    let err = a
+        .call_tool("crm_verify_customer", json!({}))
+        .await
+        .unwrap_err();
+    assert!(!err.retryable, "{}", err.message);
+    assert!(err.message.contains("customer_id"), "{}", err.message);
+    assert_eq!(
+        (lists(), calls()),
+        (1, 1),
+        "the stale schema is used before the TTL"
+    );
+
+    // After the TTL the next call re-lists, sees the widened schema, and is accepted once.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let v = a.call_tool("crm_verify_customer", json!({})).await.unwrap();
+    assert_eq!(v, json!({"ok": true}));
+    assert_eq!(lists(), 2, "the TTL re-listed the catalogue");
+    assert_eq!(
+        calls(),
+        2,
+        "the widened schema accepted the call exactly once"
+    );
 }
 
 /// The audit's blocking defect, at the PRODUCTION path: dispatch goes through the tool-executor, which never
