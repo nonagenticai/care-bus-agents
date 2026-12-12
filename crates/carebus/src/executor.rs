@@ -121,6 +121,16 @@ impl<M: McpClient> ToolExecutor<M> {
     /// Refuses to start (see `check_reclaim`) before consuming anything.
     pub async fn run(self: Arc<Self>, consumer: &str) -> Result<()> {
         self.check_reclaim()?;
+        // Obtain the tool catalogue ONCE, before consuming any call: a call is then validated against
+        // its tool's schema before it reaches the server. A catalogue that cannot be fetched does not
+        // stop the executor — its calls are sent unvalidated and the MCP server validates them, exactly
+        // as before this validation existed.
+        if let Err(e) = self.mcp.warm_catalogue().await {
+            tracing::warn!(
+                error = %e.message,
+                "tool catalogue unavailable; calls are sent unvalidated and the MCP server validates them"
+            );
+        }
         let streams: Vec<String> = TOOLS.iter().map(|t| self.bus.streams.tool(t)).collect();
         let me = self.clone();
         self.bus

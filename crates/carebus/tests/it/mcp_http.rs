@@ -662,6 +662,107 @@ async fn a_malformed_call_is_refused_before_any_request_and_a_valid_one_is_sent_
     assert_eq!(calls(), 1);
 }
 
+/// The audit's blocking defect, at the PRODUCTION path: dispatch goes through the tool-executor, which never
+/// listed tools, so the schema map was empty and `validate()` never ran for a real model call. Here the executor
+/// warms the catalogue before it consumes, then a `tool.call` from the bus is validated before dispatch: a
+/// malformed call is refused with a permanent, field-named error and makes NO upstream request at all, and a
+/// valid call is sent exactly once. This is not the list-then-call path: the test never lists tools itself.
+#[tokio::test]
+async fn the_tool_executor_refuses_a_malformed_call_before_any_request() {
+    use crate::common::{bus, executor_fast, wait_entries};
+    use carebus::bus::Envelope;
+    use carebus::domain::{
+        RequestType, TOOL_CALL, TOOL_RESPONSE, ToolCall, ToolResponse, WorkRequest,
+    };
+    use carebus::executor::ToolExecutor;
+    use carebus::spaces::SpaceCatalog;
+
+    let issuer = Issuer::default();
+    let log = McpLog::default();
+    log.tools.lock().unwrap().push(json!({
+        "name": "crm_verify_customer",
+        "description": "Verify a customer.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["customer_id"],
+            "properties": {"customer_id": {"type": "string"}},
+            "additionalProperties": false
+        }
+    }));
+    *log.list_delay_ms.lock().unwrap() = 0;
+    let mcp = Arc::new(HttpMcp::new(
+        mcp_server(log.clone()).await,
+        issuer.creds(long),
+    ));
+
+    fn call(id: &str, customer_id: serde_json::Value) -> ToolCall {
+        let arguments = json!({"customer_id": customer_id});
+        ToolCall {
+            call_id: id.into(),
+            mcp_tool: "crm_verify_customer".into(),
+            arguments: arguments.clone(),
+            timeout_ms: 3000,
+            work: WorkRequest {
+                work_id: id.into(),
+                idempotency_key: id.into(),
+                case_id: "CASE-X".into(),
+                phase: 0,
+                as_name: "x".into(),
+                worker: "crm".into(),
+                action: "verify_customer".into(),
+                args: arguments,
+                attempt: 1,
+                request_type: RequestType::delivery_status(),
+                side_effect: None,
+            },
+        }
+    }
+
+    async fn send(bus: &carebus::Bus, c: &ToolCall) -> String {
+        let topic = SpaceCatalog::bootstrap()
+            .topic(&RequestType::delivery_status(), TOOL_CALL)
+            .expect("bootstrap space");
+        let stream = bus.streams.tool(&c.work.worker);
+        let env = Envelope::new(&topic, "test", &c.work.case_id, c).unwrap();
+        bus.publish(&stream, &env).await.unwrap();
+        stream
+    }
+
+    let bus = bus("mcp-prod-path").await;
+    let mut ex = ToolExecutor::new(bus.clone(), mcp.for_tenant(A));
+    ex.consume = executor_fast(&ex);
+    let task = tokio::spawn(async move { Arc::new(ex).run("mcp-prod").await.unwrap() });
+
+    let upstream = || log.posts().len();
+    let tool_calls = || {
+        log.posts()
+            .into_iter()
+            .filter(|p| p.method == "tools/call")
+            .count()
+    };
+    // The executor does not consume until its catalogue warm-up finishes: wait for the listing, then measure.
+    crate::common::eventually(|| log.posts().iter().any(|p| p.method == "tools/list")).await;
+    let before = upstream();
+
+    let stream = send(&bus, &call("C-BAD", json!(42))).await;
+    let got = wait_entries(&bus, &stream, 1, |e| e.event() == Some(TOOL_RESPONSE)).await;
+    let r: ToolResponse = got[0].payload_as().unwrap();
+    assert!(!r.ok, "{r:?}");
+    assert!(!r.retryable, "a malformed call is permanent: {r:?}");
+    let error = r.error.clone().unwrap_or_default();
+    assert!(error.contains("customer_id"), "{error}");
+    assert!(error.contains("string"), "{error}");
+    assert_eq!(upstream(), before, "a refused call sends nothing upstream");
+    assert_eq!(tool_calls(), 0);
+
+    let stream = send(&bus, &call("C-OK", json!("C-10482"))).await;
+    let got = wait_entries(&bus, &stream, 2, |e| e.event() == Some(TOOL_RESPONSE)).await;
+    let r: ToolResponse = got[1].payload_as().unwrap();
+    assert!(r.ok, "{r:?}");
+    assert_eq!(tool_calls(), 1, "a valid call is sent exactly once");
+    task.abort();
+}
+
 #[test]
 fn http_mcp_from_vars_needs_the_mcp_url_and_carebus_api() {
     let vars = |url: &'static str| {
