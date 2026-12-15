@@ -2,11 +2,13 @@
 //! and `local-llm` vs mini3's `tier-low` at the real prompt shape. Ignored by default:
 //!
 //! ```text
-//! VLLM_LICENSE_TOKEN=… CAREBUS_LLM_BASE_URL=https://inference-router.internal/api \
+//! VLLM_LICENSE_TOKEN=… CAREBUS_LLM_BASE_URL=https://<internal-router-host>/api \
 //!   cargo test -p carebus --test it qualifier_bench -- --ignored --nocapture
 //! ```
 //!
-//! `CAREBUS_QUALIFIER_FIXTURE` overrides the checked-in, non-PII fixture.
+//! `CAREBUS_LLM_BASE_URL` is required when the live bench runs: this repository is public, so
+//! no internal router hostname is checked in. `CAREBUS_QUALIFIER_FIXTURE` overrides the
+//! checked-in, non-PII fixture.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -69,8 +71,10 @@ fn qualifier(model: &str, budget: bool) -> Option<RigQualifier> {
         eprintln!("SKIP: VLLM_LICENSE_TOKEN not set, live qualifier bench not run");
         return None;
     };
-    let base = std::env::var("CAREBUS_LLM_BASE_URL")
-        .unwrap_or_else(|_| "https://inference-router.internal/api".into());
+    let base = std::env::var("CAREBUS_LLM_BASE_URL").expect(
+        "CAREBUS_LLM_BASE_URL must name the internal inference-router base; no default is \
+         checked in because this repository is public",
+    );
     let q = RigQualifier::new(token, base, model.to_string()).expect("RigQualifier");
     Some(if budget {
         q.with_budget(PromptBudget::default())
