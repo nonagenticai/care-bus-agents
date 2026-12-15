@@ -2,7 +2,7 @@
 //! and `local-llm` vs mini3's `tier-low` at the real prompt shape. Ignored by default:
 //!
 //! ```text
-//! VLLM_LICENSE_TOKEN=… CAREBUS_LLM_BASE_URL=https://api.nonagentic.ai/inference-router/api \
+//! VLLM_LICENSE_TOKEN=… CAREBUS_LLM_BASE_URL=https://inference-router.internal/api \
 //!   cargo test -p carebus --test it qualifier_bench -- --ignored --nocapture
 //! ```
 //!
@@ -70,7 +70,7 @@ fn qualifier(model: &str, budget: bool) -> Option<RigQualifier> {
         return None;
     };
     let base = std::env::var("CAREBUS_LLM_BASE_URL")
-        .unwrap_or_else(|_| "https://api.nonagentic.ai/inference-router/api".into());
+        .unwrap_or_else(|_| "https://inference-router.internal/api".into());
     let q = RigQualifier::new(token, base, model.to_string()).expect("RigQualifier");
     Some(if budget {
         q.with_budget(PromptBudget::default())
