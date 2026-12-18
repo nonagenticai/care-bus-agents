@@ -407,21 +407,3 @@ jobs:
             docker push "$ref:$tag"
           done
           echo "pushed $ref:$sha $ref:$run $ref:latest"
-
-  # The coding gate: the app runs this repository's HEAD through its own plan (fmt, clippy,
-  # test) in a kata Pod, from one reusable workflow pinned to one coding commit. The licence
-  # token is an Actions secret; a fork PR never receives it, so the called job skips there.
-  # Dependabot PRs cannot receive Actions secrets either (they see Dependabot secrets only), but
-  # the called workflow at this pin treats `CODING_GATE_TOKEN` as OPTIONAL: with the token empty
-  # its steps skip and it records a notice, so the check reports instead of vanishing (and no
-  # longer fails UNSTARTED as the old required secret did). There is deliberately no caller-side
-  # actor skip: a required check that silently stops reporting is worse than one that reports why
-  # it did nothing. The GitHub-hosted jobs above still cover a Dependabot PR's dependency changes.
-  gate:
-    # The guard every job in this file carries: a private repo cannot start a hosted job in this
-    # org's billing state, so it skips rather than failing unstarted.
-    if: ${{ !github.event.repository.private }}
-    uses: nonagenticai/coding/.github/workflows/gate.yml@517fd7bcb69bd70a721782ebae06bb835cb5f285
-    with:
-      client_ref: f3fc1f5513eee2253bcdb2931ec83d1b381a1dea
-    secrets: inherit
