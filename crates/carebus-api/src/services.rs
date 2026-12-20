@@ -810,7 +810,10 @@ fn check_write_fields(
     for field in &spec.required_fields {
         match field.as_str() {
             "token" => {
-                let has = parsed.token.is_some() || (!parsed.clear_token && stored_token);
+                // A stored token satisfies the requirement unless this write replaces it; an
+                // explicit clear_token may delete an existing token, while a first save with no
+                // stored token must still supply one.
+                let has = parsed.token.is_some() || stored_token;
                 if !has {
                     issues.push(issue(
                         "token",
@@ -1258,29 +1261,31 @@ pub async fn test(
     };
     let token = draft.token.clone().or(stored_token);
 
-    let (destination_url, source) = match (&row, draft.used) {
-        (Some(r), false) => (r.destination_url.clone(), "tenant".to_string()),
-        (Some(r), true) => (
-            draft
-                .destination_url
-                .clone()
-                .or_else(|| r.destination_url.clone()),
-            "draft".to_string(),
-        ),
-        (None, true) => (draft.destination_url.clone(), "draft".to_string()),
-        (None, false) => {
-            if spec.strata_standard_dependency {
-                let url = match service {
-                    "strata_rag" => st.cfg.strata_rag_url.clone(),
-                    "strata_ingest" => st.cfg.strata_ingest_url.clone(),
-                    _ => None,
-                };
-                (url, "standard_dependency".to_string())
-            } else {
-                (None, "unconfigured".to_string())
-            }
-        }
+    let strata_app = match spec.key.as_str() {
+        "strata_rag" if spec.strata_standard_dependency => Some(StrataApp::Rag),
+        "strata_ingest" if spec.strata_standard_dependency => Some(StrataApp::Ingest),
+        _ => None,
     };
+    let deployment_url = match strata_app {
+        Some(StrataApp::Rag) => st.cfg.strata_rag_url.clone(),
+        Some(StrataApp::Ingest) => st.cfg.strata_ingest_url.clone(),
+        None => None,
+    };
+    let source = if draft.used {
+        "draft"
+    } else if row.is_some() {
+        "tenant"
+    } else if strata_app.is_some() {
+        "standard_dependency"
+    } else {
+        "unconfigured"
+    }
+    .to_string();
+    let destination_url = draft
+        .destination_url
+        .clone()
+        .or_else(|| row.as_ref().and_then(|r| r.destination_url.clone()))
+        .or(deployment_url);
     let api_format = draft
         .api_format
         .clone()
@@ -1362,7 +1367,32 @@ pub async fn test(
         }
     };
     let mut req = client.get(url).timeout(PROBE_TIMEOUT);
-    if let Some(t) = token.as_deref().filter(|t| !t.is_empty())
+    if let Some(app) = strata_app {
+        // Match the invocation path (crate::services::strata_target): the stored/draft token is
+        // the tenant override, else the deployment standard/minted credential, always with the
+        // tenant/app/actor headers.
+        let cred = match token.as_deref() {
+            Some(t) => {
+                StrataCred::tenant_override(t.to_string(), ctx.tenant, app, st.cfg.service_actor)
+            }
+            None => {
+                let static_token = match app {
+                    StrataApp::Rag => st.cfg.strata_rag_token.as_deref(),
+                    StrataApp::Ingest => st.cfg.strata_ingest_token.as_deref(),
+                };
+                st.strata_tokens
+                    .cred_for(
+                        app,
+                        ctx.tenant,
+                        static_token,
+                        st.cfg.strata_tenant,
+                        st.cfg.service_actor,
+                    )
+                    .await?
+            }
+        };
+        req = cred.auth().apply(req);
+    } else if let Some(t) = token.as_deref().filter(|t| !t.is_empty())
         && let Some(def) = format_def(&fmt)
     {
         req = probe_auth(req, def, t);

@@ -545,6 +545,112 @@ async fn probe_states_are_typed_and_draft_values_are_never_echoed_or_stored() {
 }
 
 #[tokio::test]
+async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
+    type Seen = Arc<Mutex<Vec<[String; 4]>>>;
+    async fn health_stub() -> (String, Seen) {
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/health",
+            axum::routing::get(move |h: HeaderMap| {
+                let log = log.clone();
+                async move {
+                    let hdr = |k: &str| {
+                        h.get(k)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    log.lock().unwrap().push([
+                        hdr("authorization"),
+                        hdr("x-tenant-id"),
+                        hdr("x-app-id"),
+                        hdr("x-actor-id"),
+                    ]);
+                    StatusCode::OK
+                }
+            }),
+        );
+        (crate::common::fakes::serve(app).await, seen)
+    }
+    let (deployment_url, deployment_seen) = health_stub().await;
+    let (override_url, override_seen) = health_stub().await;
+    let e = crate::common::env_with("ts-strata-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(deployment_url.clone());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+
+    // No override row: the deployment URL and the deployment static token.
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["source"], "standard_dependency");
+    assert_eq!(b["destination_url"].as_str(), Some(deployment_url.as_str()));
+    {
+        let got = deployment_seen.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0][0], "Bearer deployment-token");
+        assert_eq!(got[0][1], crate::common::BOOT_TENANT);
+        assert_eq!(got[0][2], "care-bus");
+        assert!(got[0][3].is_empty(), "no service actor configured");
+    }
+
+    // URL-only override: the override URL with the deployment standard token.
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"destination_url": override_url.clone()}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["source"], "tenant");
+    assert_eq!(b["destination_url"].as_str(), Some(override_url.as_str()));
+    {
+        let got = override_seen.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0][0], "Bearer deployment-token");
+        assert_eq!(got[0][1], crate::common::BOOT_TENANT);
+        assert_eq!(got[0][2], "care-bus");
+    }
+    assert_eq!(deployment_seen.lock().unwrap().len(), 1);
+
+    // Token-only override: the deployment URL with the tenant token, not unconfigured.
+    let (s, v) = send(
+        &e.app,
+        http_json(
+            "DELETE",
+            "/api/services/strata_rag",
+            Some(&admin()),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = services_put(&e, "strata_rag", &admin(), json!({"token": "tenant-token"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"], Value::Null);
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["source"], "tenant");
+    assert_eq!(b["destination_url"].as_str(), Some(deployment_url.as_str()));
+    {
+        let got = deployment_seen.lock().unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[1][0], "Bearer tenant-token");
+        assert_eq!(got[1][1], crate::common::BOOT_TENANT);
+        assert_eq!(got[1][2], "care-bus");
+    }
+    assert_eq!(override_seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
     let puts: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let p = puts.clone();

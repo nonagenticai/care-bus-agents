@@ -1244,3 +1244,79 @@ async fn contract_fixtures_for_the_gates_page() {
     assert_eq!(v["items"][0]["fired_keys"], json!(["emergency", "topic"]));
     crate::common::fixture("gates/verdicts", &v);
 }
+
+#[tokio::test]
+async fn a_chat_decision_model_renders_the_questions_and_malformed_reply_is_an_outage() {
+    let seen: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let content: Arc<Mutex<String>> = Arc::new(Mutex::new(answers().to_string()));
+    let (log, reply) = (seen.clone(), content.clone());
+    let app = Router::new().route(
+        "/v1/chat/completions",
+        post(move |axum::Json(body): axum::Json<Value>| {
+            let (log, reply) = (log.clone(), reply.clone());
+            async move {
+                log.lock().unwrap().push(body);
+                let content = reply.lock().unwrap().clone();
+                axum::Json(json!({
+                    "choices": [{"message": {"role": "assistant", "content": content}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+                }))
+            }
+        }),
+    );
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", l.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+
+    let e = env("gates-chat-format").await;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_id, version, updated_by)
+         VALUES ($1::uuid, 'decision_model', $2, 'acme', 'openai_chat', 'chat-model',
+                 '{}'::jsonb, $3, 1, 'test')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .bind(&url)
+    .bind(id)
+    .execute(crate::common::pool(&e))
+    .await
+    .unwrap();
+
+    let state = "My charger is smoking!";
+    let (s, r) = evaluate(&e, json!({"point": "request", "state": state})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["outcome"], "fired", "{r}");
+    assert_eq!(r["fired_keys"], json!(["emergency", "topic"]), "{r}");
+    assert_eq!(r["answers"]["emergency"]["fired"], true, "{r}");
+
+    // The chat format rendered state + question + criteria to strict JSON and sent the
+    // decision prompt, not a systemone_jev body.
+    {
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        let body = &calls[0];
+        assert_eq!(body["model"], "chat-model");
+        assert_eq!(body["messages"][0]["role"], "system");
+        let system = body["messages"][0]["content"].as_str().unwrap();
+        assert!(system.contains("strict JSON"), "{system}");
+        assert_eq!(body["messages"][1]["role"], "user");
+        let rendered: Value =
+            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(rendered["state"], state);
+        let q = &rendered["questions"]["emergency"];
+        assert_eq!(q["type"], "noul");
+        assert!(q["instructions"].as_str().is_some(), "{q}");
+        assert!(!q["criteria"].is_null(), "{q}");
+    }
+
+    // A malformed verdict is an outage (failed closed at the request point), never a reject.
+    *content.lock().unwrap() = "I think this is fine.".into();
+    let (s, r) = evaluate(&e, json!({"point": "request", "state": state})).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["outcome"], "failed_closed", "{r}");
+    assert_eq!(r["action"], "handoff", "{r}");
+    assert_eq!(r["error"], "laya returned an unreadable body", "{r}");
+    assert_eq!(r["answers"], Value::Null, "{r}");
+}
