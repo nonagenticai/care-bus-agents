@@ -157,8 +157,8 @@ test('lost send response reconciles without replaying a submitted action', async
 
 test('keyboard drawer traps focus, protects dirty fields and restores trigger focus', async ({ page }) => {
 	await mockApi(page);
-	await page.goto('/admin/providers');
-	const trigger = page.getByRole('button', { name: 'Embeddings', exact: true });
+	await page.goto('/admin/jobs/customer_care_agent/procedures');
+	const trigger = page.getByRole('button', { name: /New version/ });
 	await trigger.focus();
 	await page.keyboard.press('Enter');
 	const dialog = page.getByRole('dialog');
@@ -167,7 +167,7 @@ test('keyboard drawer traps focus, protects dirty fields and restores trigger fo
 		await page.keyboard.press('Tab');
 		expect(await page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true);
 	}
-	await page.getByRole('textbox', { name: 'Model', exact: true }).fill('draft-model');
+	await dialog.getByLabel('Description').fill('draft description');
 	// Dirty: Escape asks inside the drawer (no window.confirm); keeping the edit leaves the draft intact.
 	await page.keyboard.press('Escape');
 	const confirm = page.getByRole('alertdialog', { name: 'Discard changes?' });
@@ -175,7 +175,7 @@ test('keyboard drawer traps focus, protects dirty fields and restores trigger fo
 	await page.getByRole('button', { name: 'Keep editing' }).click();
 	await expect(confirm).toHaveCount(0);
 	await expect(dialog).toBeVisible();
-	await expect(page.getByRole('textbox', { name: 'Model', exact: true })).toHaveValue('draft-model');
+	await expect(dialog.getByLabel('Description')).toHaveValue('draft description');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: 'Discard', exact: true }).click();
 	await expect(dialog).toHaveCount(0);

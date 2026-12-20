@@ -265,7 +265,7 @@ describe('sources client', () => {
 			expect(fetchFn.mock.calls[0]![0]).toBe('https://api.test/api/jobs/customer_care_agent/procedures');
 			expect(fetchFn.mock.calls[1]![0]).toBe('https://api.test/api/jobs/billing%20desk/procedures');
 		});
-		it('tenant routes (knowledge, providers, ingest, audit, me, jobs) stay at /api/…', async () => {
+		it('tenant routes (knowledge, services, ingest, audit, me, jobs) stay at /api/…', async () => {
 			const fetchFn = vi.fn().mockResolvedValue(json(200, { items: [], next: null }));
 			const api = createClient({
 				baseUrl: 'https://api.test',
@@ -275,8 +275,8 @@ describe('sources client', () => {
 			});
 			await api.stores();
 			await api.query({ query: 'q', route_mode: 'embed', top_k: 5, beam: 1, min_score: 0 });
-			await api.llmProviders();
-			await api.providerSlots();
+			await api.services();
+			await api.service('llm_small');
 			await api.ingestJobs();
 			await api.audit({});
 			await api.me();
@@ -284,8 +284,8 @@ describe('sources client', () => {
 			expect(fetchFn.mock.calls.map((c) => c[0])).toEqual([
 				'https://api.test/api/knowledge/stores',
 				'https://api.test/api/knowledge/query',
-				'https://api.test/api/providers',
-				'https://api.test/api/providers/slots',
+				'https://api.test/api/services',
+				'https://api.test/api/services/llm_small',
 				'https://api.test/api/ingest/jobs',
 				'https://api.test/api/audit',
 				'https://api.test/api/me',

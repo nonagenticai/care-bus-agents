@@ -98,13 +98,13 @@ test('questions are grouped by point in flow order with their rule and the bound
 	]);
 });
 
-test('with no laya binding the page says gates are off and links to Providers', async ({ page }) => {
+test('with no laya binding the page says gates are off and links to Services', async ({ page }) => {
 	await mockApi(page);
 	await mockGates(page, { bound: false });
 	await page.goto(GATES);
 	await expect(page.getByText('Gates are off')).toBeVisible();
 	const callout = page.locator('.callout', { hasText: 'Gates are off' });
-	await expect(callout.getByRole('link', { name: 'Providers' })).toHaveAttribute('href', '/admin/providers');
+	await expect(callout.getByRole('link', { name: 'Services' })).toHaveAttribute('href', '/admin/services');
 	await expect(page.getByTestId('gates-provider')).toHaveCount(0);
 });
 

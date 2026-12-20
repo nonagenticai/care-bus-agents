@@ -65,7 +65,7 @@ export const enShell = {
 	'nav.tools': 'MCP tools',
 	'nav.backends': 'Backend systems',
 	'nav.gates': 'Laya gates',
-	'nav.providers': 'Providers',
+	'nav.services': 'Services',
 	'nav.refinements': 'Base & refinements',
 	'nav.release': 'Release & conflicts',
 	'nav.demo': 'Demo data',
