@@ -5,7 +5,7 @@
 //! Tokens are write-only: no response, probe or audit row carries one; reads expose `token_present`.
 
 use axum::extract::State;
-use axum::routing::{get, post, put};
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::Value;
 

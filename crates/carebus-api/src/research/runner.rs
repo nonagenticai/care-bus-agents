@@ -917,7 +917,7 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
             } else {
                 USE_RESEARCH
             };
-            let mut ep = match endpoints.get(use_name) {
+            let ep = match endpoints.get(use_name) {
                 Some(ep) => ep.clone(),
                 None => match resolve_endpoint(
                     &self.db,

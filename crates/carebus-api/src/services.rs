@@ -106,6 +106,7 @@ pub struct FormatDef {
     pub default_model: Option<String>,
 }
 
+#[derive(Deserialize)]
 struct RawCatalogue {
     services: Vec<ServiceSpec>,
     format_definitions: BTreeMap<String, FormatDef>,
@@ -441,8 +442,15 @@ fn row_view(service: &str, row: &EndpointRow) -> ServiceView {
 
 // ---- read API ----------------------------------------------------------------------------------
 
+#[derive(sqlx::FromRow)]
+struct ListedEndpoint {
+    service: String,
+    #[sqlx(flatten)]
+    row: EndpointRow,
+}
+
 pub async fn list_in(conn: &mut PgConnection) -> ApiResult<Vec<ServiceView>> {
-    let rows: Vec<(String, EndpointRow)> = sqlx::query_as(
+    let rows: Vec<ListedEndpoint> = sqlx::query_as(
         "SELECT service, destination_url, provider, api_format, model, settings,
                 secret_sealed, secret_enc, secret_id, version
            FROM tenant_service_endpoint",
@@ -450,8 +458,8 @@ pub async fn list_in(conn: &mut PgConnection) -> ApiResult<Vec<ServiceView>> {
     .fetch_all(conn)
     .await?;
     let mut by_service: BTreeMap<String, EndpointRow> = BTreeMap::new();
-    for (service, row) in rows {
-        by_service.insert(service, row);
+    for listed in rows {
+        by_service.insert(listed.service, listed.row);
     }
     Ok(catalogue()
         .services
@@ -473,7 +481,7 @@ pub async fn view_of_in(conn: &mut PgConnection, service: &str) -> ApiResult<Ser
 
 // ---- validation --------------------------------------------------------------------------------
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct ParsedWrite {
     destination_url: Option<String>,
     destination_url_supplied: bool,
@@ -688,6 +696,7 @@ fn validate_draft_settings(spec: &ServiceSpec, value: &Value) -> Result<Value, V
     }
 }
 
+#[derive(Debug)]
 struct CheckedWrite {
     destination_url: Option<String>,
     provider: Option<String>,

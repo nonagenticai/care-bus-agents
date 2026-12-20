@@ -136,7 +136,7 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
     // The stored destination passed the service destination policy on save; per cache entry its
     // host is resolved, every answer checked and the client pinned to the checked address, with
     // no redirects and no proxy (crate::netguard service mode).
-    let builder = crate::netguard::service_check_and_pin(
+    let (_pinned_url, builder) = crate::netguard::service_check_and_pin(
         &destination_url,
         st.cfg.source_fetch_allow_loopback,
     )
