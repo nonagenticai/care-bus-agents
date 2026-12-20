@@ -1,0 +1,10 @@
+{
+  "service": "llm_medium",
+  "source": "tenant",
+  "destination_url": "https://llm.example.eu/v1",
+  "state": "reachable",
+  "http_status": 200,
+  "status_class": "2xx",
+  "latency_ms": 42,
+  "detail": null
+}

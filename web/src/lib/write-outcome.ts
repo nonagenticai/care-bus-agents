@@ -7,7 +7,7 @@
 // so a toast or the inline status follows the tenant language.
 import { ApiError } from './api/client';
 import type { Connector, ConnectorInput, Mapping, Source, SourceInput } from './api/types';
-import type { ProviderInput, ProviderView } from './api/providers';
+import type { ServiceView, ServiceWrite } from './api/services';
 import type { StringKey } from '$lib/i18n/messages';
 import { t } from '$lib/i18n/locale.svelte';
 
@@ -162,35 +162,34 @@ export function compareConnector(sent: ConnectorInput, stored: Connector | null)
 	return { differs, unchecked: [] };
 }
 
-const PROVIDER_FIELDS = [
-	'base_url',
-	'dialect',
-	'model',
-	'model_id',
-	'regions',
-	'zdr',
-	'timeout_ms',
-	'concurrency',
-] as const;
+const SERVICE_FIELDS = ['destination_url', 'provider', 'api_format', 'model'] as const;
 
-/** A provider registration. The API key is write-only: only that one is stored can be checked, not its value. */
-export function compareProvider(sent: ProviderInput, stored: ProviderView | null): Comparison {
-	const differs = compareFields(sent, stored, PROVIDER_FIELDS);
-	for (const field of ['dims', 'thinking', 'temperature'] as const) {
-		if (stored && field in sent && !sameValue(sent[field], stored[field])) differs.push(field);
+/**
+ * A tenant service registration as sent vs as stored. `token` is write-only: only whether one is
+ * stored is checked, never its value; `clear_token: true` expects `token_present: false`.
+ */
+export function compareService(sent: ServiceWrite, stored: ServiceView | null): Comparison {
+	if (!stored) return { differs: [...SERVICE_FIELDS, 'settings'], unchecked: [] };
+	const differs: string[] = [];
+	for (const field of SERVICE_FIELDS) {
+		if (sent[field] !== undefined && !sameValue(sent[field], stored[field])) differs.push(field);
 	}
+	if (sent.settings !== undefined && !sameValue(sent.settings, stored.settings)) differs.push('settings');
 	const unchecked: string[] = [];
-	if (sent.api_key !== undefined) {
-		if (!stored?.has_api_key) differs.push('api_key');
+	if (sent.token !== undefined) {
+		if (!stored.token_present) differs.push('token_present');
 		// A comparison label; reconcileText translates it for display.
 		unchecked.push('API key');
 	}
-	return { differs: stored ? differs : [...PROVIDER_FIELDS], unchecked };
+	if (sent.clear_token && stored.token_present) differs.push('token_present');
+	return { differs, unchecked };
 }
 
-/** A removal landed when no tenant registration is left. */
-export function compareRemoved(stored: ProviderView | null): Comparison {
-	return { differs: stored ? ['provider'] : [], unchecked: [] };
+/** A clear/delete landed when the row is unconfigured or the strata override is gone. */
+export function compareServiceCleared(stored: ServiceView | null): Comparison {
+	if (!stored) return { differs: ['service'], unchecked: [] };
+	const cleared = stored.source === 'unconfigured' || stored.source === 'standard_dependency';
+	return { differs: cleared ? [] : ['source'], unchecked: [] };
 }
 
 const SOURCE_FIELDS = [

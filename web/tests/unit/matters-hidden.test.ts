@@ -4,10 +4,9 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Api } from '../../src/lib/api/client';
 import { createProblem } from '../../src/lib/api/research';
-import { LLM_USES } from '../../src/lib/api/providers';
 import { app } from '../../src/lib/app.svelte';
 import { session } from '../../src/lib/auth/session.svelte';
-import { MATTERS_ENABLED, RESEARCH_ENABLED, SHOWN_LLM_USES } from '../../src/lib/features';
+import { MATTERS_ENABLED, RESEARCH_ENABLED } from '../../src/lib/features';
 import { meAs } from './me';
 import ResearchPage from '../../src/routes/admin/jobs/[job]/research/+page.svelte';
 import { load as researchLoad } from '../../src/routes/admin/jobs/[job]/research/+page';
@@ -19,10 +18,9 @@ afterEach(() => {
 });
 
 describe('legal matters hidden, research visible', () => {
-	it('flags: research on, matters off, every LLM use offered', () => {
+	it('flags: research on, matters off', () => {
 		expect(RESEARCH_ENABLED).toBe(true);
 		expect(MATTERS_ENABLED).toBe(false);
-		expect(SHOWN_LLM_USES).toEqual(LLM_USES);
 	});
 
 	it('the research page loads; the matters page redirects to the job dashboard', () => {

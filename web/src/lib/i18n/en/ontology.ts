@@ -150,7 +150,7 @@ export const enOntology = {
 	'gates.playground.sub': 'Asks laya the questions of one point. Each run is logged as a verdict.',
 	'gates.playground.admins_only_body':
 		"Running the playground calls laya on the tenant's token, so it needs the tenant_admin role.",
-	'gates.playground.gates_off': 'Gates are off: bind a laya provider on Providers.',
+	'gates.playground.gates_off': 'Gates are off: bind a decision model on Services.',
 	'gates.field.point': 'Point',
 	'gates.field.tool': 'Tool',
 	'gates.field.order': 'Order',

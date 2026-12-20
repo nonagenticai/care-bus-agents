@@ -16,7 +16,7 @@ const k =
 	<X>() =>
 	<M extends KeyMap<X>>(m: M & Record<Exclude<keyof M, keyof X>, never>) =>
 		m;
-/** Key map of X, checked at compile time against types.ts (also used by providers.ts). */
+/** Key map of X, checked at compile time against types.ts (also used by services.ts). */
 export const keyMap = k;
 
 const ENVELOPE = k<T.Envelope>()({
@@ -603,7 +603,7 @@ export const FIXTURES: Record<string, Spec> = {
  * crates/carebus-api/tests/gates.rs shape-checks against the real handlers (`common::fixture("gates/…")`):
  * `gates` = GET /api/jobs/{job}/gates, `evaluation` = POST …/gates/evaluate, `verdicts` = GET …/gates/verdicts
  * (`{items: GateVerdict[]}`). Compile-checked against gates.ts like FIXTURES against types.ts; kept out of FIXTURES
- * because those fixtures live in a subdirectory, as fixtures/providers/ does.
+ * because those fixtures live in a subdirectory, as fixtures/services/ does.
  */
 export const GATE_SHAPES = {
 	VIEW: k<G.GatesView>()({ questions: true, provider: true }),

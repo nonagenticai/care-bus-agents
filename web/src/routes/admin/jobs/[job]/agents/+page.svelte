@@ -137,7 +137,7 @@
 			<div class="chips">
 				{#each sel.model_routes as r}<Chip text={r} variant="accent" />{/each}
 			</div>
-			<a class="btn" href="/admin/providers">{t('jobs.agents.edit_providers')}</a>
+			<a class="btn" href="/admin/services">{t('nav.services')}</a>
 		{/if}
 	{/if}
 </Drawer>

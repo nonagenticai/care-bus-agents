@@ -1,0 +1,10 @@
+{
+  "service": "llm_medium",
+  "source": "tenant",
+  "destination_url": "https://llm.example.eu/v1",
+  "provider": "acme",
+  "api_format": "openai_chat",
+  "model": "model-name",
+  "token_present": true,
+  "settings": {}
+}

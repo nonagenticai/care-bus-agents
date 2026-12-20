@@ -29,8 +29,7 @@ import { meAs } from './me';
 // The matter UI of the research page exists only while MATTERS_ENABLED (hidden by default, src/lib/features.ts);
 // these tests cover it as it is when shown again. matters-hidden.test.ts covers the default.
 vi.mock('../../src/lib/features', async () => {
-	const { LLM_USES } = await import('../../src/lib/api/providers');
-	return { RESEARCH_ENABLED: true, MATTERS_ENABLED: true, SHOWN_LLM_USES: LLM_USES };
+	return { RESEARCH_ENABLED: true, MATTERS_ENABLED: true };
 });
 import RunDetail from '../../src/routes/admin/jobs/[job]/research/RunDetail.svelte';
 import ResearchPage from '../../src/routes/admin/jobs/[job]/research/+page.svelte';
