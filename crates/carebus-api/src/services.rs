@@ -1281,11 +1281,11 @@ pub async fn test(
         "unconfigured"
     }
     .to_string();
-    let destination_url = draft
+    let tenant_destination = draft
         .destination_url
         .clone()
-        .or_else(|| row.as_ref().and_then(|r| r.destination_url.clone()))
-        .or(deployment_url);
+        .or_else(|| row.as_ref().and_then(|r| r.destination_url.clone()));
+    let destination_url = tenant_destination.clone().or(deployment_url);
     let api_format = draft
         .api_format
         .clone()
@@ -1311,6 +1311,22 @@ pub async fn test(
     } else {
         Some(dest.clone())
     };
+    // A tenant-chosen strata URL must carry the tenant's own token: the deployment/minted
+    // standard-dependency credential is never sent to a tenant-chosen host.
+    if strata_app.is_some() && tenant_destination.is_some() && token.is_none() {
+        return Ok(ServiceProbeOut {
+            service: spec.key.clone(),
+            source,
+            destination_url: response_destination,
+            state: "unconfigured".to_string(),
+            http_status: None,
+            status_class: None,
+            latency_ms: None,
+            detail: Some(
+                "the tenant override URL has no tenant token; no request was sent".to_string(),
+            ),
+        });
+    }
     let Some(fmt) = api_format else {
         return Err(fail(vec![issue(
             "api_format",
@@ -1475,9 +1491,46 @@ async fn audit_probe(
 
 // ---- strata standard dependency / override -----------------------------------------------------
 
+struct StrataBase {
+    base: String,
+    /// The tenant's own override token. A tenant-chosen URL is never paired with the deployment or
+    /// minted credential, so `None` is only possible when `base` is the deployment URL.
+    tenant_token: Option<String>,
+}
+
+/// Resolve the strata base URL and any tenant token. A tenant override URL requires a tenant
+/// token (missing is typed `unconfigured`); only a deployment standard-dependency URL may fall
+/// back to the static/minted credential. `None` when no URL is configured anywhere.
+fn resolve_strata_base(
+    reg: Option<&ServiceRegistration>,
+    cfg_url: Option<String>,
+    service: &str,
+) -> ApiResult<Option<StrataBase>> {
+    if let Some(base) = reg.and_then(|r| r.destination_url.clone()) {
+        let Some(token) = reg.and_then(|r| r.token.clone()) else {
+            return Err(ApiError::Unavailable(
+                "unconfigured",
+                format!("unconfigured: {service} has a tenant override URL without a tenant token"),
+            ));
+        };
+        return Ok(Some(StrataBase {
+            base,
+            tenant_token: Some(token),
+        }));
+    }
+    let Some(base) = cfg_url else {
+        return Ok(None);
+    };
+    Ok(Some(StrataBase {
+        base,
+        tenant_token: reg.and_then(|r| r.token.clone()),
+    }))
+}
+
 /// The URL and credentials for a strata app acting for `tenant`: a tenant row overrides the URL
 /// and/or token (`strata_rag` / `strata_ingest`), absent those the deployment standard dependency
-/// and its static-pinned or minted token are used. `None` when no URL is configured anywhere.
+/// and its static-pinned or minted token are used. A tenant-chosen URL without a tenant token is
+/// typed `unconfigured`; `None` when no URL is configured anywhere.
 pub async fn strata_target(
     st: &AppState,
     tenant: Uuid,
@@ -1544,15 +1597,10 @@ impl StrataTargetConfig {
             keyring: self.provider_keyring.as_ref(),
         };
         let reg = load_registration_with(&self.db, tenant, service, secrets).await?;
-        let base = reg
-            .as_ref()
-            .and_then(|r| r.destination_url.clone())
-            .or(cfg_url);
-        let Some(base) = base else {
+        let Some(resolved) = resolve_strata_base(reg.as_ref(), cfg_url, service)? else {
             return Ok(None);
         };
-        let token = reg.as_ref().and_then(|r| r.token.clone());
-        Ok(Some((base, token)))
+        Ok(Some((resolved.base, resolved.tenant_token)))
     }
 
     /// The deployment standard-dependency credential (minted per tenant when bundle tokens are on, else the static
@@ -1603,14 +1651,10 @@ async fn resolve_strata_target(
     service_actor: Option<Uuid>,
 ) -> ApiResult<Option<(String, StrataCred)>> {
     let reg = load_registration_with(db, tenant, service, secrets).await?;
-    let base = reg
-        .as_ref()
-        .and_then(|r| r.destination_url.clone())
-        .or(cfg_url);
-    let Some(base) = base else {
+    let Some(resolved) = resolve_strata_base(reg.as_ref(), cfg_url, service)? else {
         return Ok(None);
     };
-    let cred = match reg.as_ref().and_then(|r| r.token.clone()) {
+    let cred = match resolved.tenant_token {
         Some(t) => StrataCred::tenant_override(t, tenant, app, service_actor),
         None => {
             tokens
@@ -1618,7 +1662,7 @@ async fn resolve_strata_target(
                 .await?
         }
     };
-    Ok(Some((base, cred)))
+    Ok(Some((resolved.base, cred)))
 }
 
 // ---- local slot sync ---------------------------------------------------------------------------

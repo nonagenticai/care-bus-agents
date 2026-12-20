@@ -597,7 +597,8 @@ async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
         assert!(got[0][3].is_empty(), "no service actor configured");
     }
 
-    // URL-only override: the override URL with the deployment standard token.
+    // URL-only override: the deployment/minted token must not reach a tenant-chosen host.
+    // Both probe and invocation report typed unconfigured and send nothing.
     let (s, v) = services_put(
         &e,
         "strata_rag",
@@ -606,18 +607,23 @@ async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let err = carebus_api::services::strata_target(
+        &e.state,
+        tenant,
+        carebus_api::strata_tokens::StrataApp::Rag,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "unconfigured");
     let (s, b) = services_test(&e, "strata_rag", json!({})).await;
     assert_eq!(s, StatusCode::OK, "{b}");
-    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["state"], "unconfigured", "{b}");
     assert_eq!(b["source"], "tenant");
-    assert_eq!(b["destination_url"].as_str(), Some(override_url.as_str()));
-    {
-        let got = override_seen.lock().unwrap();
-        assert_eq!(got.len(), 1, "{got:?}");
-        assert_eq!(got[0][0], "Bearer deployment-token");
-        assert_eq!(got[0][1], crate::common::BOOT_TENANT);
-        assert_eq!(got[0][2], "care-bus");
-    }
+    assert!(
+        override_seen.lock().unwrap().is_empty(),
+        "the deployment token must never reach a tenant-chosen host"
+    );
     assert_eq!(deployment_seen.lock().unwrap().len(), 1);
 
     // Token-only override: the deployment URL with the tenant token, not unconfigured.
@@ -647,7 +653,7 @@ async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
         assert_eq!(got[1][1], crate::common::BOOT_TENANT);
         assert_eq!(got[1][2], "care-bus");
     }
-    assert_eq!(override_seen.lock().unwrap().len(), 1);
+    assert!(override_seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

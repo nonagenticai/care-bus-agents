@@ -110,6 +110,9 @@ async fn probe_strata(s: &AppState, tenant: Uuid) -> Value {
             Ok(None) => return entry(NAME, "unconfigured", None),
             Err(e) => {
                 tracing::warn!(%tenant, code = e.code(), "overview: strata_rag target unavailable");
+                if e.code() == "unconfigured" {
+                    return entry(NAME, "unconfigured", Some("missing tenant token"));
+                }
                 return entry(NAME, "down", Some("credentials unavailable"));
             }
         };

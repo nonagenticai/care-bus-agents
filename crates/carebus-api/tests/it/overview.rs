@@ -436,3 +436,55 @@ async fn overview_probes_the_tenants_strata_override_with_its_token_and_headers(
     assert_eq!(got[0][2], "care-bus");
     assert!(got[0][3].is_empty(), "no service actor configured");
 }
+
+#[tokio::test]
+async fn overview_does_not_send_the_deployment_token_to_a_tenant_chosen_strata_url() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let stub = axum::Router::new().route(
+        "/health",
+        axum::routing::get(move |h: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(
+                    h.get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string(),
+                );
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let base = serve(stub).await;
+    let e = crate::common::env_with("overview-strata-no-token", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some("https://93.184.216.34".into());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": base}),
+        ),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    let t = crate::common::user();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/overview"), Some(&t)),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    assert_eq!(health(&b, "strata_rag")["status"], "unconfigured", "{b}");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "no probe request may reach the tenant-chosen host"
+    );
+}

@@ -376,3 +376,94 @@ async fn a_tenant_strata_override_row_drives_research_search() {
     assert_eq!(got[0].2, "care-bus");
     assert!(got[0].3.is_empty(), "no service actor configured");
 }
+
+/// A tenant-chosen strata URL without a tenant token is typed unconfigured: the deployment or
+/// minted standard-dependency token is never sent to it.
+#[tokio::test]
+async fn research_does_not_send_the_deployment_token_to_a_tenant_url_without_a_token() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let app = Router::new()
+        .route(
+            "/api/query",
+            post(move |h: HeaderMap| {
+                let log = log.clone();
+                async move {
+                    log.lock().unwrap().push(
+                        h.get("authorization")
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or("")
+                            .to_string(),
+                    );
+                    axum::Json(json!({"results": []}))
+                }
+            }),
+        )
+        .route(
+            "/api/stores",
+            get(|| async { axum::Json(json!({"stores": []})) }),
+        );
+    let url = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("research-strata-no-token", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(url.clone());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (status, body) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": url.clone()}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tenant = Uuid::parse_str(crate::common::BOOT_TENANT).unwrap();
+    let targets = StrataTargetConfig {
+        db: e.state.db.clone(),
+        source_key: e.state.cfg.source_key.clone(),
+        provider_keyring: e.state.cfg.provider_keyring.clone(),
+        tokens: Arc::new(StrataTokens::new(None, reqwest::Client::new())),
+        strata_rag_url: Some(url.clone()),
+        strata_rag_token: Some("deployment-token".into()),
+        strata_ingest_url: None,
+        strata_ingest_token: None,
+        strata_tenant: Some(tenant),
+        service_actor: None,
+    };
+    assert_eq!(
+        targets
+            .resolve_base(tenant, carebus_api::strata_tokens::StrataApp::Rag)
+            .await
+            .unwrap_err()
+            .code(),
+        "unconfigured"
+    );
+    let t = LiveTools::new(None, None, reqwest::Client::new()).with_strata_targets(Some(targets));
+    let stores = vec![Uuid::new_v4().to_string()];
+    let ctx = ToolCtx {
+        tenant,
+        profile: Profile::Research,
+        store_ids: &stores,
+        actor: None,
+        run: None,
+        created_by: "",
+    };
+    let out = t
+        .call(&ctx, STRATA_SEARCH, &json!({"query": "override"}))
+        .await;
+    assert!(
+        !matches!(out.status, StepStatus::Ok),
+        "a tenant URL without a token must not search: {}",
+        out.text
+    );
+    assert!(out.text.contains("unconfigured"), "{}", out.text);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the deployment token must never reach a tenant-chosen host"
+    );
+}

@@ -112,16 +112,9 @@ fn conflict_code(code: Option<&str>) -> &'static str {
 /// check it first, so the refusal is neither sent nor audited as a write attempt. Unconfigured passes: the call
 /// itself is then the 503.
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    let reg = crate::services::load_registration(s, tenant, "strata_rag").await?;
-    let has_token = reg.as_ref().and_then(|r| r.token.as_ref()).is_some();
-    let has_url = s.cfg.strata_rag_url.is_some()
-        || reg
-            .as_ref()
-            .and_then(|r| r.destination_url.as_ref())
-            .is_some();
-    if has_url && !has_token {
-        s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
-    }
+    // Resolve through the invocation path: a tenant override URL without a tenant token is
+    // typed unconfigured, and the deployment credential is checked only for the deployment URL.
+    crate::services::strata_target(s, tenant, StrataApp::Rag).await?;
     Ok(())
 }
 
