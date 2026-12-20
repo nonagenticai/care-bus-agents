@@ -874,5 +874,51 @@ async fn qualify_resolves_the_tenants_llm_small_row() {
     let q = carebus_api::chat_q::qualifier_for(&e.state, tenant)
         .await
         .expect("llm_small resolves");
-    assert!(matches!(*q, carebus_api::chat_q::AnyQualifier::Rig(_)));
+    assert!(matches!(*q, carebus_api::chat_q::AnyQualifier::Provider(_)));
+}
+
+/// The removed platform/env fallbacks are not resurrection paths: legacy `llm_providers`/`llm_provider_uses` rows and
+/// `platform_llm_default` (kept expand-only by migration 0044) are never read. With no `tenant_service_endpoint`
+/// row the qualifier stays typed `unconfigured`.
+#[tokio::test]
+async fn legacy_platform_default_and_provider_rows_are_not_read() {
+    let e = crate::common::env("ts-legacy-ignored").await;
+    let owner = crate::common::pool(&e);
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, version, updated_by)
+         VALUES ($1::uuid, $2, 'Legacy', 'openai', 'https://93.184.216.34/v1', 1, 'test')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .bind(id)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
+         VALUES ($1::uuid, 'qualify', $2, 'legacy-model', 'test')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .bind(id)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO platform_llm_default (base_url, model)
+         VALUES ('https://93.184.216.34/v1', 'legacy-default')
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(owner)
+    .await
+    .unwrap();
+    let mut st = e.state.clone();
+    st.qualifier_override = Arc::new(carebus_api::chat_q::QualifierOverride::none());
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let err = carebus_api::chat_q::qualifier_for(&st, tenant)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "unconfigured");
+    let (s, v) = services_get(&e, "llm_small").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "unconfigured");
 }

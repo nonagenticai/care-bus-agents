@@ -98,6 +98,41 @@ async fn probe(s: &AppState, name: &str, base: Option<String>, path: &str) -> Va
     }
 }
 
+/// The tenant's strata_rag health: the tenant override row when present, else the deployment standard dependency
+/// (the same resolution and minted/static credentials as every other strata call, crate::services::strata_target).
+/// The probed URL is never echoed; `detail` carries only the failure reason.
+async fn probe_strata(s: &AppState, tenant: Uuid) -> Value {
+    const NAME: &str = "strata_rag";
+    let (base, cred) =
+        match crate::services::strata_target(s, tenant, crate::strata_tokens::StrataApp::Rag).await
+        {
+            Ok(Some(target)) => target,
+            Ok(None) => return entry(NAME, "unconfigured", None),
+            Err(e) => {
+                tracing::warn!(%tenant, code = e.code(), "overview: strata_rag target unavailable");
+                return entry(NAME, "down", Some("credentials unavailable"));
+            }
+        };
+    let url = format!("{}/health", base.trim_end_matches('/'));
+    let req = cred.auth().apply(s.probe.get(&url).timeout(STEP));
+    match req.send().await {
+        Ok(r) if r.status().is_success() => entry(NAME, "ok", None),
+        Ok(r) => {
+            let detail = format!("HTTP {}", r.status().as_u16());
+            entry(NAME, "down", Some(&detail))
+        }
+        Err(e) => entry(
+            NAME,
+            "down",
+            Some(if e.is_timeout() {
+                "timed out"
+            } else {
+                "unreachable"
+            }),
+        ),
+    }
+}
+
 /// nonagenticai_mcp_server's `/api/health`, probed with the same credentials the tenant's tool calls carry (its
 /// care-bus licence and strata-rag token, crate::mcp_credentials), so a licence the MCP server would refuse shows up
 /// here too. No MCP client (no minter), or credentials that cannot be minted, is `down` with the reason and nothing is
@@ -274,7 +309,7 @@ async fn overview(JobMember(ctx): JobMember, State(s): State<AppState>) -> Json<
             "postgres",
             sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(&s.db)
         ),
-        probe(&s, "strata_rag", s.cfg.strata_rag_url.clone(), "/health"),
+        probe_strata(&s, ctx.t.tenant),
         probe(
             &s,
             "demo-backends",

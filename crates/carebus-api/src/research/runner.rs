@@ -1651,7 +1651,8 @@ mod tests {
     fn usage_names_the_tenant_provider() {
         let id = Uuid::new_v4();
         let ep = |provider| LlmEndpoint {
-            base_url: "http://m.invalid/v1".into(),
+            base_url: "http://m.invalid".into(),
+            api_format: "openai_chat".into(),
             model: "m".into(),
             token: None,
             client: reqwest::Client::new(),

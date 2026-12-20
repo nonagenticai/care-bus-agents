@@ -18,6 +18,8 @@ use uuid::Uuid;
 use super::store::RunScope;
 use super::{Profile, SourceKind};
 use crate::conveyor::ConveyorCfg;
+use crate::services::StrataTargetConfig;
+use crate::strata_tokens::StrataApp;
 use crate::upstream::{self, Auth};
 
 pub const SUBMIT_REPORT: &str = "submit_report";
@@ -223,9 +225,12 @@ pub fn value_text(v: &Value) -> String {
     }
 }
 
-/// strata_rag (`STRATA_RAG_URL`). Every call acts for the run's tenant with THAT tenant's strata-rag licence token,
-/// the one its MCP credentials carry (carebus-api `POST /api/internal/mcp-credentials`, carebus::mcp_http): there is
-/// no shared or pinned strata token. Without MCP there is no token, so no `strata_search`.
+/// A fixed deployment strata_rag URL for tool sets built without a database (the legacy test/embedded path). Every
+/// call acts for the run's tenant with THAT tenant's strata-rag licence token, the one its MCP credentials carry
+/// (carebus-api `POST /api/internal/mcp-credentials`, carebus::mcp_http): without MCP there is no token, so no
+/// `strata_search`. The researcher binary instead attaches a [`StrataTargetConfig`] through
+/// [`LiveTools::with_strata_targets`], which resolves the tenant's `strata_rag` override row else the deployment
+/// standard dependency and its minted/static token exactly like the rest of care-bus.
 #[derive(Clone)]
 pub struct StrataCfg {
     pub url: String,
@@ -245,6 +250,9 @@ const MCP_LIST_TTL: Duration = Duration::from_secs(300);
 pub struct LiveTools {
     pub mcp: Option<Arc<HttpMcp>>,
     pub strata: Option<StrataCfg>,
+    /// Tenant-override-else-standard-dependency strata resolution (the researcher bin); takes precedence over
+    /// `strata` and does not need MCP credentials for `strata_search`.
+    pub strata_targets: Option<StrataTargetConfig>,
     /// conveyor (`CONVEYOR_URL`): `drawing_vectorise`. `None` = the tool is not offered and refuses visibly.
     pub conveyor: Option<ConveyorCfg>,
     pub http: reqwest::Client,
@@ -271,12 +279,20 @@ impl LiveTools {
         Self {
             mcp,
             strata,
+            strata_targets: None,
             conveyor: None,
             http,
             listed: Mutex::new(None),
             warned: Mutex::new(HashSet::new()),
             tasks: None,
         }
+    }
+
+    /// Resolve strata_rag per tenant from `tenant_service_endpoint` (override row, else the deployment standard
+    /// dependency with a minted/static token) instead of a fixed URL plus MCP credentials.
+    pub fn with_strata_targets(mut self, targets: Option<StrataTargetConfig>) -> Self {
+        self.strata_targets = targets;
+        self
     }
 
     /// Offer `drawing_vectorise` against this conveyor.
@@ -342,36 +358,27 @@ impl LiveTools {
         }
     }
 
-    /// strata_rag and MCP (where the tenant's strata token comes from) are configured, and the run has stores.
-    fn strata_for(&self, ctx: &ToolCtx<'_>) -> Option<&StrataCfg> {
-        self.strata
-            .as_ref()
-            .filter(|_| self.mcp.is_some() && !ctx.store_ids.is_empty())
+    /// strata is available for the run's stores: an attached tenant-target resolver, or the fixed deployment
+    /// config with MCP (where the tenant's strata token comes from).
+    fn has_strata(&self, ctx: &ToolCtx<'_>) -> bool {
+        !ctx.store_ids.is_empty()
+            && (self.strata_targets.is_some() || (self.strata.is_some() && self.mcp.is_some()))
     }
 
-    /// One strata_rag call as `tenant`, with `token`.
-    #[allow(clippy::too_many_arguments)]
+    /// One strata_rag call with explicit endpoint and credentials.
     async fn strata_once(
         &self,
-        s: &StrataCfg,
-        token: &str,
-        tenant: Uuid,
-        actor: Option<Uuid>,
+        base: &str,
+        auth: Auth<'_>,
         method: Method,
         path: &str,
         body: Option<Value>,
     ) -> StrataAttempt {
         let name = crate::strata::NAME;
-        let url = format!("{}{path}", s.url.trim_end_matches('/'));
+        let url = format!("{}{path}", base.trim_end_matches('/'));
         // `X-App-Id: care-bus` and `X-Actor-Id` (the run's creator, else the service account): strata relays both
         // to its metering and to inference-router.
-        let mut req = Auth {
-            token: Some(token),
-            tenant: Some(tenant),
-            app: Some(carebus::identity::APP_ID),
-            actor: carebus::identity::pick_actor(actor, s.service_actor),
-        }
-        .apply(self.http.request(method, url));
+        let mut req = auth.apply(self.http.request(method, url));
         if let Some(b) = body {
             req = req.json(&b);
         }
@@ -410,13 +417,15 @@ impl LiveTools {
         }
     }
 
-    /// A strata_rag call as `tenant` with its own strata-rag token (from its MCP credentials); on a 401 the
-    /// credentials are renewed and the call made once more.
-    async fn strata_call(
+    /// One strata_rag call with the tenant's MCP credentials (the legacy/standard-dependency path when the
+    /// researcher process has no licences minter): a 401 renews the credentials and asks once more.
+    #[allow(clippy::too_many_arguments)]
+    async fn mcp_strata_call(
         &self,
-        s: &StrataCfg,
+        base: &str,
         tenant: Uuid,
         actor: Option<Uuid>,
+        service_actor: Option<Uuid>,
         method: Method,
         path: &str,
         body: Option<Value>,
@@ -428,16 +437,14 @@ impl LiveTools {
             .credentials(tenant)
             .await
             .map_err(|e| format!("the tenant's strata credentials are unavailable: {e:#}"))?;
+        let auth = Auth {
+            token: Some(creds.strata_token()),
+            tenant: Some(tenant),
+            app: Some(carebus::identity::APP_ID),
+            actor: carebus::identity::pick_actor(actor, service_actor),
+        };
         match self
-            .strata_once(
-                s,
-                creds.strata_token(),
-                tenant,
-                actor,
-                method.clone(),
-                path,
-                body.clone(),
-            )
+            .strata_once(base, auth, method.clone(), path, body.clone())
             .await
         {
             StrataAttempt::Ok(v) => return Ok(v),
@@ -450,16 +457,86 @@ impl LiveTools {
             .renew_credentials(tenant, &creds)
             .await
             .map_err(|e| format!("the tenant's strata credentials are unavailable: {e:#}"))?;
-        match self
-            .strata_once(s, fresh.strata_token(), tenant, actor, method, path, body)
-            .await
-        {
+        let auth = Auth {
+            token: Some(fresh.strata_token()),
+            tenant: Some(tenant),
+            app: Some(carebus::identity::APP_ID),
+            actor: carebus::identity::pick_actor(actor, service_actor),
+        };
+        match self.strata_once(base, auth, method, path, body).await {
             StrataAttempt::Ok(v) => Ok(v),
             StrataAttempt::Failed(e) => Err(e),
             StrataAttempt::Unauthorized => {
                 Err(crate::error::ApiError::Upstream(crate::strata::NAME).to_string())
             }
         }
+    }
+
+    /// A strata_rag call as `tenant`: the tenant override row else the deployment standard dependency when a
+    /// resolver is attached (with the MCP credentials as the fallback token source when this process has no
+    /// licences minter), else the fixed URL with the tenant's MCP credentials; on failure a safe error string.
+    async fn strata_call(
+        &self,
+        tenant: Uuid,
+        actor: Option<Uuid>,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
+        if let Some(targets) = &self.strata_targets {
+            let target = targets
+                .resolve_base(tenant, StrataApp::Rag)
+                .await
+                .map_err(|e| e.to_string())?;
+            let Some((base, override_token)) = target else {
+                return Err(crate::error::ApiError::Upstream(crate::strata::NAME).to_string());
+            };
+            let cred = match override_token {
+                Some(token) => Ok(crate::strata_tokens::StrataCred::tenant_override(
+                    token,
+                    tenant,
+                    StrataApp::Rag,
+                    targets.service_actor,
+                )),
+                None => targets.standard_cred(tenant, StrataApp::Rag).await,
+            };
+            let cred = match cred {
+                Ok(c) => c,
+                Err(_) if self.mcp.is_some() => {
+                    return self
+                        .mcp_strata_call(
+                            &base,
+                            tenant,
+                            actor,
+                            targets.service_actor,
+                            method,
+                            path,
+                            body,
+                        )
+                        .await;
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            let auth = cred.auth();
+            let auth = Auth {
+                token: auth.token,
+                tenant: auth.tenant,
+                app: auth.app,
+                actor: carebus::identity::pick_actor(actor, auth.actor),
+            };
+            return match self.strata_once(&base, auth, method, path, body).await {
+                StrataAttempt::Ok(v) => Ok(v),
+                StrataAttempt::Failed(e) => Err(e),
+                StrataAttempt::Unauthorized => {
+                    Err(crate::error::ApiError::Upstream(crate::strata::NAME).to_string())
+                }
+            };
+        }
+        let Some(s) = self.strata.as_ref().filter(|_| self.mcp.is_some()) else {
+            return Err("strata_search is not available for this run".into());
+        };
+        self.mcp_strata_call(&s.url, tenant, actor, s.service_actor, method, path, body)
+            .await
     }
 
     /// The server's tool list, read as `tenant` and cached for every tenant: the MCP server offers every tenant-level
@@ -491,9 +568,9 @@ impl LiveTools {
     }
 
     async fn strata_search(&self, ctx: &ToolCtx<'_>, args: &Value) -> ToolOutcome {
-        let Some(s) = self.strata_for(ctx) else {
+        if !self.has_strata(ctx) {
             return ToolOutcome::denied("strata_search is not available for this run");
-        };
+        }
         let Some(query) = args["query"].as_str().filter(|q| !q.trim().is_empty()) else {
             return ToolOutcome::error("`query` is required");
         };
@@ -512,7 +589,6 @@ impl LiveTools {
         let body = json!({"query": query, "top_k": top_k, "root_ids": root_ids});
         match self
             .strata_call(
-                s,
                 ctx.tenant,
                 ctx.actor,
                 Method::POST,
@@ -609,17 +685,28 @@ pub fn strata_result_ids(text: &str) -> Vec<String> {
 
 impl ToolSet for LiveTools {
     async fn store_tree(&self, tenant: Uuid) -> Result<Option<Value>, String> {
-        let Some(s) = self.strata.as_ref().filter(|_| self.mcp.is_some()) else {
+        if let Some(targets) = &self.strata_targets {
+            match targets.resolve_base(tenant, StrataApp::Rag).await {
+                Ok(Some(_)) => {}
+                Ok(None) => return Ok(None),
+                Err(e) => return Err(e.to_string()),
+            }
+            return self
+                .strata_call(tenant, None, Method::GET, "/api/stores", None)
+                .await
+                .map(Some);
+        }
+        if self.strata.is_none() || self.mcp.is_none() {
             return Ok(None);
-        };
-        self.strata_call(s, tenant, None, Method::GET, "/api/stores", None)
+        }
+        self.strata_call(tenant, None, Method::GET, "/api/stores", None)
             .await
             .map(Some)
     }
 
     async fn specs(&self, ctx: &ToolCtx<'_>) -> Vec<Value> {
         let mut out = vec![];
-        if self.strata_for(ctx).is_some() {
+        if self.has_strata(ctx) {
             out.push(strata_search_spec());
         }
         if self.conveyor.is_some() && self.mcp.is_some() {

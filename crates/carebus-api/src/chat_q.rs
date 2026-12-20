@@ -1,18 +1,21 @@
 //! The qualifier carebus-api uses for chat, resolved per tenant on every turn ([`qualifier_for`]):
 //! the tenant's `llm_small` service row (`tenant_service_endpoint`), token opened from the sealed
-//! keyring, destination checked and pinned by the service destination guard. A missing row is the
-//! typed `unconfigured` error (503), never a platform model fallback. `QualifierOverride` is the
+//! keyring, destination checked and pinned by the service destination guard. Every contract chat
+//! format (`openai_chat`, `inference_router`, `anthropic_messages`, `google_generate_content`) is
+//! invoked through the shared adapter in `crate::chat_format`. A missing row is the typed
+//! `unconfigured` error (503), never a platform model fallback. `QualifierOverride` is the
 //! test-only fixed-qualifier hook (production builds it as `none`).
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use carebus::interaction::{Draft, Extraction, Qualifier, RigQualifier, RuleQualifier, StartData};
+use carebus::interaction::{Draft, Extraction, Qualifier, RuleQualifier, StartData};
 use carebus::spaces::SpaceCatalog;
 
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
+use crate::chat_format::ProviderQualifier;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
@@ -124,9 +127,12 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
     if let Some(q) = st.qualifiers.get(tenant, &from) {
         return Ok(q);
     }
-    let base = crate::services::chat_base_for_format(&destination_url, &api_format)
-        .map_err(|m| ApiError::Internal(anyhow::anyhow!(m)))?;
-    let token = reg.token.unwrap_or_default();
+    if !crate::chat_format::is_chat_format(&api_format) {
+        st.qualifiers.forget(tenant);
+        return Err(unconfigured("api_format is not a chat format"));
+    }
+    let secret_id = reg.secret_id;
+    let token = reg.token;
     // The stored destination passed the service destination policy on save; per cache entry its
     // host is resolved, every answer checked and the client pinned to the checked address, with
     // no redirects and no proxy (crate::netguard service mode).
@@ -140,8 +146,13 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
         .timeout(carebus::interaction::LLM_TIMEOUT)
         .build()
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("building the qualify client: {e}")))?;
-    let q = Arc::new(AnyQualifier::Rig(Box::new(RigQualifier::with_client(
-        token, base, model, http,
+    let q = Arc::new(AnyQualifier::Provider(Box::new(ProviderQualifier::new(
+        http,
+        api_format,
+        destination_url,
+        model,
+        token,
+        format!("provider:{secret_id}"),
     ))));
     st.qualifiers.put(tenant, from, q.clone());
     Ok(q)
@@ -155,7 +166,7 @@ pub type PreambleLog = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<Strin
 
 pub enum AnyQualifier {
     Rules(RuleQualifier),
-    Rig(Box<RigQualifier>),
+    Provider(Box<ProviderQualifier>),
     /// Test hook: rules after a delay, so a request can be cancelled mid-qualification.
     Slow(std::time::Duration),
     /// Test hook: the model is down; every extraction fails.
@@ -203,7 +214,7 @@ impl Qualifier for AnyQualifier {
                 q.extract_with(text, draft, start, spaces, job_preamble)
                     .await
             }
-            AnyQualifier::Rig(q) => {
+            AnyQualifier::Provider(q) => {
                 q.extract_with(text, draft, start, spaces, job_preamble)
                     .await
             }

@@ -586,89 +586,28 @@ async fn decision_chat(
 ) -> Result<Map<String, Value>, laya::LayaError> {
     use laya::LayaError;
     let ms = timeout.as_millis() as u64;
-    let url = crate::services::format_request_url(destination_url, api_format, Some(model))
-        .ok_or(LayaError::BadBody)?;
     let user = json!({"state": state, "questions": questions}).to_string();
-    let body = match api_format {
-        "openai_chat" | "inference_router" => json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": DECISION_SYSTEM_PROMPT},
-                {"role": "user", "content": user},
-            ],
-            "temperature": 0,
-        }),
-        "anthropic_messages" => json!({
-            "model": model,
-            "max_tokens": 1024,
-            "system": DECISION_SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": user}],
-        }),
-        "google_generate_content" => json!({
-            "contents": [{"parts": [{"text": format!("{DECISION_SYSTEM_PROMPT}\n\n{user}")}]}],
-        }),
-        _ => return Err(LayaError::BadBody),
+    let req = crate::chat_format::ChatRequest {
+        messages: vec![
+            json!({"role": "system", "content": DECISION_SYSTEM_PROMPT}),
+            json!({"role": "user", "content": user}),
+        ],
+        tools: vec![],
+        tool_choice: None,
+        max_tokens: Some(1024),
+        temperature: Some(0.0),
     };
-    let mut req = http.post(&url).timeout(timeout).json(&body);
-    if let Some(t) = token {
-        match api_format {
-            "anthropic_messages" => {
-                req = req
-                    .header("x-api-key", t)
-                    .header("anthropic-version", "2023-06-01");
-            }
-            "google_generate_content" => {
-                req = req.header("x-goog-api-key", t);
-            }
-            _ => req = req.bearer_auth(t),
-        }
-    }
+    let ep = crate::chat_format::ChatEndpoint {
+        api_format,
+        destination_url,
+        model,
+        token,
+    };
     let call = async {
-        let resp = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                LayaError::Timeout(ms)
-            } else {
-                LayaError::Transport
-            }
-        })?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(LayaError::Status(status.as_u16()));
-        }
-        let bytes = resp.bytes().await.map_err(|e| {
-            if e.is_timeout() {
-                LayaError::Timeout(ms)
-            } else {
-                LayaError::Transport
-            }
-        })?;
-        if bytes.len() > (1 << 20) {
-            return Err(LayaError::BadBody);
-        }
-        let v: Value = serde_json::from_slice(&bytes).map_err(|_| LayaError::BadBody)?;
-        let content = match api_format {
-            "openai_chat" | "inference_router" => {
-                let c = &v["choices"][0]["message"]["content"];
-                match c {
-                    Value::String(s) => s.clone(),
-                    Value::Array(parts) => parts
-                        .iter()
-                        .filter_map(|p| p["text"].as_str())
-                        .collect::<Vec<_>>()
-                        .join(""),
-                    _ => return Err(LayaError::BadBody),
-                }
-            }
-            "anthropic_messages" => v["content"][0]["text"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or(LayaError::BadBody)?,
-            "google_generate_content" => v["candidates"][0]["content"]["parts"][0]["text"]
-                .as_str()
-                .map(str::to_string)
-                .ok_or(LayaError::BadBody)?,
-            _ => return Err(LayaError::BadBody),
-        };
+        let reply = crate::chat_format::send_with_timeout(http, &ep, &req, timeout)
+            .await
+            .map_err(|e| chat_laya_error(e, ms))?;
+        let content = crate::chat_format::message_text(&reply.message).ok_or(LayaError::BadBody)?;
         let trimmed = content.trim();
         let trimmed = trimmed
             .strip_prefix("```json")
@@ -694,6 +633,17 @@ async fn decision_chat(
     match tokio::time::timeout(timeout, call).await {
         Ok(r) => r,
         Err(_) => Err(LayaError::Timeout(ms)),
+    }
+}
+
+/// Map the shared chat adapter's typed failure onto the gate error (which carries the formatted text).
+fn chat_laya_error(e: crate::chat_format::ChatError, ms: u64) -> laya::LayaError {
+    use laya::LayaError;
+    match e {
+        crate::chat_format::ChatError::Timeout => LayaError::Timeout(ms),
+        crate::chat_format::ChatError::Unreachable => LayaError::Transport,
+        crate::chat_format::ChatError::Http { status, .. } => LayaError::Status(status),
+        _ => LayaError::BadBody,
     }
 }
 
