@@ -880,7 +880,7 @@ fn check_write_fields(
     let token = if parsed.clear_token {
         Some(None)
     } else {
-        parsed.token.map(|t| Some(t))
+        parsed.token.map(Some)
     };
     Ok(CheckedWrite {
         destination_url,
@@ -996,7 +996,7 @@ pub async fn set(
     .bind(&checked.settings)
     .bind(&insert_sealed)
     .bind(&insert_fpr)
-    .bind(&insert_updated)
+    .bind(insert_updated)
     .bind(secret_id)
     .bind(&ctx.caller.actor)
     .bind(replace)
@@ -1595,13 +1595,14 @@ async fn sync_slot_owner(
         "strata_ingest" => StrataApp::Ingest,
         _ => return,
     };
-    let rows: Vec<(
+    type SlotRow = (
         String,
         Option<String>,
         Option<String>,
         Option<String>,
         Value,
-    )> = {
+    );
+    let rows: Vec<SlotRow> = {
         let Ok(mut tx) = begin_scoped(&st.db, tenant, None).await else {
             return;
         };
