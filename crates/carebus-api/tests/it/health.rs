@@ -3,7 +3,7 @@ use axum::http::{Request, StatusCode};
 
 #[tokio::test]
 async fn health_reports_status_only_without_auth() {
-    let e = crate::common::env("health").await;
+    let e = crate::common::env_rules("health").await;
     let (status, body) = crate::common::send(&e.app, crate::common::get("/health", None)).await;
     assert_eq!(status, StatusCode::OK);
     // Anonymous endpoint: the verdict only — the per-dependency states are
@@ -13,7 +13,7 @@ async fn health_reports_status_only_without_auth() {
 
 #[tokio::test]
 async fn unknown_route_is_a_404_envelope() {
-    let e = crate::common::env("fallback").await;
+    let e = crate::common::env_rules("fallback").await;
     let (status, body) = crate::common::send(&e.app, crate::common::get("/api/nope", None)).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(body["error"]["code"], "not_found");
@@ -22,7 +22,7 @@ async fn unknown_route_is_a_404_envelope() {
 
 #[tokio::test]
 async fn cors_preflight_from_allowed_origin_is_answered() {
-    let e = crate::common::env_with("cors", |c| {
+    let e = crate::common::env_with_rules("cors", |c| {
         c.cors_origins = vec!["https://console.test".into()]
     })
     .await;
@@ -51,7 +51,7 @@ async fn cors_preflight_from_allowed_origin_is_answered() {
 
 #[tokio::test]
 async fn no_cors_layer_when_origins_unset() {
-    let e = crate::common::env("nocors").await;
+    let e = crate::common::env_rules("nocors").await;
     let req = Request::builder()
         .method("GET")
         .uri("/health")
@@ -66,7 +66,7 @@ async fn no_cors_layer_when_origins_unset() {
 
 #[tokio::test]
 async fn wrong_method_is_a_405_envelope() {
-    let e = crate::common::env("method").await;
+    let e = crate::common::env_rules("method").await;
     let (status, body) = crate::common::send(
         &e.app,
         crate::common::get(&crate::common::j("/conversations"), None),

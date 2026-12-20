@@ -43,7 +43,7 @@ async fn register(e: &crate::common::TestEnv) -> (String, String) {
 
 #[tokio::test]
 async fn registration_stores_only_a_hash_and_rotation_invalidates_the_old_secret() {
-    let e = crate::common::env("webchat_register").await;
+    let e = crate::common::env_rules("webchat_register").await;
     let (key, secret) = register(&e).await;
     assert!(key.starts_with("wc_"), "{key}");
     assert_eq!(secret.len(), 64);
@@ -99,7 +99,7 @@ async fn registration_stores_only_a_hash_and_rotation_invalidates_the_old_secret
 
 #[tokio::test]
 async fn messages_create_one_conversation_per_session_and_events_replay_from_a_cursor() {
-    let e = crate::common::env("webchat_messages").await;
+    let e = crate::common::env_rules("webchat_messages").await;
     let (key, secret) = register(&e).await;
     let uri = format!("/api/channel/webchat/{key}/messages");
 
@@ -193,7 +193,7 @@ async fn messages_create_one_conversation_per_session_and_events_replay_from_a_c
 
 #[tokio::test]
 async fn registration_needs_admin_and_delete_closes_the_door() {
-    let e = crate::common::env("webchat_admin").await;
+    let e = crate::common::env_rules("webchat_admin").await;
     let (status, _) = crate::common::send(
         &e.app,
         crate::common::json(
@@ -255,7 +255,7 @@ async fn wait_for_customer_text(e: &crate::common::TestEnv, uri: &str, secret: &
 
 #[tokio::test]
 async fn a2ui_action_becomes_the_user_turn() {
-    let e = crate::common::env("webchat_action").await;
+    let e = crate::common::env_rules("webchat_action").await;
     let (key, secret) = register(&e).await;
     let uri = format!("/api/channel/webchat/{key}/messages");
 
@@ -300,7 +300,7 @@ async fn a2ui_action_becomes_the_user_turn() {
 
 #[tokio::test]
 async fn text_combines_with_an_action_and_invalid_actions_are_refused() {
-    let e = crate::common::env("webchat_action_text").await;
+    let e = crate::common::env_rules("webchat_action_text").await;
     let (key, secret) = register(&e).await;
     let uri = format!("/api/channel/webchat/{key}/messages");
 

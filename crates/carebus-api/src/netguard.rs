@@ -140,6 +140,40 @@ pub async fn check_and_pin(
 /// policy refusal.
 pub const UNRESOLVED: Refused = Refused("the host name does not resolve");
 
+/// A host name to resolve once, or a literal address that needs no lookup.
+enum ResolvedHost {
+    Literal,
+    Answers(String, Vec<SocketAddr>),
+}
+
+/// Resolve `url`'s host exactly once (bounded by [`FETCH_TIMEOUT`]); a literal IP needs no lookup.
+/// `Err(UNRESOLVED)` when the name has no address or the lookup timed out.
+async fn resolve_host(url: &reqwest::Url) -> Result<ResolvedHost, Refused> {
+    let host = url
+        .host_str()
+        .ok_or(Refused("the URL has no host"))?
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_string();
+    if host.parse::<IpAddr>().is_ok() {
+        return Ok(ResolvedHost::Literal);
+    }
+    let port = url.port_or_known_default().unwrap_or(443);
+    let addrs: Vec<SocketAddr> = match tokio::time::timeout(
+        FETCH_TIMEOUT,
+        tokio::net::lookup_host((host.as_str(), port)),
+    )
+    .await
+    {
+        Ok(Ok(a)) => a.collect(),
+        _ => return Err(UNRESOLVED),
+    };
+    if addrs.is_empty() {
+        return Err(UNRESOLVED);
+    }
+    Ok(ResolvedHost::Answers(host, addrs))
+}
+
 /// A client builder for calls to `url` (already passed `check_url`): no proxy, no redirects, and for a host name
 /// one lookup (bounded by [`FETCH_TIMEOUT`]) whose every answer passes `check_addrs`, the connection pinned to the
 /// checked address (no second lookup, so DNS rebinding cannot swap it). [`UNRESOLVED`] when the name has no address.
@@ -147,33 +181,254 @@ pub async fn pinned_builder(
     url: &reqwest::Url,
     allow_loopback: bool,
 ) -> Result<reqwest::ClientBuilder, Refused> {
-    let host = url
-        .host_str()
-        .ok_or(Refused("the URL has no host"))?
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
-    let port = url.port_or_known_default().unwrap_or(443);
     let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy();
-    if host.parse::<IpAddr>().is_err() {
-        let addrs: Vec<SocketAddr> = match tokio::time::timeout(
-            FETCH_TIMEOUT,
-            tokio::net::lookup_host((host.as_str(), port)),
-        )
-        .await
-        {
-            Ok(Ok(a)) => a.collect(),
-            _ => return Err(UNRESOLVED),
-        };
-        if addrs.is_empty() {
-            return Err(UNRESOLVED);
-        }
+    if let ResolvedHost::Answers(host, addrs) = resolve_host(url).await? {
         let pinned = check_addrs(&addrs, allow_loopback)?;
         builder = builder.resolve(&host, pinned);
     }
     Ok(builder)
+}
+
+// ---- Service destination mode ---------------------------------------------------------------
+//
+// The tenant-services destination policy (docs/contracts/tenant-services/v1/destination-policy.json) is a
+// SEPARATE guard from the webhook/source guard above: HTTPS only, public unicast plus RFC1918, Tailscale
+// 100.64.0.0/10, IPv6 ULA fc00::/7, `*.internal` and `api.nonagentic.ai`; loopback, link-local/metadata,
+// unspecified and multicast are refused. Refuse rules win over allow rules, IPv4-mapped IPv6 is evaluated as
+// IPv4, URL checks (scheme, credentials) run first, and the connection is pinned to the checked address.
+
+/// Why the service destination policy refused a URL or address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct ServiceDenied {
+    pub reason_code: &'static str,
+    pub message: &'static str,
+}
+
+impl ServiceDenied {
+    pub fn detail(self) -> String {
+        self.message.to_string()
+    }
+}
+
+const SVC_LOOPBACK: ServiceDenied = ServiceDenied {
+    reason_code: "loopback",
+    message: "address is loopback",
+};
+const SVC_LINK_LOCAL: ServiceDenied = ServiceDenied {
+    reason_code: "link_local",
+    message: "address is link-local",
+};
+const SVC_IPV6_METADATA: ServiceDenied = ServiceDenied {
+    reason_code: "ipv6_metadata",
+    message: "address is the IPv6 metadata address fd00:ec2::254",
+};
+const SVC_UNSPECIFIED: ServiceDenied = ServiceDenied {
+    reason_code: "unspecified",
+    message: "address is unspecified",
+};
+const SVC_MULTICAST: ServiceDenied = ServiceDenied {
+    reason_code: "multicast",
+    message: "address is multicast",
+};
+const SVC_INSECURE_SCHEME: ServiceDenied = ServiceDenied {
+    reason_code: "insecure_scheme",
+    message: "URL scheme is not https",
+};
+const SVC_CREDENTIALS: ServiceDenied = ServiceDenied {
+    reason_code: "credentials_in_url",
+    message: "URL carries userinfo; credentials belong only in the write-only token field",
+};
+const SVC_INVALID_URL: ServiceDenied = ServiceDenied {
+    reason_code: "invalid_url",
+    message: "destination_url is not a valid https URL",
+};
+const SVC_UNRESOLVED: ServiceDenied = ServiceDenied {
+    reason_code: "unresolved_host",
+    message: "the host name does not resolve",
+};
+
+/// Decide one address under the service destination policy. Returns the allow reason code, or the
+/// refused reason code with its message. Refuse rules are checked before allow rules.
+pub fn service_ip_decision(
+    ip: IpAddr,
+    allow_loopback: bool,
+) -> Result<&'static str, ServiceDenied> {
+    // IPv4-mapped IPv6 is evaluated as IPv4 (destination-policy: ipv4_mapped_ipv6).
+    if let IpAddr::V6(v6) = ip
+        && let Some(v4) = v6.to_ipv4_mapped()
+    {
+        return service_ip_decision(IpAddr::V4(v4), allow_loopback);
+    }
+    match ip {
+        IpAddr::V4(v4) => {
+            let [a, b, _, _] = v4.octets();
+            if v4.is_loopback() {
+                return if allow_loopback {
+                    Ok("allowed_loopback_test")
+                } else {
+                    Err(SVC_LOOPBACK)
+                };
+            }
+            if v4.is_link_local() {
+                return Err(SVC_LINK_LOCAL);
+            }
+            if a == 0 {
+                return Err(SVC_UNSPECIFIED);
+            }
+            if v4.is_multicast() {
+                return Err(SVC_MULTICAST);
+            }
+            if v4.is_private() {
+                Ok("allowed_private_rfc1918")
+            } else if a == 100 && (64..=127).contains(&b) {
+                Ok("allowed_tailscale")
+            } else if v4.is_broadcast() || a >= 240 {
+                Err(ServiceDenied {
+                    reason_code: "not_unicast",
+                    message: "address is not public unicast",
+                })
+            } else {
+                Ok("allowed_public_unicast")
+            }
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return if allow_loopback {
+                    Ok("allowed_loopback_test")
+                } else {
+                    Err(SVC_LOOPBACK)
+                };
+            }
+            let s = v6.segments();
+            if (s[0] & 0xffc0) == 0xfe80 {
+                return Err(SVC_LINK_LOCAL);
+            }
+            if s == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254] {
+                return Err(SVC_IPV6_METADATA);
+            }
+            if v6.is_unspecified() {
+                return Err(SVC_UNSPECIFIED);
+            }
+            if v6.is_multicast() {
+                return Err(SVC_MULTICAST);
+            }
+            if (s[0] & 0xfe00) == 0xfc00 {
+                Ok("allowed_ipv6_ula")
+            } else {
+                Ok("allowed_public_unicast")
+            }
+        }
+    }
+}
+
+/// The allow reason code reported for a host + an allowed address: the host rules take precedence in the
+/// explanation (`api.nonagentic.ai`, `*.internal`), then the address class.
+pub fn service_allow_reason(host: &str, ip: IpAddr, allow_loopback: bool) -> &'static str {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    let bare = h.trim_start_matches('[').trim_end_matches(']');
+    if bare == "api.nonagentic.ai" {
+        return "allowed_api_nonagentic";
+    }
+    if bare.ends_with(".internal") {
+        return "allowed_internal_suffix";
+    }
+    service_ip_decision(ip, allow_loopback).unwrap_or("allowed_public_unicast")
+}
+
+/// Service-policy URL checks: https only, no userinfo, no fragment/query, and a literal address must pass
+/// [`service_ip_decision`]. Host names are checked after resolution (every answer).
+pub fn service_check_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Url, ServiceDenied> {
+    let url = reqwest::Url::parse(raw.trim()).map_err(|_| SVC_INVALID_URL)?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(SVC_CREDENTIALS);
+    }
+    if url.scheme() != "https" && !(allow_loopback && url.scheme() == "http") {
+        return Err(SVC_INSECURE_SCHEME);
+    }
+    if url.fragment().is_some() || url.query().is_some() {
+        return Err(SVC_INVALID_URL);
+    }
+    let host = url.host_str().ok_or(SVC_INVALID_URL)?;
+    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    if let Ok(ip) = bare.parse::<IpAddr>() {
+        service_ip_decision(ip, allow_loopback)?;
+    }
+    Ok(url)
+}
+
+/// Every resolved answer must pass the service destination policy; returns the address to pin.
+pub fn service_check_addrs(
+    addrs: &[SocketAddr],
+    allow_loopback: bool,
+) -> Result<SocketAddr, ServiceDenied> {
+    let first = *addrs.first().ok_or(SVC_UNRESOLVED)?;
+    for a in addrs {
+        service_ip_decision(a.ip(), allow_loopback)?;
+    }
+    Ok(first)
+}
+
+/// The connect-time check for a name that was resolved at save/probe time (`initial`) and again at connect
+/// (`connect`): if the connect answers contain a refused address the decision is `dns_rebinding`. Production
+/// pins the connection to the checked address, so a second resolution never happens; this function is the
+/// policy's statement of the rebinding vector and is exercised by the contract-vector tests.
+pub fn service_connect_decision(
+    initial: &[SocketAddr],
+    connect: &[SocketAddr],
+    allow_loopback: bool,
+) -> Result<SocketAddr, ServiceDenied> {
+    let pinned = service_check_addrs(initial, allow_loopback)?;
+    if connect.is_empty() {
+        return Ok(pinned);
+    }
+    if connect
+        .iter()
+        .any(|a| service_ip_decision(a.ip(), allow_loopback).is_err())
+    {
+        return Err(ServiceDenied {
+            reason_code: "dns_rebinding",
+            message: "address changed between resolution and connect and the connect address is refused",
+        });
+    }
+    Ok(*connect.first().unwrap_or(&pinned))
+}
+
+/// Validate a destination URL and, for a host name that resolves, every resolved address (service policy).
+/// An unresolvable name is not a policy refusal (the probe reports it unreachable).
+pub async fn service_validate_destination(
+    raw: &str,
+    allow_loopback: bool,
+) -> Result<reqwest::Url, ServiceDenied> {
+    let url = service_check_url(raw, allow_loopback)?;
+    if let Ok(ResolvedHost::Answers(_, addrs)) = resolve_host(&url).await {
+        service_check_addrs(&addrs, allow_loopback)?;
+    }
+    Ok(url)
+}
+
+/// The service-destination counterpart of [`check_and_pin`]: URL policy, one resolution whose every
+/// address passes the service policy, and a client builder pinned to a checked address with redirects
+/// refused and no proxy.
+pub async fn service_check_and_pin(
+    raw: &str,
+    allow_loopback: bool,
+) -> Result<(reqwest::Url, reqwest::ClientBuilder), ServiceDenied> {
+    let url = service_check_url(raw, allow_loopback)?;
+    let mut builder = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy();
+    match resolve_host(&url).await {
+        Ok(ResolvedHost::Literal) => {}
+        Ok(ResolvedHost::Answers(host, addrs)) => {
+            let pinned = service_check_addrs(&addrs, allow_loopback)?;
+            builder = builder.resolve(&host, pinned);
+        }
+        Err(_) => return Err(SVC_UNRESOLVED),
+    }
+    Ok((url, builder))
 }
 
 /// After DNS: every answer must be allowed (one private answer refuses the host). Returns the address to pin.
@@ -500,6 +755,81 @@ mod tests {
         assert!(check_addrs(&[], false).is_err());
         assert!(check_addrs(&[a("127.0.0.1:80")], true).is_ok());
         assert!(check_addrs(&[a("192.168.1.1:80")], true).is_err());
+    }
+
+    #[test]
+    fn the_service_destination_policy_vectors_all_agree() {
+        let doc: Value = serde_json::from_str(include_str!(
+            "../../../docs/contracts/tenant-services/v1/destination-policy.json"
+        ))
+        .unwrap();
+        let vectors = doc["vectors"].as_array().unwrap();
+        let mut checked = 0;
+        for v in vectors {
+            if v.get("response_status").is_some() {
+                // A 3xx is a probe outcome (`unexpected_status`); redirects are never followed.
+                assert_eq!(v["reason_code"], "redirect_not_allowed");
+                continue;
+            }
+            let url = v["url"].as_str().unwrap();
+            let expected = v["expected"].as_str().unwrap();
+            let want_reason = v["reason_code"].as_str().unwrap();
+            match service_check_url(url, false) {
+                Err(denied) => {
+                    assert_eq!(expected, "refuse", "{url}");
+                    assert_eq!(denied.reason_code, want_reason, "{url}");
+                    checked += 1;
+                }
+                Ok(parsed) => {
+                    let host = parsed
+                        .host_str()
+                        .unwrap()
+                        .trim_start_matches('[')
+                        .trim_end_matches(']')
+                        .to_string();
+                    let addr_list = |key: &str| -> Option<Vec<SocketAddr>> {
+                        v.get(key).and_then(Value::as_array).map(|a| {
+                            a.iter()
+                                .map(|x| {
+                                    let ip: IpAddr = x.as_str().unwrap().parse().unwrap();
+                                    SocketAddr::new(ip, 443)
+                                })
+                                .collect()
+                        })
+                    };
+                    let initial = match addr_list("resolved_addresses_initial") {
+                        Some(a) => a,
+                        None => vec![SocketAddr::new(host.parse().unwrap(), 443)],
+                    };
+                    let connect = addr_list("resolved_addresses_connect");
+                    if expected == "refuse" && want_reason == "dns_rebinding" {
+                        let connect = connect.expect("rebinding vector has connect addresses");
+                        let denied = service_connect_decision(&initial, &connect, false)
+                            .expect_err("rebinding must be refused");
+                        assert_eq!(denied.reason_code, "dns_rebinding", "{url}");
+                        checked += 1;
+                        continue;
+                    }
+                    match service_check_addrs(&initial, false) {
+                        Err(denied) => {
+                            assert_eq!(expected, "refuse", "{url}");
+                            assert_eq!(denied.reason_code, want_reason, "{url}");
+                        }
+                        Ok(pinned) => {
+                            assert_eq!(expected, "allow", "{url}");
+                            let reason = service_allow_reason(&host, pinned.ip(), false);
+                            assert_eq!(reason, want_reason, "{url}");
+                            if let Some(connect) = connect {
+                                service_connect_decision(&initial, &connect, false)
+                                    .unwrap_or_else(|e| panic!("{url}: {e}"));
+                            }
+                        }
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 20, "checked {checked} policy vectors");
     }
 
     #[test]

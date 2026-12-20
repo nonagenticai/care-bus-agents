@@ -102,7 +102,9 @@ impl Tree {
     /// The tenant's tree from strata_rag. Unconfigured strata_rag is an empty tree: nothing can be searched then (the
     /// researcher reads the same `STRATA_RAG_URL`), and the direct store checks still hold.
     pub async fn load(s: &AppState, tenant: Uuid) -> ApiResult<Self> {
-        if s.cfg.strata_rag_url.is_none() {
+        if s.cfg.strata_rag_url.is_none()
+            && !crate::services::has_registration(s, tenant, "strata_rag").await?
+        {
             return Ok(Self::default());
         }
         let Reply { status, body } =

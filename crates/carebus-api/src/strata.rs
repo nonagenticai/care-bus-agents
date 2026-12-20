@@ -25,13 +25,10 @@ pub(crate) async fn call(
     path: &str,
     body: Option<Value>,
 ) -> ApiResult<Reply> {
-    let base = s
-        .cfg
-        .strata_rag_url
-        .as_deref()
+    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
+        .await?
         .ok_or(ApiError::Upstream(NAME))?;
-    let cred = s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
-    upstream::call(&s.http, NAME, Some(base), cred.auth(), method, path, body).await
+    upstream::call(&s.http, NAME, Some(&base), cred.auth(), method, path, body).await
 }
 
 /// The person a strata_rag write is recorded against (`X-Actor-Id`): the caller's subject when it is a uuid (a
@@ -51,16 +48,13 @@ pub(crate) async fn call_as(
     payload: Payload,
     timeout: Option<std::time::Duration>,
 ) -> ApiResult<Reply> {
-    let base = s
-        .cfg
-        .strata_rag_url
-        .as_deref()
+    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
+        .await?
         .ok_or(ApiError::Upstream(NAME))?;
-    let cred = s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
     upstream::call_extra(
         &s.http,
         NAME,
-        Some(base),
+        Some(&base),
         cred.auth(),
         method,
         path,
@@ -118,7 +112,14 @@ fn conflict_code(code: Option<&str>) -> &'static str {
 /// check it first, so the refusal is neither sent nor audited as a write attempt. Unconfigured passes: the call
 /// itself is then the 503.
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    if s.cfg.strata_rag_url.is_some() {
+    let reg = crate::services::load_registration(s, tenant, "strata_rag").await?;
+    let has_token = reg.as_ref().and_then(|r| r.token.as_ref()).is_some();
+    let has_url = s.cfg.strata_rag_url.is_some()
+        || reg
+            .as_ref()
+            .and_then(|r| r.destination_url.as_ref())
+            .is_some();
+    if has_url && !has_token {
         s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
     }
     Ok(())

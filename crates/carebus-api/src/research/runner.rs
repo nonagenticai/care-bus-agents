@@ -17,8 +17,8 @@
 //! While a model call or a tool call is in flight, a heartbeat renews the lease every `lease_s / 3` (a model call may
 //! take up to `RESEARCH_LLM_TIMEOUT_S` per attempt, retries included), so a healthy run is never re-claimed; a lost
 //! lease or a cancel request seen by the heartbeat abandons the call. Every model call is metered into
-//! `usage_ledger` (source `research`, migration 0023) right after it returns. A model that is not the platform's
-//! own fails the run unless the tenant has `external_llm_allowed` (research runs only).
+//! `usage_ledger` (source `research`, migration 0023) right after it returns. Every call resolves through the
+//! tenant's `llm_medium` / `llm_large` service rows; a missing row fails the run as typed `unconfigured`.
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
@@ -31,8 +31,8 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 use super::llm::{
-    ChatReply, ChatRequest, DefaultLlm, Llm, LlmEndpoint, LlmError, USE_RESEARCH,
-    USE_RESEARCH_WRITE, Usage, is_platform_model, resolve_endpoint,
+    ChatReply, ChatRequest, Llm, LlmEndpoint, LlmError, USE_RESEARCH, USE_RESEARCH_WRITE, Usage,
+    resolve_endpoint,
 };
 use super::prompts::{NUDGE_SYNTHESIS, NUDGE_TOOLS, WRITE_NOW};
 use super::store::{self, NewStep, ReportIn, RunScope, StepRow};
@@ -69,7 +69,6 @@ pub struct RunnerConfig {
     /// `lease_owner`: unique per worker (host:pid:worker).
     pub owner: String,
     pub lease_s: i32,
-    pub default_llm: DefaultLlm,
     /// Per model call; keep it well under `lease_s`.
     pub llm_timeout: Duration,
     pub source_key: Option<SourceKey>,
@@ -89,17 +88,13 @@ pub struct RunnerConfig {
     /// `METERING_EMIT_ENABLED`: also write the billing outbox row (the API's drainer sends it). The ledger row is
     /// written regardless.
     pub metering_emit: bool,
-    /// `SERVICE_ACTOR_ID`: care-bus' service-account sub, the `X-Actor-Id` of a platform-model call when the run's
-    /// creator is not a uuid subject. `None` = no `X-Actor-Id` then.
-    pub service_actor: Option<Uuid>,
 }
 
 impl RunnerConfig {
-    pub fn new(owner: String, default_llm: DefaultLlm) -> Self {
+    pub fn new(owner: String) -> Self {
         Self {
             owner,
             lease_s: DEFAULT_LEASE_S,
-            default_llm,
             llm_timeout: Duration::from_secs(300),
             source_key: None,
             provider_keyring: None,
@@ -110,7 +105,6 @@ impl RunnerConfig {
             max_attempts: DEFAULT_MAX_ATTEMPTS,
             heartbeat: None,
             metering_emit: false,
-            service_actor: None,
         }
     }
 
@@ -931,7 +925,6 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
                     use_name,
                     self.cfg.secrets(),
                     self.cfg.allow_loopback,
-                    &self.cfg.default_llm,
                     self.cfg.llm_timeout,
                 )
                 .await
@@ -943,25 +936,6 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
                     Err(e) => return self.fail(s, &format!("llm_provider_unusable: {e:#}")).await,
                 },
             };
-            // X-Actor-Id of a platform-model call (chat_request sends it only with effective_tenant).
-            ep.actor = carebus::identity::pick_actor(creator, self.cfg.service_actor);
-            // Default false: only the platform's own model, never a silent fallback to it. Re-read before EVERY
-            // call to an external model (the endpoint is cached for the run), so turning the flag off stops a
-            // running run at its next model call.
-            if !is_platform_model(&ep, &self.cfg.default_llm)
-                && !store::external_llm_allowed(&self.db, s.tenant).await?
-            {
-                return self
-                    .fail(
-                        s,
-                        &format!(
-                            "external_llm_not_allowed: the `{use_name}` provider ({}) is not the platform model \
-                             and this tenant does not allow external LLMs (external_llm_allowed is off)",
-                            ep.base_url
-                        ),
-                    )
-                    .await;
-            }
             // A write turn offers `submit_report` alone: a model that ignores `tool_choice` cannot wander off.
             let tools = if forced.is_some() {
                 vec![submit_report_spec()]
@@ -1662,12 +1636,7 @@ mod tests {
 
     #[test]
     fn the_heartbeat_is_a_third_of_the_lease_unless_set() {
-        let d = DefaultLlm {
-            base_url: "http://m.invalid/v1".into(),
-            model: "m".into(),
-            token: None,
-        };
-        let mut c = RunnerConfig::new("w".into(), d);
+        let mut c = RunnerConfig::new("w".into());
         assert_eq!(c.heartbeat_every(), Duration::from_secs(200));
         // the default lease outlives a full model call (300 s) only because of the heartbeat
         assert!(c.heartbeat_every() < c.llm_timeout);
@@ -1679,7 +1648,7 @@ mod tests {
     }
 
     #[test]
-    fn usage_names_the_platform_or_the_tenant_provider() {
+    fn usage_names_the_tenant_provider() {
         let id = Uuid::new_v4();
         let ep = |provider| LlmEndpoint {
             base_url: "http://m.invalid/v1".into(),
@@ -1687,8 +1656,6 @@ mod tests {
             token: None,
             client: reqwest::Client::new(),
             provider,
-            effective_tenant: None,
-            actor: None,
         };
         assert_eq!(usage_provider(&ep(None)), "vllm");
         assert_eq!(usage_provider(&ep(Some(id))), format!("provider:{id}"));

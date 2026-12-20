@@ -1,7 +1,8 @@
 //! The research runner end to end against Postgres (testcontainers, migrations 0001..0020, the RLS runtime role),
 //! with a scripted model and fake tools: checkpointed steps, claims/citations, deterministic verification, the final
 //! memo; resume after a crash; cancel (also while verifying); budget exhaustion; the claim-attempt cap; metering of
-//! every model call (0023); the lease heartbeat during a slow model call; the tenant's `external_llm_allowed` gate.
+//! every model call (0023); the lease heartbeat during a slow model call; model resolution through the tenant's
+//! `llm_medium` / `llm_large` service rows (typed `unconfigured` when absent).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -9,9 +10,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use carebus_api::research::SourceKind;
-use carebus_api::research::llm::{
-    ChatReply, ChatRequest, DefaultLlm, Llm, LlmEndpoint, LlmError, Usage,
-};
+use carebus_api::research::llm::{ChatReply, ChatRequest, Llm, LlmEndpoint, LlmError, Usage};
 use carebus_api::research::prompts::{LEGAL_DISCLAIMER, LEGAL_REPORT_TITLE, UNVERIFIED_HEADING};
 use carebus_api::research::runner::{Outcome, Runner, RunnerConfig};
 use carebus_api::research::store::{self, RunScope};
@@ -35,8 +34,6 @@ type Seen = Vec<(usize, Option<Value>, Vec<String>)>;
 struct Script {
     replies: Arc<Mutex<VecDeque<Value>>>,
     seen: Arc<Mutex<Seen>>,
-    /// The `X-Actor-Id` each model call's endpoint carries.
-    actors: Arc<Mutex<Vec<Option<Uuid>>>>,
     systems: Arc<Mutex<Vec<String>>>,
     /// The first user message of every call (the question with its language rule).
     users: Arc<Mutex<Vec<String>>>,
@@ -47,7 +44,6 @@ impl Script {
         Self {
             replies: Arc::new(Mutex::new(replies.into())),
             seen: Arc::default(),
-            actors: Arc::default(),
             systems: Arc::default(),
             users: Arc::default(),
         }
@@ -64,8 +60,7 @@ impl Script {
 }
 
 impl Llm for Script {
-    async fn chat(&self, ep: &LlmEndpoint, req: &ChatRequest) -> Result<ChatReply, LlmError> {
-        self.actors.lock().unwrap().push(ep.actor);
+    async fn chat(&self, _ep: &LlmEndpoint, req: &ChatRequest) -> Result<ChatReply, LlmError> {
         self.systems.lock().unwrap().push(
             req.messages
                 .first()
@@ -196,6 +191,34 @@ struct Db {
     job: Uuid,
 }
 
+/// Give `tenant` token-less `llm_medium` and `llm_large` service rows pointing at an allowed
+/// public literal (no DNS, no network — the scripted model never calls out).
+async fn seed_llm_services(owner: &PgPool, tenant: Uuid) {
+    for service in ["llm_medium", "llm_large"] {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO tenant_service_endpoint
+                 (tenant_id, service, destination_url, provider, api_format, model, settings,
+                  secret_id, version, updated_by)
+             VALUES ($1, $2, 'https://93.184.216.34', 'test', 'openai_chat', 'local-llm',
+                     '{}'::jsonb, $3, 1, 'test')
+             ON CONFLICT (tenant_id, service) DO UPDATE
+                SET destination_url = EXCLUDED.destination_url,
+                    api_format = EXCLUDED.api_format,
+                    model = EXCLUDED.model,
+                    secret_sealed = NULL, secret_fpr = NULL, secret_updated_at = NULL,
+                    secret_enc = NULL,
+                    version = tenant_service_endpoint.version + 1",
+        )
+        .bind(tenant)
+        .bind(service)
+        .bind(id)
+        .execute(owner)
+        .await
+        .unwrap();
+    }
+}
+
 async fn db(test: &str) -> Db {
     let cfg = crate::common::config_with(test, |_| {}).await;
     let owner = PgPool::connect(&cfg.database_url).await.unwrap();
@@ -208,6 +231,7 @@ async fn db(test: &str) -> Db {
         .fetch_one(&owner)
         .await
         .unwrap();
+    seed_llm_services(&owner, tenant).await;
     Db {
         app,
         owner,
@@ -251,18 +275,12 @@ async fn env_db(test: &str) -> (crate::common::TestEnv, Db) {
         tenant,
         job,
     };
+    seed_llm_services(&d.owner, tenant).await;
     (e, d)
 }
 
 fn config(owner: &str) -> RunnerConfig {
-    let mut cfg = RunnerConfig::new(
-        owner.into(),
-        DefaultLlm {
-            base_url: "http://model.invalid/v1".into(),
-            model: "local-llm".into(),
-            token: None,
-        },
-    );
+    let mut cfg = RunnerConfig::new(owner.into());
     cfg.lease_s = 60;
     cfg.llm_timeout = Duration::from_secs(5);
     cfg.llm_backoff = Duration::from_millis(10);
@@ -843,21 +861,14 @@ async fn every_model_call_is_metered_under_the_run() {
     .unwrap();
     assert_eq!(rows.len(), 3, "one row per model call: {rows:?}");
     for row in &rows {
-        assert_eq!(
-            row,
-            &(
-                d.tenant,
-                d.job,
-                "research".to_string(),
-                Some(run),
-                None,
-                "vllm".to_string(),
-                "local-llm".to_string(),
-                100,
-                10,
-                1
-            )
-        );
+        assert_eq!(row.0, d.tenant);
+        assert_eq!(row.1, d.job);
+        assert_eq!(row.2, "research");
+        assert_eq!(row.3, Some(run));
+        assert_eq!(row.4, None);
+        assert!(row.5.starts_with("provider:"), "{row:?}");
+        assert_eq!(row.6, "local-llm");
+        assert_eq!((row.7, row.8, row.9), (100, 10, 1));
     }
     // emit is off: no billing outbox row
     let outbox: i64 = sqlx::query_scalar("SELECT count(*) FROM metering_outbox")
@@ -882,13 +893,12 @@ async fn every_model_call_is_metered_under_the_run() {
 /// The actor of every model and tool call: the run's creator when it is a uuid subject, else care-bus' service
 /// account (`SERVICE_ACTOR_ID`) for the model; tools get only the creator (their client adds the service actor).
 #[tokio::test]
-async fn a_runs_model_and_tool_calls_carry_its_creator_else_the_service_actor() {
+async fn a_runs_tool_calls_carry_its_creator() {
     let d = db("research_actor").await;
-    let service = Uuid::new_v4();
     let creator = Uuid::new_v4();
-    for (created_by, model_actor, tool_actor) in [
-        (creator.to_string(), Some(creator), Some(creator)),
-        ("test".to_string(), Some(service), None),
+    for (created_by, tool_actor) in [
+        (creator.to_string(), Some(creator)),
+        ("test".to_string(), None),
     ] {
         let run = insert_run(&d, json!({})).await;
         sqlx::query("UPDATE research_runs SET created_by = $1 WHERE id = $2")
@@ -899,17 +909,10 @@ async fn a_runs_model_and_tool_calls_carry_its_creator_else_the_service_actor() 
             .unwrap();
         let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
         let tools = Arc::new(Fakes::default());
-        let mut r = runner(&d, "w-actor", script.clone(), tools.clone());
-        r.cfg.service_actor = Some(service);
+        let r = runner(&d, "w-actor", script, tools.clone());
         let s = r.claim_once().await.unwrap().unwrap();
         let (_tx, rx) = watch::channel(false);
         assert_eq!(r.process(s, &rx).await.unwrap(), Outcome::Done);
-        let models = script.actors.lock().unwrap().clone();
-        assert_eq!(models.len(), 3, "{created_by}");
-        assert!(
-            models.iter().all(|a| *a == model_actor),
-            "{created_by}: {models:?}"
-        );
         let used = tools.tool_actors.lock().unwrap().clone();
         assert_eq!(used.len(), 2, "{created_by}");
         assert!(
@@ -1103,21 +1106,20 @@ async fn a_cancel_during_a_model_call_ends_the_run_cancelled() {
     assert!(released);
 }
 
-/// Binds the tenant's `research` use to an external (non-platform) openai provider on a loopback IP literal.
-async fn bind_external_research_provider(d: &Db) {
+/// Points the tenant's `llm_medium` service row at a loopback URL (the test-only loopback allowance).
+async fn bind_loopback_medium(d: &Db) {
     let id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, updated_by)
-         VALUES ($1, $2, 'Cloud', 'openai', 'http://127.0.0.1:9/v1', 'test')",
-    )
-    .bind(d.tenant)
-    .bind(id)
-    .execute(&d.owner)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
-         VALUES ($1, 'research', $2, 'gpt-x', 'test')",
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_id, version, updated_by)
+         VALUES ($1, 'llm_medium', 'http://127.0.0.1:9/v1', 'Cloud', 'openai_chat', 'gpt-x',
+                 '{}'::jsonb, $2, 1, 'test')
+         ON CONFLICT (tenant_id, service) DO UPDATE
+            SET destination_url = EXCLUDED.destination_url,
+                api_format = EXCLUDED.api_format,
+                model = EXCLUDED.model,
+                version = tenant_service_endpoint.version + 1",
     )
     .bind(d.tenant)
     .bind(id)
@@ -1127,51 +1129,38 @@ async fn bind_external_research_provider(d: &Db) {
 }
 
 #[tokio::test]
-async fn an_external_model_needs_the_tenants_external_llm_allowed() {
-    let d = db("research_external_llm").await;
-    bind_external_research_provider(&d).await;
+async fn a_missing_llm_service_is_typed_unconfigured() {
+    let d = db("research_unconfigured").await;
+    sqlx::query("DELETE FROM tenant_service_endpoint WHERE service = 'llm_medium'")
+        .execute(&d.owner)
+        .await
+        .unwrap();
+    let run = insert_run(&d, json!({})).await;
+    let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
+    let r = runner(&d, "w-x", script.clone(), Arc::new(Fakes::default()));
+    let s = r.claim_once().await.unwrap().unwrap();
+    let (_tx, rx) = watch::channel(false);
+    let Outcome::Failed(err) = r.process(s, &rx).await.unwrap() else {
+        panic!("the run must fail");
+    };
+    assert!(err.contains("unconfigured"), "{err}");
+    assert!(script.seen().is_empty(), "no model call");
+    let (status, _, _, report, error, released) = run_row(&d, run).await;
+    assert_eq!(status, "failed");
+    assert_eq!(error.as_deref(), Some(err.as_str()));
+    assert!(report.is_none() && released);
+}
 
-    // default (no settings row): refused before any model call, never a silent fallback
+#[tokio::test]
+async fn a_tenant_llm_medium_service_drives_research() {
+    let d = db("research_tenant_model").await;
+    bind_loopback_medium(&d).await;
     let run = insert_run(&d, json!({})).await;
     let script = Script::new(vec![turn_eli(), turn_web(), turn_report()]);
     let mut r = runner(&d, "w-x", script.clone(), Arc::new(Fakes::default()));
     r.cfg.allow_loopback = true;
     let s = r.claim_once().await.unwrap().unwrap();
     let (_tx, rx) = watch::channel(false);
-    let Outcome::Failed(err) = r.process(s, &rx).await.unwrap() else {
-        panic!("the run must fail");
-    };
-    assert!(err.starts_with("external_llm_not_allowed"), "{err}");
-    assert!(script.seen().is_empty(), "no model call");
-    let (status, _, _, report, error, released) = run_row(&d, run).await;
-    assert_eq!(status, "failed");
-    assert_eq!(error.as_deref(), Some(err.as_str()));
-    assert!(report.is_none() && released);
-
-    // explicitly off: the same
-    sqlx::query(
-        "INSERT INTO tenant_llm_settings (tenant_id, external_llm_allowed, updated_by) VALUES ($1, false, 'test')",
-    )
-    .bind(d.tenant)
-    .execute(&d.owner)
-    .await
-    .unwrap();
-    insert_run(&d, json!({})).await;
-    let s = r.claim_once().await.unwrap().unwrap();
-    assert!(matches!(
-        r.process(s, &rx).await.unwrap(),
-        Outcome::Failed(e) if e.starts_with("external_llm_not_allowed")
-    ));
-
-    // allowed: the run uses the tenant's provider
-    sqlx::query("UPDATE tenant_llm_settings SET external_llm_allowed = true WHERE tenant_id = $1")
-        .bind(d.tenant)
-        .execute(&d.owner)
-        .await
-        .unwrap();
-    let run = insert_run(&d, json!({})).await;
-    let s = r.claim_once().await.unwrap().unwrap();
-    assert_eq!(s.run, run);
     assert_eq!(r.process(s, &rx).await.unwrap(), Outcome::Done);
     let provider: Vec<String> =
         sqlx::query_scalar("SELECT DISTINCT provider FROM usage_ledger WHERE research_run_id = $1")
@@ -1181,34 +1170,6 @@ async fn an_external_model_needs_the_tenants_external_llm_allowed() {
             .unwrap();
     assert_eq!(provider.len(), 1);
     assert!(provider[0].starts_with("provider:"), "{provider:?}");
-}
-
-#[tokio::test]
-async fn tenant_llm_settings_are_isolated_per_tenant() {
-    let d = db("research_external_llm_rls").await;
-    let other = crate::common::insert_tenant(&d.owner, crate::common::OTHER_TENANT).await;
-    sqlx::query(
-        "INSERT INTO tenant_llm_settings (tenant_id, external_llm_allowed, updated_by) VALUES ($1, true, 'test')",
-    )
-    .bind(d.tenant)
-    .execute(&d.owner)
-    .await
-    .unwrap();
-    assert!(store::external_llm_allowed(&d.app, d.tenant).await.unwrap());
-    assert!(!store::external_llm_allowed(&d.app, other).await.unwrap());
-    // the runtime role cannot write another tenant's row
-    let mut tx = carebus_api::tenancy::begin_scoped(&d.app, other, None)
-        .await
-        .unwrap();
-    let e = sqlx::query(
-        "INSERT INTO tenant_llm_settings (tenant_id, external_llm_allowed, updated_by) VALUES ($1, true, 'x')",
-    )
-    .bind(d.tenant)
-    .execute(&mut *tx)
-    .await
-    .unwrap_err()
-    .to_string();
-    assert!(e.contains("row-level security"), "{e}");
 }
 
 #[tokio::test]
@@ -1378,94 +1339,6 @@ async fn a_run_keeps_the_language_it_was_created_with() {
     assert_eq!(recorded.as_deref(), Some("pl"));
 }
 
-#[tokio::test]
-async fn turning_external_llm_allowed_off_stops_a_running_run_at_its_next_model_call() {
-    let d = db("research_external_llm_off").await;
-    bind_external_research_provider(&d).await;
-    sqlx::query(
-        "INSERT INTO tenant_llm_settings (tenant_id, external_llm_allowed, updated_by) VALUES ($1, true, 'test')",
-    )
-    .bind(d.tenant)
-    .execute(&d.owner)
-    .await
-    .unwrap();
-    let run = insert_run(&d, json!({})).await;
-    // the first model call turns the flag off (an admin, mid-run); the endpoint stays cached for the run
-    let (mut r, calls) = slow_runner(
-        &d,
-        "w-xo",
-        run,
-        Some(
-            "UPDATE tenant_llm_settings SET external_llm_allowed = false
-              WHERE tenant_id = (SELECT tenant_id FROM research_runs WHERE id = $1)",
-        ),
-        Duration::ZERO,
-        vec![turn_eli(), turn_web(), turn_report()],
-    );
-    r.cfg.allow_loopback = true;
-    let s = r.claim_once().await.unwrap().unwrap();
-    let (_tx, rx) = watch::channel(false);
-    let Outcome::Failed(err) = r.process(s, &rx).await.unwrap() else {
-        panic!("the run must fail");
-    };
-    assert!(err.starts_with("external_llm_not_allowed"), "{err}");
-    assert_eq!(
-        calls.lock().unwrap().len(),
-        1,
-        "no model call after the flag went off"
-    );
-    // the one call that happened is metered; its tool step was written; nothing after
-    let metered: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM usage_ledger WHERE research_run_id = $1")
-            .bind(run)
-            .fetch_one(&d.owner)
-            .await
-            .unwrap();
-    assert_eq!(metered, 1);
-    assert_eq!(
-        kinds(&step_kinds(&d, run).await),
-        [(0, "model"), (1, "tool")]
-    );
-    let (status, _, _, report, error, released) = run_row(&d, run).await;
-    assert_eq!(status, "failed");
-    assert_eq!(error.as_deref(), Some(err.as_str()));
-    assert!(report.is_none() && released);
-}
-
-const W_ROUTER: &str = "7f1c9a2e-0000-4000-8000-0000000000b0";
-const W_LEAF: &str = "7f1c9a2e-0000-4000-8000-0000000000b1";
-const W_OPEN: &str = "7f1c9a2e-0000-4000-8000-0000000000b2";
-
-/// A queued run of `creator`, filed under `matter` (or none), naming `stores`.
-async fn insert_store_run(d: &Db, matter: Option<Uuid>, stores: &[&str], creator: &str) -> Uuid {
-    let id = Uuid::new_v4();
-    let stores: Vec<String> = stores.iter().map(|s| s.to_string()).collect();
-    sqlx::query(
-        "INSERT INTO research_runs (tenant_id, job_id, id, profile, question, budget, created_by, matter_id, store_ids)
-         VALUES ($1, $2, $3, 'legal', 'Co wynika z akt?', '{}', $4, $5, $6)",
-    )
-    .bind(d.tenant)
-    .bind(d.job)
-    .bind(id)
-    .bind(creator)
-    .bind(matter)
-    .bind(&stores)
-    .execute(&d.owner)
-    .await
-    .unwrap();
-    id
-}
-
-/// Claims the one queued run and processes it.
-async fn claim_and_process(r: &Runner<Script, Fakes, Fakes>) -> anyhow::Result<Outcome> {
-    let s = r.claim_once().await.unwrap().expect("a claimable run");
-    let (_tx, rx) = watch::channel(false);
-    r.process(s, &rx).await
-}
-
-/// A store walled (migration 0026) after a run was filed stops the run at its next claim, before any model call:
-/// a store of another matter, a store above one (through the strata tree), or its own matter's store once the run's
-/// creator is no longer a member. A member's run under the matter goes on; an unreadable tree never lets a run go on.
 #[tokio::test]
 async fn a_store_walled_after_the_run_was_filed_stops_it_at_the_next_claim() {
     let d = db("research_walls").await;

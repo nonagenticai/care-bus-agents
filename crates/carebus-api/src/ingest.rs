@@ -231,19 +231,14 @@ async fn call(
     path: &str,
     payload: Payload,
 ) -> ApiResult<Reply> {
-    let base = s
-        .cfg
-        .strata_ingest_url
-        .as_deref()
-        .ok_or(ApiError::Upstream(NAME))?;
-    let cred = s
-        .strata_tokens
-        .cred(&s.cfg, crate::strata_tokens::StrataApp::Ingest, tenant)
-        .await?;
+    let (base, cred) =
+        crate::services::strata_target(s, tenant, crate::strata_tokens::StrataApp::Ingest)
+            .await?
+            .ok_or(ApiError::Upstream(NAME))?;
     upstream::call_with(
         &s.http,
         NAME,
-        Some(base),
+        Some(&base),
         cred.auth(),
         method,
         path,
@@ -256,7 +251,14 @@ async fn call(
 /// `tenant` (minted tokens: the mint's refusal); writes check it first, so the refusal is neither sent nor audited.
 /// Unconfigured passes (the call is then the 503).
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    if s.cfg.strata_ingest_url.is_some() {
+    let reg = crate::services::load_registration(s, tenant, "strata_ingest").await?;
+    let has_token = reg.as_ref().and_then(|r| r.token.as_ref()).is_some();
+    let has_url = s.cfg.strata_ingest_url.is_some()
+        || reg
+            .as_ref()
+            .and_then(|r| r.destination_url.as_ref())
+            .is_some();
+    if has_url && !has_token {
         s.strata_tokens
             .cred(&s.cfg, crate::strata_tokens::StrataApp::Ingest, tenant)
             .await?;

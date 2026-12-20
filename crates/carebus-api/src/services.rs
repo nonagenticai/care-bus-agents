@@ -1,0 +1,1651 @@
+//! Tenant-owned service endpoints (`docs/contracts/tenant-services/v1/` is authority).
+//!
+//! One row per (tenant, canonical service key) in `tenant_service_endpoint`, with a sealed credential
+//! (`v2:` keyring, write-only) and the closed per-service settings. Resolution is always tenant row ->
+//! typed `unconfigured` (for a model service) or `standard_dependency` (for `strata_rag`/`strata_ingest`);
+//! there is no platform model fallback and no environment default for a model service.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+use std::time::{Duration, Instant};
+
+use axum::http::StatusCode;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+use crate::audit;
+use crate::error::{ApiError, ApiResult};
+use crate::netguard;
+use crate::provider_secret::{self, Secrets};
+use crate::state::AppState;
+use crate::strata_tokens::{StrataApp, StrataCred};
+use crate::tenancy::{TenantCtx, begin_scoped};
+
+pub const CATALOGUE_JSON: &str =
+    include_str!("../../../docs/contracts/tenant-services/v1/catalogue.json");
+pub const DESTINATION_POLICY_JSON: &str =
+    include_str!("../../../docs/contracts/tenant-services/v1/destination-policy.json");
+
+const MAX_TOKEN_CHARS: usize = 4096;
+const MAX_URL_CHARS: usize = 2048;
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const SLOT_SYNC_TIMEOUT: Duration = Duration::from_secs(45);
+
+// ---- embedded catalogue -------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ServiceSpec {
+    pub key: String,
+    pub label: String,
+    pub group: String,
+    pub absent_behavior: String,
+    #[serde(default)]
+    pub closed_field_values: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub default_model: Option<String>,
+    #[serde(default)]
+    pub default_model_format: Option<String>,
+    pub formats: Vec<String>,
+    #[serde(default)]
+    pub optional_fields: Vec<String>,
+    pub probe: ProbeSpec,
+    #[serde(default)]
+    pub required_any_of: Vec<String>,
+    pub required_fields: Vec<String>,
+    pub settings_schema: SettingsSchema,
+    #[serde(default)]
+    pub slot_sync: Option<SlotSpec>,
+    pub strata_standard_dependency: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ProbeSpec {
+    #[serde(default)]
+    pub path_by_format: BTreeMap<String, String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SettingsSchema {
+    #[serde(default)]
+    pub properties: BTreeMap<String, SettingProp>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct SettingProp {
+    #[serde(rename = "type")]
+    pub ty: String,
+    #[serde(default)]
+    pub minimum: Option<f64>,
+    #[serde(rename = "minLength", default)]
+    pub min_length: Option<u64>,
+    #[serde(rename = "maxLength", default)]
+    pub max_length: Option<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+pub struct SlotSpec {
+    pub owner: String,
+    pub slot: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct FormatDef {
+    pub auth_header: String,
+    #[serde(default)]
+    pub method: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    pub probe_method: String,
+    pub probe_path: String,
+    #[serde(default)]
+    pub default_model: Option<String>,
+}
+
+struct RawCatalogue {
+    services: Vec<ServiceSpec>,
+    format_definitions: BTreeMap<String, FormatDef>,
+}
+
+pub struct Catalogue {
+    pub services: Vec<ServiceSpec>,
+    pub formats: BTreeMap<String, FormatDef>,
+}
+
+static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
+    let raw: RawCatalogue = serde_json::from_str(CATALOGUE_JSON)
+        .expect("embedded tenant-services catalogue is valid JSON");
+    Catalogue {
+        services: raw.services,
+        formats: raw.format_definitions,
+    }
+});
+
+pub fn catalogue() -> &'static Catalogue {
+    &CATALOGUE
+}
+
+pub fn spec(key: &str) -> Option<&'static ServiceSpec> {
+    CATALOGUE.services.iter().find(|s| s.key == key)
+}
+
+pub fn is_canonical(key: &str) -> bool {
+    spec(key).is_some()
+}
+
+pub fn format_def(fmt: &str) -> Option<&'static FormatDef> {
+    CATALOGUE.formats.get(fmt)
+}
+
+/// The default api_format for a service when omitted: `default_model_format`, else the service's
+/// sole format.
+pub fn default_format(spec: &ServiceSpec) -> Option<String> {
+    spec.default_model_format
+        .clone()
+        .or_else(|| (spec.formats.len() == 1).then(|| spec.formats[0].clone()))
+}
+
+/// The OpenAI-compatible base URL a chat-completions client (which appends `/chat/completions`)
+/// must use so the full URL equals `destination_url` + the format's contract path.
+pub fn chat_base_for_format(dest: &str, api_format: &str) -> Result<String, String> {
+    let base = dest.trim_end_matches('/');
+    match api_format {
+        "openai_chat" => Ok(format!("{base}/v1")),
+        "inference_router" => Ok(format!("{base}/api")),
+        other => Err(format!(
+            "api_format {other} is not an OpenAI-compatible chat format"
+        )),
+    }
+}
+
+/// Full request URL: `destination_url` plus the format's request path (with `{model}` substituted).
+pub fn format_request_url(dest: &str, api_format: &str, model: Option<&str>) -> Option<String> {
+    let def = format_def(api_format)?;
+    let path = def.path.as_deref()?;
+    let path = match model {
+        Some(m) => path.replace("{model}", m),
+        None => path.replace("{model}", ""),
+    };
+    Some(format!("{}{path}", dest.trim_end_matches('/')))
+}
+
+/// The probe path for a service/format from the catalogue (`path_by_format`, then the format definition).
+pub fn probe_path(spec: &ServiceSpec, api_format: &str) -> Option<String> {
+    spec.probe
+        .path_by_format
+        .get(api_format)
+        .cloned()
+        .or_else(|| format_def(api_format).map(|d| d.probe_path.clone()))
+}
+
+// ---- DTOs and errors ---------------------------------------------------------------------------
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct FieldIssue {
+    pub field: String,
+    pub code: &'static str,
+    pub detail: String,
+}
+
+fn issue(field: &str, code: &'static str, detail: impl Into<String>) -> FieldIssue {
+    FieldIssue {
+        field: field.to_string(),
+        code,
+        detail: detail.into(),
+    }
+}
+
+/// A 422 envelope carrying every field issue; the top-level code is the first issue's code.
+fn fail(issues: Vec<FieldIssue>) -> ApiError {
+    let first = issues.first().cloned().unwrap_or(FieldIssue {
+        field: "body".to_string(),
+        code: "invalid_field",
+        detail: "the request is not valid".to_string(),
+    });
+    ApiError::Detailed(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        first.code,
+        first.detail.clone(),
+        json!({"fields": issues}),
+    )
+}
+
+fn canonical_spec(service: &str) -> ApiResult<&'static ServiceSpec> {
+    spec(service).ok_or_else(|| {
+        fail(vec![issue(
+            "service",
+            "unknown_service",
+            format!("{service} is not a canonical service key"),
+        )])
+    })
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct ServiceView {
+    pub service: String,
+    pub source: String,
+    pub destination_url: Option<String>,
+    pub provider: Option<String>,
+    pub api_format: Option<String>,
+    pub model: Option<String>,
+    pub token_present: bool,
+    pub settings: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceListOut {
+    pub services: Vec<ServiceView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ServiceProbeOut {
+    pub service: String,
+    pub source: String,
+    pub destination_url: Option<String>,
+    pub state: String,
+    pub http_status: Option<u16>,
+    pub status_class: Option<String>,
+    pub latency_ms: Option<u64>,
+    pub detail: Option<String>,
+}
+
+/// One stored row as callers resolve it (never serialized; no token field in any DTO).
+#[derive(Clone, sqlx::FromRow)]
+pub(crate) struct EndpointRow {
+    pub destination_url: Option<String>,
+    pub provider: Option<String>,
+    pub api_format: Option<String>,
+    pub model: Option<String>,
+    pub settings: Value,
+    pub secret_sealed: Option<String>,
+    pub secret_enc: Option<String>,
+    pub secret_id: Uuid,
+    pub version: i64,
+}
+
+impl std::fmt::Debug for EndpointRow {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EndpointRow")
+            .field("destination_url", &self.destination_url)
+            .field("provider", &self.provider)
+            .field("api_format", &self.api_format)
+            .field("model", &self.model)
+            .field(
+                "secret_sealed",
+                &self.secret_sealed.as_ref().map(|_| "[sealed]"),
+            )
+            .field("secret_enc", &self.secret_enc.as_ref().map(|_| "[sealed]"))
+            .field("secret_id", &self.secret_id)
+            .field("version", &self.version)
+            .finish()
+    }
+}
+
+impl EndpointRow {
+    pub(crate) fn token_present(&self) -> bool {
+        self.secret_sealed.is_some() || self.secret_enc.is_some()
+    }
+}
+
+/// A resolved registration with its opened token. `Debug` never prints the token.
+#[derive(Clone)]
+pub struct ServiceRegistration {
+    pub service: String,
+    pub destination_url: Option<String>,
+    pub provider: Option<String>,
+    pub api_format: Option<String>,
+    pub model: Option<String>,
+    pub settings: Value,
+    pub token: Option<String>,
+    pub secret_id: Uuid,
+    pub version: i64,
+}
+
+impl std::fmt::Debug for ServiceRegistration {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServiceRegistration")
+            .field("service", &self.service)
+            .field("destination_url", &self.destination_url)
+            .field("provider", &self.provider)
+            .field("api_format", &self.api_format)
+            .field("model", &self.model)
+            .field("token", &self.token.as_ref().map(|_| "[redacted]"))
+            .field("secret_id", &self.secret_id)
+            .field("version", &self.version)
+            .finish()
+    }
+}
+
+const SELECT_ROW: &str = "SELECT destination_url, provider, api_format, model, settings,
+        secret_sealed, secret_enc, secret_id, version
+   FROM tenant_service_endpoint WHERE service = $1";
+
+pub(crate) async fn row_in(
+    conn: &mut PgConnection,
+    service: &str,
+) -> ApiResult<Option<EndpointRow>> {
+    Ok(sqlx::query_as(SELECT_ROW)
+        .bind(service)
+        .fetch_optional(conn)
+        .await?)
+}
+
+pub(crate) fn open_row_token(
+    secrets: Secrets<'_>,
+    tenant: Uuid,
+    row: &EndpointRow,
+) -> ApiResult<Option<String>> {
+    provider_secret::open(
+        secrets,
+        tenant,
+        row.secret_id,
+        row.secret_sealed.as_deref(),
+        row.secret_enc.as_deref(),
+    )
+    .map_err(ApiError::from)
+}
+
+/// Load and open one tenant service row (no row: `None`).
+pub async fn load_registration(
+    st: &AppState,
+    tenant: Uuid,
+    service: &str,
+) -> ApiResult<Option<ServiceRegistration>> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    let row = row_in(&mut tx, service).await?;
+    drop(tx);
+    let Some(row) = row else { return Ok(None) };
+    let token = open_row_token(st.cfg.secrets(), tenant, &row)?;
+    Ok(Some(ServiceRegistration {
+        service: service.to_string(),
+        destination_url: row.destination_url,
+        provider: row.provider,
+        api_format: row.api_format,
+        model: row.model,
+        settings: row.settings,
+        token,
+        secret_id: row.secret_id,
+        version: row.version,
+    }))
+}
+
+/// Load and open one service row with explicit key material (the researcher runner has no AppState).
+pub async fn load_registration_with(
+    db: &PgPool,
+    tenant: Uuid,
+    service: &str,
+    secrets: Secrets<'_>,
+) -> ApiResult<Option<ServiceRegistration>> {
+    let mut tx = begin_scoped(db, tenant, None).await?;
+    let row = row_in(&mut tx, service).await?;
+    drop(tx);
+    let Some(row) = row else { return Ok(None) };
+    let token = open_row_token(secrets, tenant, &row)?;
+    Ok(Some(ServiceRegistration {
+        service: service.to_string(),
+        destination_url: row.destination_url,
+        provider: row.provider,
+        api_format: row.api_format,
+        model: row.model,
+        settings: row.settings,
+        token,
+        secret_id: row.secret_id,
+        version: row.version,
+    }))
+}
+
+/// Whether the tenant has a row for `service` (used for strata standard-dependency checks).
+pub async fn has_registration(st: &AppState, tenant: Uuid, service: &str) -> ApiResult<bool> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    Ok(row_in(&mut tx, service).await?.is_some())
+}
+
+fn absent_view(spec: &ServiceSpec) -> ServiceView {
+    ServiceView {
+        service: spec.key.clone(),
+        source: if spec.strata_standard_dependency {
+            "standard_dependency".to_string()
+        } else {
+            "unconfigured".to_string()
+        },
+        destination_url: None,
+        provider: None,
+        api_format: None,
+        model: None,
+        token_present: false,
+        settings: json!({}),
+    }
+}
+
+fn row_view(service: &str, row: &EndpointRow) -> ServiceView {
+    let settings = if row.settings.is_object() {
+        row.settings.clone()
+    } else {
+        json!({})
+    };
+    ServiceView {
+        service: service.to_string(),
+        source: "tenant".to_string(),
+        destination_url: row.destination_url.clone(),
+        provider: row.provider.clone(),
+        api_format: row.api_format.clone(),
+        model: row.model.clone(),
+        token_present: row.token_present(),
+        settings,
+    }
+}
+
+// ---- read API ----------------------------------------------------------------------------------
+
+pub async fn list_in(conn: &mut PgConnection) -> ApiResult<Vec<ServiceView>> {
+    let rows: Vec<(String, EndpointRow)> = sqlx::query_as(
+        "SELECT service, destination_url, provider, api_format, model, settings,
+                secret_sealed, secret_enc, secret_id, version
+           FROM tenant_service_endpoint",
+    )
+    .fetch_all(conn)
+    .await?;
+    let mut by_service: BTreeMap<String, EndpointRow> = BTreeMap::new();
+    for (service, row) in rows {
+        by_service.insert(service, row);
+    }
+    Ok(catalogue()
+        .services
+        .iter()
+        .map(|spec| match by_service.get(&spec.key) {
+            Some(row) => row_view(&spec.key, row),
+            None => absent_view(spec),
+        })
+        .collect())
+}
+
+pub async fn view_of_in(conn: &mut PgConnection, service: &str) -> ApiResult<ServiceView> {
+    let spec = canonical_spec(service)?;
+    Ok(match row_in(conn, service).await? {
+        Some(row) => row_view(&spec.key, &row),
+        None => absent_view(spec),
+    })
+}
+
+// ---- validation --------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct ParsedWrite {
+    destination_url: Option<String>,
+    destination_url_supplied: bool,
+    provider: Option<String>,
+    api_format: Option<String>,
+    model: Option<String>,
+    token: Option<String>,
+    token_supplied: bool,
+    clear_token: bool,
+    settings: Option<Value>,
+}
+
+fn string_field(key: &str, value: &Value, issues: &mut Vec<FieldIssue>) -> Option<String> {
+    if value.is_null() {
+        return None;
+    }
+    match value.as_str() {
+        Some(s) => Some(s.trim().to_string()),
+        None => {
+            issues.push(issue(
+                key,
+                "invalid_field",
+                format!("{key} must be a string"),
+            ));
+            None
+        }
+    }
+}
+
+fn check_settings_value(spec: &ServiceSpec, value: &Value, issues: &mut Vec<FieldIssue>) {
+    let Value::Object(map) = value else {
+        issues.push(issue(
+            "settings",
+            "invalid_field",
+            "settings must be an object",
+        ));
+        return;
+    };
+    for (key, val) in map {
+        let field = format!("settings.{key}");
+        let Some(prop) = spec.settings_schema.properties.get(key) else {
+            let allowed: Vec<&str> = spec
+                .settings_schema
+                .properties
+                .keys()
+                .map(String::as_str)
+                .collect();
+            issues.push(issue(
+                &field,
+                "unknown_setting",
+                format!(
+                    "unknown setting {key}; allowed settings: [{}]",
+                    allowed.join(", ")
+                ),
+            ));
+            continue;
+        };
+        match prop.ty.as_str() {
+            "integer" => match val.as_i64() {
+                Some(n) => {
+                    if let Some(min) = prop.minimum
+                        && (n as f64) < min
+                    {
+                        issues.push(issue(
+                            &field,
+                            "invalid_setting",
+                            format!("{key} must be at least {min}"),
+                        ));
+                    }
+                }
+                None => issues.push(issue(
+                    &field,
+                    "invalid_setting",
+                    format!("{key} must be an integer"),
+                )),
+            },
+            "string" => match val.as_str() {
+                Some(s) => {
+                    let len = s.chars().count() as u64;
+                    if let Some(min) = prop.min_length
+                        && len < min
+                    {
+                        issues.push(issue(
+                            &field,
+                            "invalid_setting",
+                            format!("{key} must be at least {min} characters"),
+                        ));
+                    }
+                    if let Some(max) = prop.max_length
+                        && len > max
+                    {
+                        issues.push(issue(
+                            &field,
+                            "invalid_setting",
+                            format!("{key} must be at most {max} characters"),
+                        ));
+                    }
+                }
+                None => issues.push(issue(
+                    &field,
+                    "invalid_setting",
+                    format!("{key} must be a string"),
+                )),
+            },
+            _ => issues.push(issue(
+                &field,
+                "invalid_setting",
+                format!("{key} has an unsupported schema type"),
+            )),
+        }
+    }
+}
+
+fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec<FieldIssue>> {
+    let Value::Object(map) = body else {
+        return Err(vec![issue(
+            "body",
+            "invalid_field",
+            "the body must be a JSON object",
+        )]);
+    };
+    const ALLOWED: [&str; 7] = [
+        "destination_url",
+        "provider",
+        "api_format",
+        "model",
+        "token",
+        "clear_token",
+        "settings",
+    ];
+    let mut issues = Vec::new();
+    let mut out = ParsedWrite::default();
+    for (key, value) in map {
+        if !ALLOWED.contains(&key.as_str()) {
+            issues.push(issue(key, "invalid_field", format!("unknown field {key}")));
+            continue;
+        }
+        match key.as_str() {
+            "destination_url" => {
+                if let Some(s) = string_field("destination_url", value, &mut issues) {
+                    if s.chars().count() > MAX_URL_CHARS {
+                        issues.push(issue(
+                            "destination_url",
+                            "invalid_field",
+                            "destination_url is too long",
+                        ));
+                    } else if !s.is_empty() {
+                        out.destination_url = Some(s);
+                        out.destination_url_supplied = true;
+                    }
+                }
+            }
+            "provider" => {
+                out.provider =
+                    string_field("provider", value, &mut issues).filter(|s| !s.is_empty());
+            }
+            "api_format" => {
+                out.api_format =
+                    string_field("api_format", value, &mut issues).filter(|s| !s.is_empty());
+            }
+            "model" => {
+                out.model = string_field("model", value, &mut issues).filter(|s| !s.is_empty());
+            }
+            "token" => {
+                if let Some(s) = string_field("token", value, &mut issues) {
+                    if s.chars().count() > MAX_TOKEN_CHARS {
+                        issues.push(issue("token", "invalid_field", "token is too long"));
+                    } else if !s.is_empty() {
+                        out.token = Some(s);
+                        out.token_supplied = true;
+                    }
+                }
+            }
+            "clear_token" => match value.as_bool() {
+                Some(b) => out.clear_token = b,
+                None => issues.push(issue(
+                    "clear_token",
+                    "invalid_field",
+                    "clear_token must be a boolean",
+                )),
+            },
+            "settings" => {
+                if value.is_null() {
+                    issues.push(issue(
+                        "settings",
+                        "invalid_field",
+                        "settings must be an object",
+                    ));
+                } else {
+                    check_settings_value(spec, value, &mut issues);
+                    out.settings = Some(value.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    if issues.is_empty() {
+        Ok(out)
+    } else {
+        Err(issues)
+    }
+}
+
+/// Validate the draft body of `POST /api/services/{service}/test`: every field is optional.
+fn validate_draft_settings(spec: &ServiceSpec, value: &Value) -> Result<Value, Vec<FieldIssue>> {
+    let mut issues = Vec::new();
+    check_settings_value(spec, value, &mut issues);
+    if issues.is_empty() {
+        Ok(value.clone())
+    } else {
+        Err(issues)
+    }
+}
+
+struct CheckedWrite {
+    destination_url: Option<String>,
+    provider: Option<String>,
+    api_format: Option<String>,
+    model: Option<String>,
+    settings: Value,
+    /// `None` keep, `Some(None)` clear, `Some(Some(t))` replace.
+    token: Option<Option<String>>,
+}
+
+fn check_write_fields(
+    spec: &ServiceSpec,
+    parsed: ParsedWrite,
+    existing: Option<&EndpointRow>,
+) -> Result<CheckedWrite, Vec<FieldIssue>> {
+    let mut issues: Vec<FieldIssue> = Vec::new();
+    let stored_token = existing.is_some_and(EndpointRow::token_present);
+
+    // clear_token conflict comes first so its code is the top-level error.
+    if parsed.clear_token && parsed.token.is_some() {
+        issues.push(issue(
+            "clear_token",
+            "clear_token_conflict",
+            "clear_token=true cannot be combined with a non-blank token",
+        ));
+    }
+
+    let api_format = match parsed.api_format.as_deref() {
+        Some(f) => {
+            if !spec.formats.iter().any(|x| x == f) {
+                issues.push(issue(
+                    "api_format",
+                    "invalid_format",
+                    format!("api_format must be one of: {}", spec.formats.join(", ")),
+                ));
+            }
+            Some(f.to_string())
+        }
+        None => default_format(spec),
+    };
+    if parsed.api_format.is_none()
+        && spec.required_fields.iter().any(|f| f == "api_format")
+        && api_format.is_none()
+    {
+        issues.push(issue(
+            "api_format",
+            "missing_required_field",
+            "api_format is required",
+        ));
+    }
+
+    let mut model = parsed.model.clone();
+    if model.is_none()
+        && spec.key == "decision_model"
+        && api_format.as_deref() == Some("systemone_jev")
+    {
+        model = Some(
+            spec.default_model
+                .clone()
+                .unwrap_or_else(|| "jev-latest".to_string()),
+        );
+    }
+
+    // closed_field_values (video_gen provider dialect)
+    for (field, allowed) in &spec.closed_field_values {
+        let value = match field.as_str() {
+            "provider" => parsed.provider.as_deref(),
+            "api_format" => api_format.as_deref(),
+            "model" => model.as_deref(),
+            _ => None,
+        };
+        if let Some(v) = value
+            && !allowed.iter().any(|a| a == v)
+        {
+            issues.push(issue(
+                field,
+                "invalid_field",
+                format!("{field} must be one of: {}", allowed.join(", ")),
+            ));
+        }
+    }
+
+    // required_fields
+    for field in &spec.required_fields {
+        match field.as_str() {
+            "token" => {
+                let has = parsed.token.is_some() || (!parsed.clear_token && stored_token);
+                if !has {
+                    issues.push(issue(
+                        "token",
+                        "token_required",
+                        "this service requires a token and none is stored",
+                    ));
+                }
+            }
+            "destination_url" => {
+                if parsed.destination_url.is_none() {
+                    issues.push(issue(
+                        "destination_url",
+                        "missing_required_field",
+                        "destination_url is required",
+                    ));
+                }
+            }
+            "provider" => {
+                if parsed.provider.is_none() {
+                    issues.push(issue(
+                        "provider",
+                        "missing_required_field",
+                        "provider is required",
+                    ));
+                }
+            }
+            "api_format" => {
+                if api_format.is_none() {
+                    issues.push(issue(
+                        "api_format",
+                        "missing_required_field",
+                        "api_format is required",
+                    ));
+                }
+            }
+            "model" => {
+                if model.is_none() {
+                    issues.push(issue(
+                        "model",
+                        "missing_required_field",
+                        "model is required",
+                    ));
+                }
+            }
+            other => {
+                if !parsed_has_field(&parsed, other) {
+                    issues.push(issue(
+                        other,
+                        "missing_required_field",
+                        format!("{other} is required"),
+                    ));
+                }
+            }
+        }
+    }
+
+    // required_any_of (strata: at least one of destination_url / token carried by the PUT)
+    if !spec.required_any_of.is_empty() {
+        let satisfied = spec.required_any_of.iter().any(|f| match f.as_str() {
+            "destination_url" => parsed.destination_url_supplied,
+            "token" => parsed.token_supplied,
+            other => parsed_has_field(&parsed, other),
+        });
+        if !satisfied {
+            let first = spec
+                .required_any_of
+                .first()
+                .cloned()
+                .unwrap_or_else(|| "destination_url".to_string());
+            issues.push(issue(
+                &first,
+                "missing_required_field",
+                format!(
+                    "at least one of {} is required",
+                    spec.required_any_of.join(" or ")
+                ),
+            ));
+        }
+    }
+
+    if !issues.is_empty() {
+        return Err(issues);
+    }
+
+    let destination_url = if spec.strata_standard_dependency {
+        if parsed.destination_url_supplied {
+            parsed.destination_url
+        } else {
+            existing.and_then(|r| r.destination_url.clone())
+        }
+    } else {
+        parsed.destination_url
+    };
+    let token = if parsed.clear_token {
+        Some(None)
+    } else {
+        parsed.token.map(|t| Some(t))
+    };
+    Ok(CheckedWrite {
+        destination_url,
+        provider: parsed.provider,
+        api_format,
+        model,
+        settings: parsed.settings.unwrap_or_else(|| json!({})),
+        token,
+    })
+}
+
+fn parsed_has_field(p: &ParsedWrite, field: &str) -> bool {
+    match field {
+        "destination_url" => p.destination_url_supplied,
+        "provider" => p.provider.is_some(),
+        "api_format" => p.api_format.is_some(),
+        "model" => p.model.is_some(),
+        "token" => p.token_supplied,
+        "settings" => p.settings.is_some(),
+        _ => false,
+    }
+}
+
+// ---- writes ------------------------------------------------------------------------------------
+
+async fn check_destination(
+    destination_url: Option<&str>,
+    allow_loopback: bool,
+) -> Result<(), ApiError> {
+    let Some(url) = destination_url else {
+        return Ok(());
+    };
+    if let Err(denied) = netguard::service_validate_destination(url, allow_loopback).await {
+        return Err(fail(vec![issue(
+            "destination_url",
+            "destination_not_allowed",
+            denied.detail(),
+        )]));
+    }
+    Ok(())
+}
+
+pub async fn set(
+    st: &AppState,
+    ctx: &TenantCtx,
+    service: &str,
+    body: Value,
+) -> ApiResult<ServiceView> {
+    let spec = canonical_spec(service)?;
+    let dest_supplied = body
+        .get("destination_url")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.trim().is_empty());
+    let parsed = parse_write_body(spec, &body).map_err(fail)?;
+
+    let mut tx = ctx.begin(&st.db).await?;
+    let existing = row_in(&mut tx, service).await?;
+    let checked = check_write_fields(spec, parsed, existing.as_ref()).map_err(fail)?;
+    // Validate only a destination supplied by this request (a token-only strata update keeps a
+    // legacy stored URL untouched).
+    if dest_supplied {
+        check_destination(
+            checked.destination_url.as_deref(),
+            st.cfg.source_fetch_allow_loopback,
+        )
+        .await?;
+    }
+
+    let secret_id = existing
+        .as_ref()
+        .map(|r| r.secret_id)
+        .unwrap_or_else(Uuid::new_v4);
+    let replace = checked.token.is_some();
+    let (insert_sealed, insert_fpr, insert_updated) = match &checked.token {
+        Some(Some(t)) => {
+            let stored = provider_secret::seal(st.cfg.secrets(), ctx.tenant, secret_id, t)?;
+            (
+                Some(stored.sealed),
+                Some(stored.fingerprint),
+                Some(Utc::now()),
+            )
+        }
+        // Clear, or an insert with no token: the row stores none.
+        Some(None) | None => (None, None, None),
+    };
+
+    let existed = existing.is_some();
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (service, destination_url, provider, api_format, model, settings,
+              secret_sealed, secret_fpr, secret_updated_at, secret_enc, secret_id, version,
+              updated_at, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, 1, now(), $11)
+         ON CONFLICT (tenant_id, service) DO UPDATE SET
+             destination_url = EXCLUDED.destination_url,
+             provider = EXCLUDED.provider,
+             api_format = EXCLUDED.api_format,
+             model = EXCLUDED.model,
+             settings = EXCLUDED.settings,
+             secret_sealed = CASE WHEN $12 THEN EXCLUDED.secret_sealed ELSE tenant_service_endpoint.secret_sealed END,
+             secret_fpr = CASE WHEN $12 THEN EXCLUDED.secret_fpr ELSE tenant_service_endpoint.secret_fpr END,
+             secret_updated_at = CASE WHEN $12 THEN EXCLUDED.secret_updated_at ELSE tenant_service_endpoint.secret_updated_at END,
+             secret_enc = CASE WHEN $12 THEN NULL ELSE tenant_service_endpoint.secret_enc END,
+             version = tenant_service_endpoint.version + 1,
+             updated_at = now(),
+             updated_by = EXCLUDED.updated_by",
+    )
+    .bind(&spec.key)
+    .bind(&checked.destination_url)
+    .bind(&checked.provider)
+    .bind(&checked.api_format)
+    .bind(&checked.model)
+    .bind(&checked.settings)
+    .bind(&insert_sealed)
+    .bind(&insert_fpr)
+    .bind(&insert_updated)
+    .bind(secret_id)
+    .bind(&ctx.caller.actor)
+    .bind(replace)
+    .execute(&mut *tx)
+    .await?;
+
+    let written = row_in(&mut tx, service).await?.ok_or_else(|| {
+        ApiError::Internal(anyhow::anyhow!("the service row vanished after write"))
+    })?;
+    let view = row_view(&spec.key, &written);
+    let token_for_sync = checked.token.as_ref().and_then(|t| t.clone());
+    audit::record(
+        &mut tx,
+        &ctx.caller.actor,
+        ctx.caller.actor_type(),
+        if existed { "update" } else { "create" },
+        "tenant_service_endpoint",
+        &spec.key,
+        true,
+        json!({
+            "service": spec.key,
+            "source": view.source,
+            "destination_url": view.destination_url,
+            "provider": view.provider,
+            "api_format": view.api_format,
+            "model": view.model,
+            "token_present": view.token_present,
+            "token_changed": replace,
+        }),
+    )
+    .await?;
+    tx.commit().await?;
+
+    if let Some(slot) = &spec.slot_sync {
+        sync_slot_owner(
+            st,
+            ctx.tenant,
+            &slot.owner,
+            Some((slot.slot.as_str(), token_for_sync)),
+        )
+        .await;
+    }
+    Ok(view)
+}
+
+pub async fn delete(st: &AppState, ctx: &TenantCtx, service: &str) -> ApiResult<ServiceView> {
+    let spec = canonical_spec(service)?;
+    let mut tx = ctx.begin(&st.db).await?;
+    let existed = row_in(&mut tx, service).await?.is_some();
+    if existed {
+        sqlx::query("DELETE FROM tenant_service_endpoint WHERE service = $1")
+            .bind(&spec.key)
+            .execute(&mut *tx)
+            .await?;
+        audit::record(
+            &mut tx,
+            &ctx.caller.actor,
+            ctx.caller.actor_type(),
+            "delete",
+            "tenant_service_endpoint",
+            &spec.key,
+            true,
+            json!({"service": spec.key}),
+        )
+        .await?;
+    }
+    tx.commit().await?;
+    if let Some(slot) = &spec.slot_sync {
+        sync_slot_owner(st, ctx.tenant, &slot.owner, None).await;
+    }
+    Ok(absent_view(spec))
+}
+
+// ---- probe -------------------------------------------------------------------------------------
+
+#[derive(Default)]
+struct Draft {
+    destination_url: Option<String>,
+    provider: Option<String>,
+    api_format: Option<String>,
+    model: Option<String>,
+    token: Option<String>,
+    settings: Option<Value>,
+    used: bool,
+}
+
+fn parse_draft(spec: &ServiceSpec, body: &Value) -> Result<Draft, Vec<FieldIssue>> {
+    let Value::Object(map) = body else {
+        return Err(vec![issue(
+            "body",
+            "invalid_field",
+            "the body must be a JSON object",
+        )]);
+    };
+    const ALLOWED: [&str; 6] = [
+        "destination_url",
+        "token",
+        "provider",
+        "api_format",
+        "model",
+        "settings",
+    ];
+    let mut issues = Vec::new();
+    let mut d = Draft::default();
+    for (key, value) in map {
+        if !ALLOWED.contains(&key.as_str()) {
+            issues.push(issue(key, "invalid_field", format!("unknown field {key}")));
+            continue;
+        }
+        match key.as_str() {
+            "destination_url" => {
+                if let Some(s) = string_field("destination_url", value, &mut issues) {
+                    if s.chars().count() > MAX_URL_CHARS {
+                        issues.push(issue(
+                            "destination_url",
+                            "invalid_field",
+                            "destination_url is too long",
+                        ));
+                    } else if !s.is_empty() {
+                        d.destination_url = Some(s);
+                        d.used = true;
+                    }
+                }
+            }
+            "provider" => {
+                if let Some(s) =
+                    string_field("provider", value, &mut issues).filter(|s| !s.is_empty())
+                {
+                    d.provider = Some(s);
+                    d.used = true;
+                }
+            }
+            "api_format" => {
+                if let Some(s) =
+                    string_field("api_format", value, &mut issues).filter(|s| !s.is_empty())
+                {
+                    if !spec.formats.iter().any(|f| f == &s) {
+                        issues.push(issue(
+                            "api_format",
+                            "invalid_format",
+                            format!("api_format must be one of: {}", spec.formats.join(", ")),
+                        ));
+                    } else {
+                        d.api_format = Some(s);
+                        d.used = true;
+                    }
+                }
+            }
+            "model" => {
+                if let Some(s) = string_field("model", value, &mut issues).filter(|s| !s.is_empty())
+                {
+                    d.model = Some(s);
+                    d.used = true;
+                }
+            }
+            "token" => {
+                if let Some(s) = string_field("token", value, &mut issues) {
+                    if s.chars().count() > MAX_TOKEN_CHARS {
+                        issues.push(issue("token", "invalid_field", "token is too long"));
+                    } else if !s.is_empty() {
+                        d.token = Some(s);
+                        d.used = true;
+                    }
+                }
+            }
+            "settings" => {
+                if value.is_null() {
+                    issues.push(issue(
+                        "settings",
+                        "invalid_field",
+                        "settings must be an object",
+                    ));
+                } else {
+                    match validate_draft_settings(spec, value) {
+                        Ok(v) => {
+                            d.settings = Some(v);
+                            d.used = true;
+                        }
+                        Err(mut e) => issues.append(&mut e),
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if issues.is_empty() {
+        Ok(d)
+    } else {
+        Err(issues)
+    }
+}
+
+fn probe_auth(
+    req: reqwest::RequestBuilder,
+    def: &FormatDef,
+    token: &str,
+) -> reqwest::RequestBuilder {
+    match def.auth_header.as_str() {
+        "Authorization: Bearer" => req.bearer_auth(token),
+        "x-api-key" => req.header("x-api-key", token),
+        "x-goog-api-key" => req.header("x-goog-api-key", token),
+        other => match other.split_once(':') {
+            Some((name, value)) => {
+                let v = value.trim();
+                if v.is_empty() {
+                    req.header(name.trim(), format!("Bearer {token}"))
+                } else {
+                    req.header(name.trim(), format!("{v} {token}"))
+                }
+            }
+            None => req,
+        },
+    }
+}
+
+pub async fn test(
+    st: &AppState,
+    ctx: &TenantCtx,
+    service: &str,
+    body: Value,
+) -> ApiResult<ServiceProbeOut> {
+    let spec = canonical_spec(service)?;
+    let draft = parse_draft(spec, &body).map_err(fail)?;
+
+    let row = {
+        let mut tx = ctx.begin(&st.db).await?;
+        row_in(&mut tx, service).await?
+    };
+    let stored_token = match &row {
+        Some(row) if draft.token.is_none() => open_row_token(st.cfg.secrets(), ctx.tenant, row)?,
+        _ => None,
+    };
+    let token = draft.token.clone().or(stored_token);
+
+    let (destination_url, source) = match (&row, draft.used) {
+        (Some(r), false) => (r.destination_url.clone(), "tenant".to_string()),
+        (Some(r), true) => (
+            draft
+                .destination_url
+                .clone()
+                .or_else(|| r.destination_url.clone()),
+            "draft".to_string(),
+        ),
+        (None, true) => (draft.destination_url.clone(), "draft".to_string()),
+        (None, false) => {
+            if spec.strata_standard_dependency {
+                let url = match service {
+                    "strata_rag" => st.cfg.strata_rag_url.clone(),
+                    "strata_ingest" => st.cfg.strata_ingest_url.clone(),
+                    _ => None,
+                };
+                (url, "standard_dependency".to_string())
+            } else {
+                (None, "unconfigured".to_string())
+            }
+        }
+    };
+    let api_format = draft
+        .api_format
+        .clone()
+        .or_else(|| row.as_ref().and_then(|r| r.api_format.clone()))
+        .or_else(|| default_format(spec));
+
+    let Some(dest) = destination_url.clone() else {
+        return Ok(ServiceProbeOut {
+            service: spec.key.clone(),
+            source,
+            destination_url: None,
+            state: "unconfigured".to_string(),
+            http_status: None,
+            status_class: None,
+            latency_ms: None,
+            detail: Some("no destination is configured for this service".to_string()),
+        });
+    };
+    // Draft values are never echoed: a probe that used a draft reports only the stored destination
+    // (null when the tenant has no stored row).
+    let response_destination = if draft.used {
+        row.as_ref().and_then(|r| r.destination_url.clone())
+    } else {
+        Some(dest.clone())
+    };
+    let Some(fmt) = api_format else {
+        return Err(fail(vec![issue(
+            "api_format",
+            "missing_required_field",
+            "api_format is required to probe this service",
+        )]));
+    };
+    let Some(path) = probe_path(spec, &fmt) else {
+        return Err(fail(vec![issue(
+            "api_format",
+            "invalid_format",
+            "no probe path is defined for this format",
+        )]));
+    };
+    let probe_url = format!("{}{}", dest.trim_end_matches('/'), path);
+
+    let started = Instant::now();
+    let (url, builder) =
+        match netguard::service_check_and_pin(&probe_url, st.cfg.source_fetch_allow_loopback).await
+        {
+            Ok(pair) => pair,
+            Err(denied) => {
+                let state = if denied.reason_code == "unresolved_host" {
+                    "unreachable"
+                } else {
+                    "destination_not_allowed"
+                };
+                audit_probe(st, ctx, &spec.key, source.as_str(), state, None).await;
+                return Ok(ServiceProbeOut {
+                    service: spec.key.clone(),
+                    source,
+                    destination_url: response_destination.clone(),
+                    state: state.to_string(),
+                    http_status: None,
+                    status_class: None,
+                    latency_ms: None,
+                    detail: Some(denied.detail()),
+                });
+            }
+        };
+    let client = match builder.build() {
+        Ok(c) => c,
+        Err(_) => {
+            return Ok(ServiceProbeOut {
+                service: spec.key.clone(),
+                source,
+                destination_url: response_destination.clone(),
+                state: "unreachable".to_string(),
+                http_status: None,
+                status_class: None,
+                latency_ms: None,
+                detail: Some("the probe client could not be built".to_string()),
+            });
+        }
+    };
+    let mut req = client.get(url).timeout(PROBE_TIMEOUT);
+    if let Some(t) = token.as_deref().filter(|t| !t.is_empty())
+        && let Some(def) = format_def(&fmt)
+    {
+        req = probe_auth(req, def, t);
+    }
+    let sent = req.send().await;
+    let latency_ms = Some(started.elapsed().as_millis() as u64);
+    let (state, http_status, status_class, detail) = match sent {
+        Ok(resp) => {
+            let status = resp.status();
+            let code = status.as_u16();
+            let class = format!("{}xx", code / 100);
+            let (state, detail) = if status.is_success() {
+                ("reachable", None)
+            } else if code == 401 || code == 403 {
+                (
+                    "unauthorized",
+                    Some(format!("the destination answered {code}")),
+                )
+            } else if status.is_redirection() {
+                (
+                    "unexpected_status",
+                    Some(format!(
+                        "the destination answered {code}; a redirect is not followed"
+                    )),
+                )
+            } else {
+                (
+                    "unexpected_status",
+                    Some(format!("the destination answered {code}")),
+                )
+            };
+            (state, Some(code), Some(class), detail)
+        }
+        Err(e) => {
+            let detail = if e.is_timeout() {
+                "the destination timed out".to_string()
+            } else {
+                "the destination is unreachable".to_string()
+            };
+            ("unreachable", None, None, Some(detail))
+        }
+    };
+    audit_probe(st, ctx, &spec.key, source.as_str(), state, http_status).await;
+    Ok(ServiceProbeOut {
+        service: spec.key.clone(),
+        source,
+        destination_url: response_destination,
+        state: state.to_string(),
+        http_status,
+        status_class,
+        latency_ms,
+        detail,
+    })
+}
+
+async fn audit_probe(
+    st: &AppState,
+    ctx: &TenantCtx,
+    service: &str,
+    source: &str,
+    state: &str,
+    http_status: Option<u16>,
+) {
+    let Ok(mut tx) = ctx.begin(&st.db).await else {
+        return;
+    };
+    let _ = audit::record(
+        &mut tx,
+        &ctx.caller.actor,
+        ctx.caller.actor_type(),
+        "test",
+        "tenant_service_endpoint",
+        service,
+        true,
+        json!({"service": service, "source": source, "state": state, "http_status": http_status}),
+    )
+    .await;
+    let _ = tx.commit().await;
+}
+
+// ---- strata standard dependency / override -----------------------------------------------------
+
+/// The URL and credentials for a strata app acting for `tenant`: a tenant row overrides the URL
+/// and/or token (`strata_rag` / `strata_ingest`), absent those the deployment standard dependency
+/// and its static-pinned or minted token are used. `None` when no URL is configured anywhere.
+pub async fn strata_target(
+    st: &AppState,
+    tenant: Uuid,
+    app: StrataApp,
+) -> ApiResult<Option<(String, StrataCred)>> {
+    let (service, cfg_url) = match app {
+        StrataApp::Rag => ("strata_rag", st.cfg.strata_rag_url.clone()),
+        StrataApp::Ingest => ("strata_ingest", st.cfg.strata_ingest_url.clone()),
+    };
+    let reg = load_registration(st, tenant, service).await?;
+    let base = reg
+        .as_ref()
+        .and_then(|r| r.destination_url.clone())
+        .or(cfg_url);
+    let Some(base) = base else {
+        return Ok(None);
+    };
+    let cred = match reg.as_ref().and_then(|r| r.token.clone()) {
+        Some(t) => StrataCred::tenant_override(t, tenant, app, st.cfg.service_actor),
+        None => st.strata_tokens.cred(&st.cfg, app, tenant).await?,
+    };
+    Ok(Some((base, cred)))
+}
+
+// ---- local slot sync ---------------------------------------------------------------------------
+
+fn slot_dialect(slot: &str, api_format: Option<&str>) -> String {
+    match slot {
+        "embed" => "openai".to_string(),
+        "rerank" => "cohere".to_string(),
+        "ocr" => "mistral".to_string(),
+        "chat" => match api_format {
+            Some("openai_chat" | "inference_router") | None => "openai".to_string(),
+            Some(other) => other.to_string(),
+        },
+        "vision" => "openai".to_string(),
+        "transcribe" => "openai".to_string(),
+        _ => api_format.unwrap_or("openai").to_string(),
+    }
+}
+
+/// Push the tenant's current local registrations for one strata owner as a full set to
+/// `PUT /api/tenant/providers`. Untouched capabilities carry no `api_key` (strata keeps its stored
+/// secret); the edited slot carries `api_key` only when this write supplied a new token.
+async fn sync_slot_owner(
+    st: &AppState,
+    tenant: Uuid,
+    owner: &str,
+    edited: Option<(&str, Option<String>)>,
+) {
+    let app = match owner {
+        "strata_rag" => StrataApp::Rag,
+        "strata_ingest" => StrataApp::Ingest,
+        _ => return,
+    };
+    let rows: Vec<(
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Value,
+    )> = {
+        let Ok(mut tx) = begin_scoped(&st.db, tenant, None).await else {
+            return;
+        };
+        let fetched = sqlx::query_as(
+            "SELECT service, destination_url, api_format, model, settings
+               FROM tenant_service_endpoint",
+        )
+        .fetch_all(&mut *tx)
+        .await;
+        match fetched {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!(error = %e, owner, "tenant service slot sync could not read local rows");
+                return;
+            }
+        }
+    };
+    let mut set: Map<String, Value> = Map::new();
+    for (service, destination_url, api_format, model, settings) in rows {
+        let Some(spec) = spec(&service) else { continue };
+        let Some(slot) = spec.slot_sync.as_ref() else {
+            continue;
+        };
+        if slot.owner != owner {
+            continue;
+        }
+        let Some(base_url) = destination_url else {
+            continue;
+        };
+        let Some(model) = model else { continue };
+        let mut obj = json!({
+            "base_url": base_url,
+            "dialect": slot_dialect(&slot.slot, api_format.as_deref()),
+            "model": model,
+            "model_id": null,
+            "regions": ["eu"],
+            "zdr": true,
+        });
+        if slot.slot == "embed" {
+            let dims = settings
+                .get("dimensions")
+                .and_then(Value::as_i64)
+                .unwrap_or(1024) as i32;
+            obj["dims"] = json!(dims);
+        }
+        if let Some((edited_slot, token)) = edited.as_ref()
+            && *edited_slot == slot.slot.as_str()
+            && let Some(token) = token
+        {
+            obj["api_key"] = json!(token);
+        }
+        set.insert(slot.slot.clone(), obj);
+    }
+    let target = match strata_target(st, tenant, app).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::warn!(
+                owner,
+                code = e.code(),
+                "tenant service slot sync has no strata target"
+            );
+            return;
+        }
+    };
+    let (base, cred) = target;
+    let req = cred.auth().apply(
+        st.http
+            .put(format!(
+                "{}/api/tenant/providers",
+                base.trim_end_matches('/')
+            ))
+            .timeout(SLOT_SYNC_TIMEOUT)
+            .json(&Value::Object(set)),
+    );
+    match req.send().await {
+        Ok(resp) if resp.status().is_success() => {}
+        Ok(resp) => tracing::warn!(
+            owner,
+            status = resp.status().as_u16(),
+            "tenant service slot sync was refused"
+        ),
+        Err(e) => tracing::warn!(owner, error = %e, "tenant service slot sync failed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalogue_lists_every_canonical_service_in_order() {
+        let keys: Vec<&str> = catalogue()
+            .services
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "llm_small",
+                "llm_medium",
+                "llm_large",
+                "decision_model",
+                "embedding",
+                "reranker",
+                "vlm",
+                "ocr",
+                "asr",
+                "tts",
+                "image_gen",
+                "video_gen",
+                "unlimited_svg",
+                "jeveration",
+                "docling",
+                "strata_rag",
+                "strata_ingest"
+            ]
+        );
+        assert_eq!(spec("strata_rag").unwrap().slot_sync, None);
+        assert_eq!(
+            spec("embedding").unwrap().slot_sync.as_ref().unwrap().slot,
+            "embed"
+        );
+    }
+
+    #[test]
+    fn write_validation_covers_the_contract_codes() {
+        let llm = spec("llm_small").unwrap();
+        let err = parse_write_body(llm, &json!({"provider": "a", "nope": 1})).unwrap_err();
+        assert_eq!(err[0].code, "invalid_field");
+
+        let bad = parse_write_body(
+            llm,
+            &json!({"provider": "a", "api_format": "wrong", "destination_url": "https://93.184.216.34", "model": "m", "token": "t"}),
+        )
+        .unwrap();
+        let e = check_write_fields(llm, bad, None).unwrap_err();
+        assert!(e.iter().any(|i| i.code == "invalid_format"), "{e:?}");
+
+        let missing = parse_write_body(
+            llm,
+            &json!({"provider": "a", "api_format": "openai_chat", "destination_url": "https://93.184.216.34", "model": "m"}),
+        )
+        .unwrap();
+        let e = check_write_fields(llm, missing, None).unwrap_err();
+        assert_eq!(e[0].code, "token_required", "{e:?}");
+
+        let dotted = parse_write_body(
+            llm,
+            &json!({"provider": "a", "api_format": "openai_chat", "destination_url": "https://93.184.216.34", "model": "m", "token": "t", "settings": {"x": 1}}),
+        )
+        .unwrap();
+        let e = check_write_fields(llm, dotted, None).unwrap_err();
+        assert_eq!(e[0].code, "unknown_setting", "{e:?}");
+
+        let conflict = parse_write_body(
+            llm,
+            &json!({"provider": "a", "api_format": "openai_chat", "destination_url": "https://93.184.216.34", "model": "m", "token": "t", "clear_token": true}),
+        )
+        .unwrap();
+        let e = check_write_fields(llm, conflict, None).unwrap_err();
+        assert_eq!(e[0].code, "clear_token_conflict", "{e:?}");
+    }
+
+    #[test]
+    fn decision_model_defaults_its_model_for_systemone() {
+        let decision = spec("decision_model").unwrap();
+        let parsed = parse_write_body(
+            decision,
+            &json!({"provider": "acme", "api_format": "systemone_jev", "destination_url": "https://93.184.216.34", "token": "t"}),
+        )
+        .unwrap();
+        let checked = check_write_fields(decision, parsed, None).unwrap();
+        assert_eq!(checked.model.as_deref(), Some("jev-latest"));
+    }
+}

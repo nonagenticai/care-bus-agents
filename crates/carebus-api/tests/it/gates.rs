@@ -114,28 +114,29 @@ async fn bind_laya(e: &crate::common::TestEnv, url: &str) {
     bind_laya_with(e, url, Some(LAYA_TOKEN)).await;
 }
 
-/// [`bind_laya`] with `token` sealed, or no stored token at all (`None`: the tenant's platform laya licence).
+/// [`bind_laya`] writing the tenant's `decision_model` service row (legacy sealed token when given).
 async fn bind_laya_with(e: &crate::common::TestEnv, url: &str, token: Option<&str>) {
     let id = uuid::Uuid::new_v4();
-    let enc = token.map(|t| {
-        carebus_api::routes::llm_providers::seal_token(&crate::common::source_key(), id, t)
-    });
+    let enc = token
+        .map(|t| carebus_api::provider_secret::seal_token(&crate::common::source_key(), id, t));
     sqlx::query(
-        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, secret_enc, updated_by)
-         VALUES ($1::uuid, $2, 'Laya stub', 'laya', $3, $4, 'test')",
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_enc, secret_id, version, updated_by)
+         VALUES ($1::uuid, 'decision_model', $2, 'laya', 'systemone_jev', 'jev-latest', '{}'::jsonb,
+                 $3, $4, 1, 'test')
+         ON CONFLICT (tenant_id, service) DO UPDATE
+            SET destination_url = EXCLUDED.destination_url,
+                api_format = EXCLUDED.api_format,
+                model = EXCLUDED.model,
+                secret_enc = EXCLUDED.secret_enc,
+                secret_sealed = NULL, secret_fpr = NULL, secret_updated_at = NULL,
+                secret_id = EXCLUDED.secret_id,
+                version = tenant_service_endpoint.version + 1",
     )
     .bind(crate::common::BOOT_TENANT)
-    .bind(id)
     .bind(url)
     .bind(enc)
-    .execute(crate::common::pool(e))
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
-         VALUES ($1::uuid, 'gates', $2, 'jev-latest', 'test')",
-    )
-    .bind(crate::common::BOOT_TENANT)
     .bind(id)
     .execute(crate::common::pool(e))
     .await
@@ -145,7 +146,7 @@ async fn bind_laya_with(e: &crate::common::TestEnv, url: &str, token: Option<&st
 /// A test env whose laya calls may reach the loopback stub (the test-only `source_fetch_allow_loopback`): every
 /// laya call resolves, checks and pins its host (crate::netguard).
 async fn env(test: &str) -> crate::common::TestEnv {
-    crate::common::env_with(test, |c| c.source_fetch_allow_loopback = true).await
+    crate::common::env_with_rules(test, |c| c.source_fetch_allow_loopback = true).await
 }
 
 /// The playground evaluation, as a tenant_admin (it spends a laya call on the tenant's token).
@@ -751,12 +752,11 @@ async fn a_failed_call_fails_closed_to_a_handoff_or_open_to_a_pass() {
 }
 
 #[tokio::test]
-async fn unbound_gates_are_skipped_and_logged() {
+async fn unbound_gates_are_unconfigured() {
     let e = env("gates-skip").await;
     let (s, r) = evaluate(&e, json!({"point": "request", "state": "hello"})).await;
-    assert_eq!(s, StatusCode::OK);
-    assert_eq!(r["outcome"], "skipped");
-    assert_eq!(r["action"], Value::Null);
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{r}");
+    assert_eq!(r["error"]["code"], "unconfigured");
     let (_, g) = crate::common::send(
         &e.app,
         crate::common::get(&crate::common::j("/gates"), Some(&user())),
@@ -769,14 +769,14 @@ async fn unbound_gates_are_skipped_and_logged() {
         crate::common::get(&crate::common::j("/gates/verdicts"), Some(&user())),
     )
     .await;
-    assert_eq!(v["items"][0]["outcome"], "skipped");
-    assert_eq!(v["items"][0]["point"], "request");
+    assert_eq!(v["items"], json!([]));
 }
 
 #[tokio::test]
 async fn the_request_gate_stops_publishing_and_replies_with_the_message() {
     let e =
-        crate::common::env_demo_with("gates-turn", |c| c.source_fetch_allow_loopback = true).await;
+        crate::common::env_demo_with_rules("gates-turn", |c| c.source_fetch_allow_loopback = true)
+            .await;
     let laya = laya_stub().await;
     bind_laya(&e, &laya.url).await;
     let t = user();
@@ -1243,242 +1243,4 @@ async fn contract_fixtures_for_the_gates_page() {
     assert_eq!(v["items"].as_array().unwrap().len(), 1);
     assert_eq!(v["items"][0]["fired_keys"], json!(["emergency", "topic"]));
     crate::common::fixture("gates/verdicts", &v);
-}
-
-/// The licences bundle minter (Keycloak SA token + `bundle-token`) and a platform laya that accepts only the tenant's
-/// latest minted laya licence, on one port. `refuse_next` laya calls answer 401 whatever the token.
-#[derive(Default)]
-struct Platform {
-    /// (tenant, app, bundle) of every mint
-    mints: Vec<(String, String, Option<String>)>,
-    /// tenant -> licences status to refuse its mint with
-    refuse_mint: std::collections::HashMap<String, u16>,
-    /// Authorization header of every laya call
-    laya_auth: Vec<String>,
-    refuse_next: usize,
-}
-
-type Plat = Arc<Mutex<Platform>>;
-
-async fn platform() -> (String, Plat) {
-    use axum::extract::{Path, Query, State};
-    use std::collections::HashMap;
-    let m: Plat = Arc::new(Mutex::new(Platform::default()));
-    let router = Router::new()
-        .route(
-            "/token",
-            post(|| async { axum::Json(json!({"access_token": "minter-sa", "expires_in": 300})) }),
-        )
-        .route(
-            "/lic/internal/tenants/{tenant}/bundle-token",
-            post(
-                |State(m): State<Plat>,
-                 Path(tenant): Path<String>,
-                 Query(q): Query<HashMap<String, String>>| async move {
-                    let app = q.get("app").cloned().unwrap_or_default();
-                    let mut g = m.lock().unwrap();
-                    if let Some(code) = g.refuse_mint.get(&tenant).copied() {
-                        return (
-                            StatusCode::from_u16(code).unwrap(),
-                            axum::Json(json!({"detail": {"error": "app_not_in_bundle"}})),
-                        )
-                            .into_response();
-                    }
-                    g.mints.push((tenant.clone(), app.clone(), q.get("bundle").cloned()));
-                    let n = g.mints.len();
-                    let expires = chrono::Utc::now() + chrono::Duration::minutes(15);
-                    (
-                        StatusCode::CREATED,
-                        axum::Json(json!({
-                            "token": format!("tok:{tenant}:{app}:{n}"),
-                            "expires_at": expires.to_rfc3339(),
-                            "tenant_id": tenant, "bundle": "care-bus", "app": app,
-                            "license_id": "lic-laya", "token_id": format!("t-{n}"),
-                        })),
-                    )
-                        .into_response()
-                },
-            ),
-        )
-        .route(
-            "/laya/v1/systemone",
-            post(
-                |State(m): State<Plat>, h: HeaderMap, axum::Json(body): axum::Json<Value>| async move {
-                    let auth = h
-                        .get("authorization")
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or("")
-                        .to_string();
-                    let mut g = m.lock().unwrap();
-                    g.laya_auth.push(auth.clone());
-                    let latest = g
-                        .mints
-                        .iter()
-                        .rposition(|(_, app, _)| app == "laya")
-                        .map(|i| {
-                            let (t, a, _) = &g.mints[i];
-                            format!("Bearer tok:{t}:{a}:{}", i + 1)
-                        });
-                    if g.refuse_next > 0 || latest.as_deref() != Some(auth.as_str()) {
-                        g.refuse_next = g.refuse_next.saturating_sub(1);
-                        return StatusCode::UNAUTHORIZED.into_response();
-                    }
-                    let all = answers();
-                    let asked: serde_json::Map<String, Value> = body["questions"]
-                        .as_object()
-                        .unwrap()
-                        .keys()
-                        .filter_map(|k| all.get(k).map(|a| (k.clone(), a.clone())))
-                        .collect();
-                    axum::Json(json!({"model": body["model"], "answers": asked})).into_response()
-                },
-            ),
-        )
-        .with_state(m.clone());
-    (crate::common::fakes::serve(router).await, m)
-}
-
-/// A failed laya call, under whichever fail policy the asked questions have.
-fn failed(r: &Value) -> bool {
-    matches!(r["outcome"].as_str(), Some("failed_closed" | "failed_open"))
-}
-
-/// [`env`] with the licences bundle minter on, pointed at [`platform`].
-async fn env_minting(test: &str, base: &str) -> crate::common::TestEnv {
-    let base = base.to_string();
-    crate::common::env_with(test, move |c| {
-        c.source_fetch_allow_loopback = true;
-        c.strata_bundle = Some(carebus_api::strata_tokens::BundleTokenConfig {
-            url: format!("{base}/lic"),
-            creds: carebus_api::signup::config::ClientCredentials {
-                token_url: format!("{base}/token"),
-                client_id: "care-bus-bundle-minter".into(),
-                client_secret: "minter-secret".into(),
-            },
-            ttl_minutes: 15,
-        });
-    })
-    .await
-}
-
-#[tokio::test]
-async fn a_binding_without_a_token_asks_laya_with_the_tenants_platform_licence() {
-    let (base, m) = platform().await;
-    let e = env_minting("gates-laya-minted", &base).await;
-    bind_laya_with(&e, &format!("{base}/laya"), None).await;
-    for _ in 0..2 {
-        let (s, r) = evaluate(
-            &e,
-            json!({"point": "request", "state": "My charger is smoking!"}),
-        )
-        .await;
-        assert_eq!(s, StatusCode::OK, "{r}");
-        assert_eq!(r["outcome"], "fired", "{r}");
-        assert!(!r.to_string().contains("tok:"), "{r}");
-    }
-    let g = m.lock().unwrap();
-    // minted once on the care-bus bundle for the tenant's own laya licence, then reused from the cache
-    assert_eq!(
-        g.mints,
-        vec![(
-            crate::common::BOOT_TENANT.to_string(),
-            "laya".to_string(),
-            Some("care-bus".to_string())
-        )]
-    );
-    // two evaluations of two laya calls each (0027: the customer's words and the request text)
-    assert_eq!(
-        g.laya_auth,
-        vec![format!("Bearer tok:{}:laya:1", crate::common::BOOT_TENANT); 4]
-    );
-}
-
-#[tokio::test]
-async fn a_refused_minted_licence_is_minted_again_and_asked_once_more() {
-    let (base, m) = platform().await;
-    let e = env_minting("gates-laya-401", &base).await;
-    bind_laya_with(&e, &format!("{base}/laya"), None).await;
-    m.lock().unwrap().refuse_next = 1;
-    let (_, r) = evaluate(
-        &e,
-        json!({"point": "request", "state": "My charger is smoking!"}),
-    )
-    .await;
-    assert_eq!(r["outcome"], "fired", "{r}");
-    {
-        let g = m.lock().unwrap();
-        assert_eq!(
-            g.mints.len(),
-            2,
-            "the refused token is forgotten and re-minted"
-        );
-        // the evaluation's two calls (0027) both go out with the first licence, and both again with the second
-        assert_eq!(
-            g.laya_auth,
-            vec![
-                format!("Bearer tok:{}:laya:1", crate::common::BOOT_TENANT),
-                format!("Bearer tok:{}:laya:1", crate::common::BOOT_TENANT),
-                format!("Bearer tok:{}:laya:2", crate::common::BOOT_TENANT),
-                format!("Bearer tok:{}:laya:2", crate::common::BOOT_TENANT),
-            ]
-        );
-    }
-    // once only: a second 401 is a failed call under the fail policy (both calls refused, twice)
-    m.lock().unwrap().refuse_next = 4;
-    let (_, r) = evaluate(
-        &e,
-        json!({"point": "request", "state": "My charger is smoking!"}),
-    )
-    .await;
-    assert!(failed(&r), "{r}");
-    assert_eq!(r["error"], "laya answered HTTP 401");
-    let g = m.lock().unwrap();
-    assert_eq!(g.mints.len(), 3);
-    assert_eq!(g.laya_auth.len(), 8);
-}
-
-#[tokio::test]
-async fn a_stored_token_wins_over_the_platform_licence() {
-    let (base, m) = platform().await;
-    let e = env_minting("gates-laya-stored", &base).await;
-    bind_laya_with(&e, &format!("{base}/laya"), Some(LAYA_TOKEN)).await;
-    let (_, r) = evaluate(
-        &e,
-        json!({"point": "request", "state": "My charger is smoking!"}),
-    )
-    .await;
-    // the platform laya refuses a BYO token; a stored-token 401 is never retried with a minted one
-    assert!(failed(&r), "{r}");
-    assert_eq!(r["error"], "laya answered HTTP 401");
-    let g = m.lock().unwrap();
-    assert!(g.mints.is_empty(), "nothing minted for a BYO binding");
-    assert_eq!(g.laya_auth, vec![format!("Bearer {LAYA_TOKEN}"); 2]);
-}
-
-#[tokio::test]
-async fn a_tenant_without_a_laya_licence_fails_under_the_fail_policy() {
-    let (base, m) = platform().await;
-    let e = env_minting("gates-laya-unlicensed", &base).await;
-    bind_laya_with(&e, &format!("{base}/laya"), None).await;
-    m.lock()
-        .unwrap()
-        .refuse_mint
-        .insert(crate::common::BOOT_TENANT.to_string(), 404);
-    let (_, r) = evaluate(
-        &e,
-        json!({"point": "request", "state": "My charger is smoking!"}),
-    )
-    .await;
-    assert!(failed(&r), "{r}");
-    assert!(
-        r["error"]
-            .as_str()
-            .unwrap()
-            .starts_with("laya_not_licensed_for_tenant"),
-        "{r}"
-    );
-    assert!(
-        m.lock().unwrap().laya_auth.is_empty(),
-        "laya is never called"
-    );
 }

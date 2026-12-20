@@ -145,6 +145,26 @@ pub struct StrataCred {
 }
 
 impl StrataCred {
+    /// Credentials for a tenant-owned `strata_rag` / `strata_ingest` override row: the tenant's
+    /// stored token wins over the deployment's static/minted credential (contract v1 BYO rule).
+    pub fn tenant_override(
+        token: String,
+        tenant: Uuid,
+        app: StrataApp,
+        service_actor: Option<Uuid>,
+    ) -> Self {
+        let (app_id, actor) = match app {
+            StrataApp::Rag => (Some(carebus::identity::APP_ID), service_actor),
+            StrataApp::Ingest => (None, None),
+        };
+        Self {
+            token: Some(token),
+            tenant,
+            app: app_id,
+            actor,
+        }
+    }
+
     pub fn auth(&self) -> Auth<'_> {
         Auth {
             token: self.token.as_deref(),

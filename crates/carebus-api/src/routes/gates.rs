@@ -427,9 +427,7 @@ async fn list(JobMember(ctx): JobMember, State(s): State<AppState>) -> ApiResult
     .fetch_all(&mut *tx)
     .await?;
     let binding: Option<(Option<String>,)> = sqlx::query_as(
-        "SELECT u.model FROM llm_provider_uses u
-           JOIN llm_providers p ON p.tenant_id = u.tenant_id AND p.id = u.provider_id
-          WHERE u.\"use\" = 'gates' AND p.kind = 'laya'",
+        "SELECT model FROM tenant_service_endpoint WHERE service = 'decision_model'",
     )
     .fetch_optional(&mut *tx)
     .await?;

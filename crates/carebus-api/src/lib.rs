@@ -26,6 +26,7 @@ pub mod research;
 pub mod routes;
 pub mod runs;
 pub mod secrets;
+pub mod services;
 pub mod signup;
 pub mod sources;
 pub mod state;

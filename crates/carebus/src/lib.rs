@@ -31,7 +31,6 @@ pub mod mcp_tasks;
 pub mod messages;
 pub mod orchestrator;
 pub mod procedures;
-pub mod provider_db;
 pub mod provider_keyring;
 pub mod provider_secret;
 pub mod scope;

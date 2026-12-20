@@ -18,16 +18,15 @@ pub mod knowledge;
 pub mod knowledge_eval;
 pub mod knowledge_stores;
 pub mod legal_matters;
-pub mod llm_providers;
 pub mod mcp_credentials;
 pub mod mcp_tasks;
 pub mod ontology;
 pub mod overview;
 pub mod procedures;
-pub mod providers;
 pub mod refinements;
 pub mod releases;
 pub mod research;
+pub mod services;
 pub mod settings;
 pub mod signups;
 pub mod sources;
@@ -56,9 +55,8 @@ pub fn all() -> Router<AppState> {
         .merge(ingest::routes())
         .merge(knowledge::routes())
         .merge(knowledge_eval::routes())
-        .merge(llm_providers::routes())
+        .merge(services::routes())
         .merge(tenant_settings::routes())
-        .merge(providers::routes())
         .merge(tenancy::routes())
         .merge(telegram::routes())
         .merge(signups::routes())

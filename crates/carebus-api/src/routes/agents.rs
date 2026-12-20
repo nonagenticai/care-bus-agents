@@ -32,8 +32,9 @@ pub struct AgentView {
     pub model_routes: Vec<String>,
 }
 
-/// LLM uses each agent's work calls (`llm_provider_uses`); only uses the tenant has bound to a provider are
-/// reported. The interaction front's turn runs in carebus-api: `qualify` and the request `gates`.
+/// LLM uses each agent's work calls, mapped to canonical tenant service keys
+/// (`qualify` -> `llm_small`, `gates` -> `decision_model`); only uses with a service row are reported.
+/// The interaction front's turn runs in carebus-api: `qualify` and the request `gates`.
 fn catalogue() -> Vec<(AgentView, &'static [&'static str])> {
     let mk = |id: String,
               name: String,
@@ -107,10 +108,21 @@ fn status(a: &AgentView) -> &'static str {
     }
 }
 
+/// A legacy LLM use name mapped to its canonical tenant service key (contract v1 tier mappings).
+fn service_key_for_use(use_name: &str) -> Option<&'static str> {
+    match use_name {
+        "qualify" => Some("llm_small"),
+        "gates" => Some("decision_model"),
+        "research" => Some("llm_medium"),
+        "research_write" => Some("llm_large"),
+        _ => None,
+    }
+}
+
 async fn collect(s: &AppState, ctx: &JobCtx) -> ApiResult<Vec<AgentView>> {
     let configured: Vec<String> = {
         let mut tx = ctx.begin(&s.db).await?;
-        sqlx::query_scalar("SELECT \"use\" FROM llm_provider_uses WHERE provider_id IS NOT NULL")
+        sqlx::query_scalar("SELECT service FROM tenant_service_endpoint")
             .fetch_all(&mut *tx)
             .await?
     };
@@ -134,7 +146,10 @@ async fn collect(s: &AppState, ctx: &JobCtx) -> ApiResult<Vec<AgentView>> {
             a.status = status(&a);
             a.model_routes = uses
                 .iter()
-                .filter(|u| configured.iter().any(|c| c == *u))
+                .filter(|u| {
+                    service_key_for_use(u)
+                        .is_some_and(|service| configured.iter().any(|c| c == service))
+                })
                 .map(|u| (*u).to_string())
                 .collect();
             a
