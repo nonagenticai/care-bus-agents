@@ -1339,6 +1339,40 @@ async fn a_run_keeps_the_language_it_was_created_with() {
     assert_eq!(recorded.as_deref(), Some("pl"));
 }
 
+/// A store walled (migration 0026) after a run was filed stops the run at its next claim, before any model call:
+/// a store of another matter, a store above one (through the strata tree), or its own matter's store once the run's
+/// creator is no longer a member. A member's run under the matter goes on; an unreadable tree never lets a run go on.
+const W_ROUTER: &str = "7f1c9a2e-0000-4000-8000-0000000000b0";
+const W_LEAF: &str = "7f1c9a2e-0000-4000-8000-0000000000b1";
+const W_OPEN: &str = "7f1c9a2e-0000-4000-8000-0000000000b2";
+
+/// A queued run of `creator`, filed under `matter` (or none), naming `stores`.
+async fn insert_store_run(d: &Db, matter: Option<Uuid>, stores: &[&str], creator: &str) -> Uuid {
+    let id = Uuid::new_v4();
+    let stores: Vec<String> = stores.iter().map(|s| s.to_string()).collect();
+    sqlx::query(
+        "INSERT INTO research_runs (tenant_id, job_id, id, profile, question, budget, created_by, matter_id, store_ids)
+         VALUES ($1, $2, $3, 'legal', 'Co wynika z akt?', '{}', $4, $5, $6)",
+    )
+    .bind(d.tenant)
+    .bind(d.job)
+    .bind(id)
+    .bind(creator)
+    .bind(matter)
+    .bind(&stores)
+    .execute(&d.owner)
+    .await
+    .unwrap();
+    id
+}
+
+/// Claims the one queued run and processes it.
+async fn claim_and_process(r: &Runner<Script, Fakes, Fakes>) -> anyhow::Result<Outcome> {
+    let s = r.claim_once().await.unwrap().expect("a claimable run");
+    let (_tx, rx) = watch::channel(false);
+    r.process(s, &rx).await
+}
+
 #[tokio::test]
 async fn a_store_walled_after_the_run_was_filed_stops_it_at_the_next_claim() {
     let d = db("research_walls").await;

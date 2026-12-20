@@ -471,8 +471,6 @@ async fn probe_states_are_typed_and_draft_values_are_never_echoed_or_stored() {
     assert_eq!(b["source"], "unconfigured");
 
     // A loopback stub with the test-only allowance exercises the HTTP outcome mapping.
-    #[derive(Clone)]
-    struct ProbeSeen(Arc<Mutex<Vec<String>>>);
     let seen: Arc<Mutex<Vec<String>>> = Arc::default();
     let s2 = seen.clone();
     let ok = Router::new().route(

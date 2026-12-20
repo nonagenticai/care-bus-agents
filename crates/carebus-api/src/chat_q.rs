@@ -190,6 +190,23 @@ pub enum AnyQualifier {
     ),
 }
 
+impl std::fmt::Debug for AnyQualifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            AnyQualifier::Rules(_) => "Rules",
+            AnyQualifier::Provider(_) => "Provider",
+            AnyQualifier::Slow(_) => "Slow",
+            AnyQualifier::Failing => "Failing",
+            AnyQualifier::Then(_) => "Then",
+            AnyQualifier::Record(..) => "Record",
+            AnyQualifier::RecordPreamble(_) => "RecordPreamble",
+            AnyQualifier::Metered(_) => "Metered",
+            AnyQualifier::FailAfter(..) => "FailAfter",
+        };
+        f.debug_tuple(name).finish()
+    }
+}
+
 impl Qualifier for AnyQualifier {
     async fn extract(
         &self,
