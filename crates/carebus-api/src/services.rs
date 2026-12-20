@@ -150,17 +150,44 @@ pub fn default_format(spec: &ServiceSpec) -> Option<String> {
         .or_else(|| (spec.formats.len() == 1).then(|| spec.formats[0].clone()))
 }
 
+/// Join a provider base URL with a format path without repeating a version/API prefix the
+/// tenant already included.
+pub fn join_endpoint(base: &str, path: &str) -> String {
+    let base = base.trim_end_matches('/');
+    let normalized = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    };
+    let first = normalized
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("");
+    if !first.is_empty() && base.ends_with(&format!("/{first}")) {
+        let prefix = format!("/{first}");
+        format!("{base}{}", normalized.strip_prefix(&prefix).unwrap_or(""))
+    } else {
+        format!("{base}{normalized}")
+    }
+}
+
 /// The OpenAI-compatible base URL a chat-completions client (which appends `/chat/completions`)
 /// must use so the full URL equals `destination_url` + the format's contract path.
 pub fn chat_base_for_format(dest: &str, api_format: &str) -> Result<String, String> {
-    let base = dest.trim_end_matches('/');
-    match api_format {
-        "openai_chat" => Ok(format!("{base}/v1")),
-        "inference_router" => Ok(format!("{base}/api")),
-        other => Err(format!(
-            "api_format {other} is not an OpenAI-compatible chat format"
-        )),
-    }
+    let path = match api_format {
+        "openai_chat" => "/v1/chat/completions",
+        "inference_router" => "/api/chat/completions",
+        other => {
+            return Err(format!(
+                "api_format {other} is not an OpenAI-compatible chat format"
+            ));
+        }
+    };
+    join_endpoint(dest, path)
+        .strip_suffix("/chat/completions")
+        .map(str::to_owned)
+        .ok_or_else(|| "the chat base URL lost its chat-completions suffix".to_string())
 }
 
 /// Full request URL: `destination_url` plus the format's request path (with `{model}` substituted).
@@ -171,7 +198,7 @@ pub fn format_request_url(dest: &str, api_format: &str, model: Option<&str>) -> 
         Some(m) => path.replace("{model}", m),
         None => path.replace("{model}", ""),
     };
-    Some(format!("{}{path}", dest.trim_end_matches('/')))
+    Some(join_endpoint(dest, &path))
 }
 
 /// The probe path for a service/format from the catalogue (`path_by_format`, then the format definition).
@@ -1293,7 +1320,7 @@ pub async fn test(
             "no probe path is defined for this format",
         )]));
     };
-    let probe_url = format!("{}{}", dest.trim_end_matches('/'), path);
+    let probe_url = join_endpoint(dest, &path);
 
     let started = Instant::now();
     let (url, builder) =
@@ -1692,6 +1719,22 @@ async fn sync_slot_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn join_endpoint_does_not_repeat_a_version_prefix() {
+        assert_eq!(
+            join_endpoint("https://provider.example/v1", "/v1/chat/completions"),
+            "https://provider.example/v1/chat/completions"
+        );
+        assert_eq!(
+            chat_base_for_format("https://provider.example/v1", "openai_chat").unwrap(),
+            "https://provider.example/v1"
+        );
+        assert_eq!(
+            chat_base_for_format("https://provider.example", "inference_router").unwrap(),
+            "https://provider.example/api"
+        );
+    }
 
     #[test]
     fn the_catalogue_lists_every_canonical_service_in_order() {
