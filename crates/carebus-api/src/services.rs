@@ -1320,7 +1320,7 @@ pub async fn test(
             "no probe path is defined for this format",
         )]));
     };
-    let probe_url = join_endpoint(dest, path.as_str());
+    let probe_url = join_endpoint(&dest, &path);
 
     let started = Instant::now();
     let (url, builder) =
