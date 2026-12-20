@@ -39,6 +39,12 @@ pub struct Extraction {
     pub slots: Slots,
 }
 
+/// The JSON schema of [`Extraction`] as sent to a model's `submit` function (the contract chat formats and
+/// the rig extractor both use the same documented shape).
+pub fn extraction_schema() -> Value {
+    serde_json::to_value(schemars::schema_for!(Extraction)).unwrap_or(Value::Null)
+}
+
 /// The bootstrap job's request types: the keyword rules, questions and reply templates below know these. Any
 /// other request type of the job (a context space added in a release) gets the generic behaviour.
 pub const BUILT_IN: [&str; 5] = [
@@ -175,7 +181,7 @@ fn budgeted_records(start: &StartData, max: usize) -> serde_json::Value {
 /// The JSON one qualification turn sends: the message, the draft so far, the conversation's records,
 /// the job's request types and the job's own preamble (`null` when the job has none). With a
 /// [`PromptBudget`], the outlier fields are capped; without one the prompt is unchanged.
-fn extraction_prompt(
+pub fn extraction_prompt(
     text: &str,
     draft: Option<&Draft>,
     start: &StartData,
@@ -529,17 +535,13 @@ fn echo_awaited(draft: &mut Draft, text: &str) {
     draft.slots.set(field, value);
 }
 
-const PREAMBLE: &str = "You are the intake step of a customer-care desk. From the customer's latest \
+pub const PREAMBLE: &str = "You are the intake step of a customer-care desk. From the customer's latest \
 message, the draft request so far and the customer's recent records, extract the request type (one of \
 `request_types`) and any of its `fields` the message provides, each under its field name. Use order ids \
 from the recent records when the customer names the item. Never invent a value: leave a field out when \
 the message and records do not give it. When `job_preamble` is present, follow it as this job's own \
 instructions.";
 
-/// Default OpenAI-compatible endpoint: the vLLM gateway serving `local-llm`.
-pub const DEFAULT_LLM_BASE_URL: &str = "https://api.nonagentic.ai/vllm/v1";
-/// Default model id on that endpoint (Qwen3.8-27B, a thinking model).
-pub const DEFAULT_MODEL: &str = "local-llm";
 pub const LLM_TIMEOUT_SECS: u64 = 60;
 /// Extractor retries after the first attempt.
 pub const LLM_RETRIES: u64 = 2;
@@ -550,6 +552,8 @@ pub const LLM_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(LLM_
 /// extractor discards `finish_reason`, so a reply cut at the cap surfaces only as a parse failure
 /// after its two retries; the extra headroom is a ceiling (the model still stops at EOS), not a spend.
 const MAX_TOKENS: u64 = 6144;
+/// The extraction turn's output-token ceiling, shared by the rig and contract-format qualifiers.
+pub const QUALIFIER_MAX_TOKENS: u64 = MAX_TOKENS;
 
 /// What one model-backed extraction spent, all retries included (W3 plan 15: the API writes it to its usage ledger).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -653,14 +657,27 @@ pub struct RigQualifier {
 }
 
 impl RigQualifier {
-    /// Reads `VLLM_LICENSE_TOKEN` (required), `CAREBUS_LLM_BASE_URL`, `CAREBUS_MODEL` and `SERVICE_ACTOR_ID`
-    /// (optional; malformed is an error).
+    /// Deployment-only standalone path: reads `VLLM_LICENSE_TOKEN`, `CAREBUS_LLM_BASE_URL`, `CAREBUS_MODEL` (all
+    /// three required, no default endpoint or model) and `SERVICE_ACTOR_ID` (optional; malformed is an error).
+    /// API tenants never use this: carebus-api resolves the tenant's `llm_small` row through the contract adapter.
     pub fn from_env() -> Result<Self> {
-        let token = std::env::var("VLLM_LICENSE_TOKEN").context("VLLM_LICENSE_TOKEN not set")?;
-        let base_url =
-            std::env::var("CAREBUS_LLM_BASE_URL").unwrap_or_else(|_| DEFAULT_LLM_BASE_URL.into());
-        let model_id = std::env::var("CAREBUS_MODEL").unwrap_or_else(|_| DEFAULT_MODEL.into());
-        let service_actor = crate::identity::service_actor_from_env()?;
+        Self::from_vars(|k| std::env::var(k).ok())
+    }
+
+    /// [`Self::from_env`] over any lookup, so tests never touch the process environment. An unset or blank
+    /// endpoint or model is an error naming the variable: no platform model fallback.
+    pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let required = |k: &str| -> Result<String> {
+            get(k)
+                .filter(|v| !v.trim().is_empty())
+                .with_context(|| format!("{k} is not set"))
+        };
+        let token = required("VLLM_LICENSE_TOKEN")?;
+        let base_url = required("CAREBUS_LLM_BASE_URL")?;
+        let model_id = required("CAREBUS_MODEL")?;
+        let service_actor = crate::identity::parse_service_actor(
+            get(crate::identity::SERVICE_ACTOR_ENV).as_deref(),
+        )?;
         Self::with_service_actor(token, base_url, model_id, service_actor)
     }
 
@@ -1660,6 +1677,27 @@ mod tests {
             orders,
             payments,
         }
+    }
+
+    #[test]
+    fn rig_qualifier_requires_explicit_endpoint_and_model_without_defaults() {
+        let check = |token: Option<&str>, base: Option<&str>, model: Option<&str>| {
+            let get = |k: &str| match k {
+                "VLLM_LICENSE_TOKEN" => token.map(str::to_string),
+                "CAREBUS_LLM_BASE_URL" => base.map(str::to_string),
+                "CAREBUS_MODEL" => model.map(str::to_string),
+                _ => None,
+            };
+            RigQualifier::from_vars(get).err().map(|e| e.to_string())
+        };
+        let err = check(Some("tok"), None, Some("m")).expect("base is required");
+        assert!(err.contains("CAREBUS_LLM_BASE_URL"), "{err}");
+        let err = check(Some("tok"), Some("https://api.example"), None).expect("model is required");
+        assert!(err.contains("CAREBUS_MODEL"), "{err}");
+        let err = check(None, Some("https://api.example"), Some("m")).expect("token is required");
+        assert!(err.contains("VLLM_LICENSE_TOKEN"), "{err}");
+        let err = check(Some("tok"), Some("  "), Some("m")).expect("blank base is unset");
+        assert!(err.contains("CAREBUS_LLM_BASE_URL"), "{err}");
     }
 
     #[tokio::test]

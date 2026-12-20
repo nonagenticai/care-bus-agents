@@ -6,7 +6,7 @@
 //! there is no platform model fallback and no environment default for a model service.
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
@@ -17,11 +17,13 @@ use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::audit;
+use crate::crypto::SourceKey;
 use crate::error::{ApiError, ApiResult};
 use crate::netguard;
+use crate::provider_keyring::Keyring;
 use crate::provider_secret::{self, Secrets};
 use crate::state::AppState;
-use crate::strata_tokens::{StrataApp, StrataCred};
+use crate::strata_tokens::{StrataApp, StrataCred, StrataTokens};
 use crate::tenancy::{TenantCtx, begin_scoped};
 
 pub const CATALOGUE_JSON: &str =
@@ -1415,11 +1417,126 @@ pub async fn strata_target(
     tenant: Uuid,
     app: StrataApp,
 ) -> ApiResult<Option<(String, StrataCred)>> {
-    let (service, cfg_url) = match app {
-        StrataApp::Rag => ("strata_rag", st.cfg.strata_rag_url.clone()),
-        StrataApp::Ingest => ("strata_ingest", st.cfg.strata_ingest_url.clone()),
+    let (service, cfg_url, static_token) = match app {
+        StrataApp::Rag => (
+            "strata_rag",
+            st.cfg.strata_rag_url.clone(),
+            st.cfg.strata_rag_token.as_deref(),
+        ),
+        StrataApp::Ingest => (
+            "strata_ingest",
+            st.cfg.strata_ingest_url.clone(),
+            st.cfg.strata_ingest_token.as_deref(),
+        ),
     };
-    let reg = load_registration(st, tenant, service).await?;
+    resolve_strata_target(
+        &st.db,
+        st.cfg.secrets(),
+        st.strata_tokens.as_ref(),
+        tenant,
+        app,
+        service,
+        cfg_url,
+        static_token,
+        st.cfg.strata_tenant,
+        st.cfg.service_actor,
+    )
+    .await
+}
+
+/// Deployment-standard strata dependency defaults plus tenant-override resolution, for callers without an
+/// `AppState` (the researcher binary): the same `tenant_service_endpoint` override row, else the deployment URL
+/// with [`StrataTokens::cred_for`]'s static-pinned or minted token.
+#[derive(Clone)]
+pub struct StrataTargetConfig {
+    pub db: PgPool,
+    pub source_key: Option<SourceKey>,
+    pub provider_keyring: Option<Keyring>,
+    pub tokens: Arc<StrataTokens>,
+    pub strata_rag_url: Option<String>,
+    pub strata_rag_token: Option<String>,
+    pub strata_ingest_url: Option<String>,
+    pub strata_ingest_token: Option<String>,
+    pub strata_tenant: Option<Uuid>,
+    pub service_actor: Option<Uuid>,
+}
+
+impl StrataTargetConfig {
+    /// The resolved strata URL and the tenant override token (when the tenant row carries one): the caller
+    /// decides how to obtain the standard dependency token (for example the researcher's MCP credentials).
+    pub async fn resolve_base(
+        &self,
+        tenant: Uuid,
+        app: StrataApp,
+    ) -> ApiResult<Option<(String, Option<String>)>> {
+        let (service, cfg_url) = match app {
+            StrataApp::Rag => ("strata_rag", self.strata_rag_url.clone()),
+            StrataApp::Ingest => ("strata_ingest", self.strata_ingest_url.clone()),
+        };
+        let secrets = Secrets {
+            source_key: self.source_key.as_ref(),
+            keyring: self.provider_keyring.as_ref(),
+        };
+        let reg = load_registration_with(&self.db, tenant, service, secrets).await?;
+        let base = reg
+            .as_ref()
+            .and_then(|r| r.destination_url.clone())
+            .or(cfg_url);
+        let Some(base) = base else {
+            return Ok(None);
+        };
+        let token = reg.as_ref().and_then(|r| r.token.clone());
+        Ok(Some((base, token)))
+    }
+
+    /// The deployment standard-dependency credential (minted per tenant when bundle tokens are on, else the static
+    /// token pinned to `strata_tenant`).
+    pub async fn standard_cred(&self, tenant: Uuid, app: StrataApp) -> ApiResult<StrataCred> {
+        let static_token = match app {
+            StrataApp::Rag => self.strata_rag_token.as_deref(),
+            StrataApp::Ingest => self.strata_ingest_token.as_deref(),
+        };
+        self.tokens
+            .cred_for(
+                app,
+                tenant,
+                static_token,
+                self.strata_tenant,
+                self.service_actor,
+            )
+            .await
+    }
+
+    pub async fn target(
+        &self,
+        tenant: Uuid,
+        app: StrataApp,
+    ) -> ApiResult<Option<(String, StrataCred)>> {
+        let Some((base, token)) = self.resolve_base(tenant, app).await? else {
+            return Ok(None);
+        };
+        let cred = match token {
+            Some(t) => StrataCred::tenant_override(t, tenant, app, self.service_actor),
+            None => self.standard_cred(tenant, app).await?,
+        };
+        Ok(Some((base, cred)))
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_strata_target(
+    db: &PgPool,
+    secrets: Secrets<'_>,
+    tokens: &StrataTokens,
+    tenant: Uuid,
+    app: StrataApp,
+    service: &str,
+    cfg_url: Option<String>,
+    static_token: Option<&str>,
+    strata_tenant: Option<Uuid>,
+    service_actor: Option<Uuid>,
+) -> ApiResult<Option<(String, StrataCred)>> {
+    let reg = load_registration_with(db, tenant, service, secrets).await?;
     let base = reg
         .as_ref()
         .and_then(|r| r.destination_url.clone())
@@ -1428,8 +1545,12 @@ pub async fn strata_target(
         return Ok(None);
     };
     let cred = match reg.as_ref().and_then(|r| r.token.clone()) {
-        Some(t) => StrataCred::tenant_override(t, tenant, app, st.cfg.service_actor),
-        None => st.strata_tokens.cred(&st.cfg, app, tenant).await?,
+        Some(t) => StrataCred::tenant_override(t, tenant, app, service_actor),
+        None => {
+            tokens
+                .cred_for(app, tenant, static_token, strata_tenant, service_actor)
+                .await?
+        }
     };
     Ok(Some((base, cred)))
 }

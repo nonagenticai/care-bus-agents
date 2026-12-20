@@ -1,7 +1,6 @@
-//! Live check of `RigQualifier` against the real model endpoint
-//! (`CAREBUS_LLM_BASE_URL`, default the vLLM gateway serving `local-llm`).
-//! Ignored by default: `cargo test -p carebus --test it live_vllm -- --ignored`.
-//! Skips with a message when `VLLM_LICENSE_TOKEN` is unset.
+//! Live check of `RigQualifier` against a real model endpoint. Ignored by default; skips with a message unless
+//! `VLLM_LICENSE_TOKEN`, `CAREBUS_LLM_BASE_URL` and `CAREBUS_MODEL` are all set: there is no default endpoint
+//! or model.
 
 use carebus::interaction::{Qualifier, RigQualifier};
 use carebus::spaces::SpaceCatalog;
@@ -9,15 +8,22 @@ use carebus::spaces::SpaceCatalog;
 use crate::common::demo_start_data;
 
 fn qualifier() -> Option<RigQualifier> {
-    if std::env::var("VLLM_LICENSE_TOKEN").is_err() {
-        eprintln!("SKIP: VLLM_LICENSE_TOKEN not set, live model test not run");
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let (Some(token), Some(base), Some(model)) = (
+        var("VLLM_LICENSE_TOKEN"),
+        var("CAREBUS_LLM_BASE_URL"),
+        var("CAREBUS_MODEL"),
+    ) else {
+        eprintln!(
+            "SKIP: VLLM_LICENSE_TOKEN, CAREBUS_LLM_BASE_URL and CAREBUS_MODEL must all be set, live model test not run"
+        );
         return None;
-    }
-    Some(RigQualifier::from_env().expect("RigQualifier from env"))
+    };
+    Some(RigQualifier::new(token, base, model).expect("RigQualifier"))
 }
 
 #[tokio::test]
-#[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN"]
+#[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN, CAREBUS_LLM_BASE_URL and CAREBUS_MODEL"]
 async fn live_return_extracts_type_order_and_reason() {
     let Some(q) = qualifier() else { return };
     let start = demo_start_data();
@@ -38,7 +44,7 @@ async fn live_return_extracts_type_order_and_reason() {
 }
 
 #[tokio::test]
-#[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN"]
+#[ignore = "calls the live model; needs VLLM_LICENSE_TOKEN, CAREBUS_LLM_BASE_URL and CAREBUS_MODEL"]
 async fn live_delivery_infers_order_from_start_data() {
     let Some(q) = qualifier() else { return };
     let start = demo_start_data();

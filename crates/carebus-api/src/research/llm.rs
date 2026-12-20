@@ -1,5 +1,7 @@
-//! The research model: an OpenAI-compatible `POST {base_url}/chat/completions` with `tools` (function calling),
-//! behind the [`Llm`] trait so tests drive the runner with a scripted fake.
+//! The research model: a contract chat call with `tools` (function calling), behind the [`Llm`] trait so tests drive
+//! the runner with a scripted fake. The provider-specific request/response formats (`openai_chat`,
+//! `inference_router`, `anthropic_messages`, `google_generate_content`) all go through
+//! [`crate::chat_format`], the same adapter the qualifier and decision model use.
 //!
 //! Which endpoint a run uses: the tenant's `llm_medium` service row for `research`, and `llm_large` for a forced
 //! final turn (`research_write`). Each resolves through `tenant_service_endpoint`, token opened from the sealed
@@ -9,19 +11,21 @@ use std::future::Future;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
+pub use crate::chat_format::{ChatReply, Usage};
+
 pub const USE_RESEARCH: &str = "research";
 pub const USE_RESEARCH_WRITE: &str = "research_write";
 
-/// Where one model call goes. `base_url` is the OpenAI-compatible base the client appends
-/// `/chat/completions` to; it already includes the contract format path's parent prefix.
+/// Where one model call goes. `base_url` is the stored registration's `destination_url`; the format
+/// adapter appends the contract format path (with `{model}` substituted) to it.
 #[derive(Clone)]
 pub struct LlmEndpoint {
     pub base_url: String,
+    pub api_format: String,
     pub model: String,
     pub token: Option<String>,
     pub client: reqwest::Client,
@@ -34,20 +38,6 @@ pub struct ChatRequest {
     pub tools: Vec<Value>,
     /// `"required"` or `{"type":"function","function":{"name":…}}`; `None` = the server's default (`auto`).
     pub tool_choice: Option<Value>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Serialize, PartialEq, Eq)]
-pub struct Usage {
-    pub prompt_tokens: u64,
-    pub completion_tokens: u64,
-    pub total_tokens: u64,
-}
-
-pub struct ChatReply {
-    /// The assistant message as returned (`content`, `tool_calls`); the runner normalises it.
-    pub message: Value,
-    pub finish_reason: Option<String>,
-    pub usage: Usage,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -82,6 +72,20 @@ impl LlmError {
     }
 }
 
+impl From<crate::chat_format::ChatError> for LlmError {
+    fn from(e: crate::chat_format::ChatError) -> Self {
+        let message = e.to_string();
+        if e.is_transient() {
+            LlmError::Transient {
+                message,
+                retry_after: e.retry_after(),
+            }
+        } else {
+            LlmError::Permanent(message)
+        }
+    }
+}
+
 pub trait Llm: Send + Sync + 'static {
     fn chat(
         &self,
@@ -90,104 +94,57 @@ pub trait Llm: Send + Sync + 'static {
     ) -> impl Future<Output = Result<ChatReply, LlmError>> + Send;
 }
 
-/// The plain OpenAI chat-completions dialect.
+/// The contract-format adapter behind the research [`Llm`] trait (the name predates the multi-format adapter;
+/// all four contract chat formats are supported through `crate::chat_format`).
 pub struct OpenAiLlm;
 
 impl Llm for OpenAiLlm {
     async fn chat(&self, ep: &LlmEndpoint, req: &ChatRequest) -> Result<ChatReply, LlmError> {
-        let resp = chat_request(ep, req).send().await.map_err(|e| {
-            LlmError::transient(if e.is_timeout() {
-                "the model did not answer in time"
-            } else {
-                "the model endpoint is unreachable"
-            })
-        })?;
-        let status = resp.status();
-        let retry_after = retry_after_hint(resp.headers());
-        let text = resp
-            .text()
+        let endpoint = crate::chat_format::ChatEndpoint {
+            api_format: &ep.api_format,
+            destination_url: &ep.base_url,
+            model: &ep.model,
+            token: ep.token.as_deref(),
+        };
+        let request = crate::chat_format::ChatRequest {
+            messages: req.messages.clone(),
+            tools: req.tools.clone(),
+            tool_choice: req.tool_choice.clone(),
+            max_tokens: None,
+            temperature: None,
+        };
+        crate::chat_format::send(&ep.client, &endpoint, &request)
             .await
-            .map_err(|_| LlmError::transient("the model reply could not be read"))?;
-        if !status.is_success() {
-            let excerpt: String = text.chars().take(300).collect();
-            let msg = format!(
-                "the model endpoint answered HTTP {}: {excerpt}",
-                status.as_u16()
-            );
-            return Err(
-                if status.is_server_error() || status.as_u16() == 429 || status.as_u16() == 408 {
-                    LlmError::Transient {
-                        message: msg,
-                        retry_after,
-                    }
-                } else {
-                    LlmError::Permanent(msg)
-                },
-            );
-        }
-        parse_reply(&text)
+            .map_err(LlmError::from)
     }
 }
 
-/// The server's `Retry-After` — delay-seconds or an HTTP-date — as a wait duration.
-fn retry_after_hint(headers: &reqwest::header::HeaderMap) -> Option<std::time::Duration> {
-    let value = headers
-        .get(reqwest::header::RETRY_AFTER)?
-        .to_str()
-        .ok()?
-        .trim();
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(std::time::Duration::from_secs(seconds));
-    }
-    let when = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-    let wait = when.with_timezone(&chrono::Utc) - chrono::Utc::now();
-    Some(std::time::Duration::from_secs(
-        wait.num_seconds().max(0) as u64
-    ))
-}
-
-/// `POST {base_url}/chat/completions` for `req`: bearer `ep.token` only. A tenant's model gets
-/// none of care-bus' identity headers (contract v1 BYO).
+/// The contract-format request for `req`: the format's path and auth header, and no care-bus identity
+/// headers (contract v1 BYO). Kept for callers/tests that build a request directly.
 pub fn chat_request(ep: &LlmEndpoint, req: &ChatRequest) -> reqwest::RequestBuilder {
-    let url = format!("{}/chat/completions", ep.base_url.trim_end_matches('/'));
-    let mut body = json!({"model": ep.model, "messages": req.messages});
-    if !req.tools.is_empty() {
-        body["tools"] = Value::Array(req.tools.clone());
-    }
-    if let Some(tc) = &req.tool_choice {
-        body["tool_choice"] = tc.clone();
-    }
-    let mut r = ep.client.post(&url).json(&body);
-    if let Some(t) = ep.token.as_deref().filter(|t| !t.is_empty()) {
-        r = r.bearer_auth(t);
-    }
-    r
+    let endpoint = crate::chat_format::ChatEndpoint {
+        api_format: &ep.api_format,
+        destination_url: &ep.base_url,
+        model: &ep.model,
+        token: ep.token.as_deref(),
+    };
+    let request = crate::chat_format::ChatRequest {
+        messages: req.messages.clone(),
+        tools: req.tools.clone(),
+        tool_choice: req.tool_choice.clone(),
+        max_tokens: None,
+        temperature: None,
+    };
+    crate::chat_format::build_request(&ep.client, &endpoint, &request).unwrap_or_else(|_| {
+        ep.client
+            .post(format!("{}/", ep.base_url.trim_end_matches('/')))
+            .json(&json!({}))
+    })
 }
 
-/// `choices[0].message`, its `finish_reason` and `usage` from a chat-completions body.
+/// Parse an OpenAI-compatible chat-completions body through the shared adapter.
 pub fn parse_reply(text: &str) -> Result<ChatReply, LlmError> {
-    let v: Value = serde_json::from_str(text)
-        .map_err(|_| LlmError::transient("the model reply is not JSON"))?;
-    let choice = &v["choices"][0];
-    let message = choice["message"].clone();
-    if !message.is_object() {
-        return Err(LlmError::transient("the model reply has no message"));
-    }
-    let u = &v["usage"];
-    let n = |k: &str| u[k].as_u64().unwrap_or(0);
-    let mut usage = Usage {
-        prompt_tokens: n("prompt_tokens"),
-        completion_tokens: n("completion_tokens"),
-        total_tokens: n("total_tokens"),
-    };
-    if usage.total_tokens == 0 {
-        usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
-    }
-    Ok(ChatReply {
-        message,
-        finish_reason: choice["finish_reason"].as_str().map(String::from),
-        usage,
-    })
+    crate::chat_format::parse_reply("openai_chat", text.as_bytes()).map_err(LlmError::from)
 }
 
 /// The endpoint for `use_name` in `tenant`: `research` -> `llm_medium`, `research_write` ->
@@ -223,8 +180,9 @@ pub async fn resolve_endpoint(
     let Some(api_format) = api_format else {
         anyhow::bail!("unconfigured: {service} has no api_format");
     };
-    let base_url = crate::services::chat_base_for_format(&destination_url, &api_format)
-        .map_err(|m| anyhow::anyhow!(m))?;
+    if !crate::chat_format::is_chat_format(&api_format) {
+        anyhow::bail!("unconfigured: {service} api_format {api_format} is not a chat format");
+    }
     let (_, builder) = crate::netguard::service_check_and_pin(&destination_url, allow_loopback)
         .await
         .map_err(|r| {
@@ -238,7 +196,8 @@ pub async fn resolve_endpoint(
         .build()
         .context("building the model client")?;
     Ok(LlmEndpoint {
-        base_url,
+        base_url: destination_url,
+        api_format,
         model,
         token: registration.token,
         client,
@@ -255,7 +214,7 @@ mod tests {
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(reqwest::header::RETRY_AFTER, "30".parse().expect("value"));
         assert_eq!(
-            retry_after_hint(&headers),
+            crate::chat_format::retry_after_hint(&headers),
             Some(std::time::Duration::from_secs(30))
         );
 
@@ -265,14 +224,17 @@ mod tests {
             reqwest::header::RETRY_AFTER,
             when.to_rfc2822().parse().expect("value"),
         );
-        let wait = retry_after_hint(&headers).expect("a date parses");
+        let wait = crate::chat_format::retry_after_hint(&headers).expect("a date parses");
         assert!(
             (40..=45).contains(&wait.as_secs()),
             "got {}",
             wait.as_secs()
         );
 
-        assert_eq!(retry_after_hint(&reqwest::header::HeaderMap::new()), None);
+        assert_eq!(
+            crate::chat_format::retry_after_hint(&reqwest::header::HeaderMap::new()),
+            None
+        );
     }
 
     #[test]
@@ -289,6 +251,7 @@ mod tests {
     fn ep(base_url: &str, provider: Option<Uuid>) -> LlmEndpoint {
         LlmEndpoint {
             base_url: base_url.into(),
+            api_format: "openai_chat".into(),
             model: "m".into(),
             token: None,
             client: reqwest::Client::new(),
@@ -298,7 +261,7 @@ mod tests {
 
     #[test]
     fn chat_requests_carry_only_the_bearer() {
-        let mut e = ep("https://api.example.com/v1", Some(Uuid::new_v4()));
+        let mut e = ep("https://api.example.com", Some(Uuid::new_v4()));
         e.token = Some("tok".into());
         let req = ChatRequest {
             messages: vec![json!({"role": "user", "content": "q"})],

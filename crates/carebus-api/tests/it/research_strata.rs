@@ -14,6 +14,8 @@ use carebus_api::research::Profile;
 use carebus_api::research::tools::{
     LiveTools, STRATA_SEARCH, StepStatus, StrataCfg, ToolCtx, ToolSet,
 };
+use carebus_api::services::StrataTargetConfig;
+use carebus_api::strata_tokens::StrataTokens;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -275,4 +277,102 @@ async fn without_mcp_there_is_no_strata() {
     assert_eq!(t.store_tree(ctx.tenant).await, Ok(None::<Value>));
     assert!(t.specs(&ctx).await.is_empty());
     assert!(m.lock().unwrap().calls.is_empty(), "strata is never called");
+}
+
+/// The researcher's `strata_search` resolves the tenant's `strata_rag` override row before the deployment standard
+/// dependency: an override URL and token work with no `STRATA_RAG_URL`/`STRATA_RAG_TOKEN` and no MCP client, and
+/// carry the same tenant/app/actor header path as every other care-bus strata call.
+#[tokio::test]
+async fn a_tenant_strata_override_row_drives_research_search() {
+    type Seen = Arc<Mutex<Vec<(String, String, String, String)>>>;
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let app = Router::new()
+        .route(
+            "/api/query",
+            post(move |h: HeaderMap| {
+                let log = log.clone();
+                async move {
+                    let hdr = |k: &str| {
+                        h.get(k)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    log.lock().unwrap().push((
+                        hdr("authorization"),
+                        hdr("x-tenant-id"),
+                        hdr("x-app-id"),
+                        hdr("x-actor-id"),
+                    ));
+                    axum::Json(json!({"results": [{"chunk_id": "c-1", "document_id": "d-1",
+                                                    "title": "T", "source": "s", "text": "tenant override"}]}))
+                }
+            }),
+        )
+        .route(
+            "/api/stores",
+            get(|| async { axum::Json(json!({"stores": []})) }),
+        );
+    let url = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("research-strata-override", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (status, body) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": url, "token": "tenant-strata-token"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tenant = Uuid::parse_str(crate::common::BOOT_TENANT).unwrap();
+    let targets = StrataTargetConfig {
+        db: e.state.db.clone(),
+        source_key: e.state.cfg.source_key.clone(),
+        provider_keyring: e.state.cfg.provider_keyring.clone(),
+        tokens: Arc::new(StrataTokens::new(None, reqwest::Client::new())),
+        strata_rag_url: None,
+        strata_rag_token: None,
+        strata_ingest_url: None,
+        strata_ingest_token: None,
+        strata_tenant: None,
+        service_actor: None,
+    };
+    let t = LiveTools::new(None, None, reqwest::Client::new()).with_strata_targets(Some(targets));
+    let stores = vec![Uuid::new_v4().to_string()];
+    let ctx = ToolCtx {
+        tenant,
+        profile: Profile::Research,
+        store_ids: &stores,
+        actor: None,
+        run: None,
+        created_by: "",
+    };
+    assert!(
+        t.specs(&ctx)
+            .await
+            .iter()
+            .any(|s| s["function"]["name"] == STRATA_SEARCH)
+    );
+    let out = t
+        .call(&ctx, STRATA_SEARCH, &json!({"query": "override"}))
+        .await;
+    assert_eq!(out.status, StepStatus::Ok, "{}", out.text);
+    assert!(out.text.contains("tenant override"), "{}", out.text);
+    assert_eq!(
+        t.store_tree(tenant).await.unwrap(),
+        Some(json!({"stores": []}))
+    );
+    let got = seen.lock().unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].0, "Bearer tenant-strata-token");
+    assert_eq!(got[0].1, crate::common::BOOT_TENANT);
+    assert_eq!(got[0].2, "care-bus");
+    assert!(got[0].3.is_empty(), "no service actor configured");
 }

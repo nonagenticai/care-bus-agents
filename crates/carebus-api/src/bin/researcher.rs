@@ -1,12 +1,13 @@
 //! `researcher`: claims queued research runs (plan 18, migration 0020) and drives them to a verified report.
 //! Ships in the carebus-api image. It runs no migrations (carebus-api does) and serves nothing.
 //!
-//! Env: `DATABASE_APP_URL` (the RLS runtime role, as carebus-api), `CAREBUS_SOURCE_KEY` (tenant provider tokens),
-//! `STRATA_RAG_URL`, `MCP_URL` with `CAREBUS_API_URL` / `CAREBUS_API_TOKEN` (every MCP call is made as the run's
-//! tenant, with that tenant's care-bus licence and strata-rag token from carebus-api
-//! `POST /api/internal/mcp-credentials`; carebus::mcp_http; `strata_search` uses the same per-tenant strata-rag
-//! token, so without `MCP_URL` there is no `strata_search`),
-//! each tenant's `llm_medium` / `llm_large` service rows, `RESEARCHER_CONCURRENCY` (default 2),
+//! Env: `DATABASE_APP_URL` (the RLS runtime role, as carebus-api), `CAREBUS_SOURCE_KEY` + `PROVIDER_SECRET_KEYS` /
+//! `PROVIDER_SECRET_KEY_CURRENT` (tenant service row secrets), `MCP_URL` with `CAREBUS_API_URL` / `CAREBUS_API_TOKEN`
+//! (every MCP call is made as the run's tenant with that tenant's care-bus licence and strata-rag token from
+//! carebus-api `POST /api/internal/mcp-credentials`; carebus::mcp_http), `STRATA_RAG_URL`, `STRATA_RAG_TOKEN`,
+//! `STRATA_TOKENS_TENANT_ID`, `CAREBUS_STRATA_BUNDLE_TOKENS` + `LICENSE_*` (the deployment standard dependency for
+//! `strata_search` when the tenant has no `strata_rag` override row), each tenant's `llm_medium` / `llm_large` service
+//! rows, `RESEARCHER_CONCURRENCY` (default 2),
 //! `RESEARCHER_LEASE_S` (default 600), `RESEARCHER_POLL_MS` (default 2000), `RESEARCH_LLM_TIMEOUT_S` (default 300),
 //! `RESEARCHER_MAX_ATTEMPTS` (default 3: a run claimed more often fails with `too_many_attempts`),
 //! `RESEARCHER_HEARTBEAT_S` (default lease / 3: lease renewal while a model or tool call is in flight),
@@ -22,11 +23,13 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use carebus::mcp_http::HttpMcp;
-use carebus_api::config::{parse_provider_keyring, parse_source_key};
+use carebus_api::config::{parse_provider_keyring, parse_source_key, parse_strata_tenant};
 use carebus_api::mcp_tasks::TaskPoller;
 use carebus_api::research::llm::OpenAiLlm;
 use carebus_api::research::runner::{Runner, RunnerConfig, owner_label};
-use carebus_api::research::tools::{LiveTools, StrataCfg};
+use carebus_api::research::tools::LiveTools;
+use carebus_api::services::StrataTargetConfig;
+use carebus_api::strata_tokens::{BundleTokenConfig, StrataTokens};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
 
@@ -105,21 +108,35 @@ async fn main() -> Result<()> {
         }
         Some(_) => Some(Arc::new(HttpMcp::from_vars(env)?)),
     };
-    // Each tenant's strata-rag token comes with its MCP credentials: no MCP, no strata_search.
-    let strata = match (env("STRATA_RAG_URL"), mcp.is_some()) {
-        (None, _) => None,
-        (Some(_), false) => {
-            tracing::warn!(
-                "STRATA_RAG_URL is set but MCP_URL is not: strata_search is unavailable (each tenant's strata token \
-                 comes from carebus-api's MCP credentials)"
-            );
-            None
-        }
-        (Some(url), true) => Some(StrataCfg { url, service_actor }),
-    };
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()?;
+    // strata_search resolves the tenant's `strata_rag` override row else the deployment standard dependency; the
+    // standard token is minted per tenant when bundle tokens are on, else the static token pinned to this tenant.
+    let strata_rag_url = env("STRATA_RAG_URL");
+    let strata_tenant = parse_strata_tenant(env("STRATA_TOKENS_TENANT_ID"))?;
+    let get = |k: &str| std::env::var(k).ok();
+    let strata_bundle = match BundleTokenConfig::from_lookup(&get) {
+        Ok(b) => b,
+        Err(e) => {
+            // The researcher normally holds no licences minter: the standard-dependency token then comes from the
+            // tenant's carebus-api MCP credentials (the same minted token), so a minter config error is not fatal.
+            tracing::warn!(error = %e, "strata bundle minter config is incomplete; standard-dependency tokens will come from MCP credentials");
+            None
+        }
+    };
+    let strata_targets = StrataTargetConfig {
+        db: db.clone(),
+        source_key: source_key.clone(),
+        provider_keyring: provider_keyring.clone(),
+        tokens: Arc::new(StrataTokens::new(strata_bundle.as_ref(), http.clone())),
+        strata_rag_url,
+        strata_rag_token: env("STRATA_RAG_TOKEN"),
+        strata_ingest_url: env("STRATA_INGEST_URL"),
+        strata_ingest_token: env("STRATA_INGEST_TOKEN"),
+        strata_tenant,
+        service_actor,
+    };
     let task_tools =
         carebus::mcp_tasks::task_tools(env(carebus::mcp_tasks::TASK_TOOLS_VAR).as_deref());
     let task_lease_s: i32 = num("MCP_TASK_LEASE_S", 30i32)?.clamp(5, 3600);
@@ -138,7 +155,7 @@ async fn main() -> Result<()> {
             batch: task_batch,
         })
     });
-    let mut tools = LiveTools::new(mcp, strata, http);
+    let mut tools = LiveTools::new(mcp, None, http).with_strata_targets(Some(strata_targets));
     match catalog {
         Some(c) => tools = tools.with_tasks(db.clone(), task_tools, c),
         None if !task_tools.is_empty() => {

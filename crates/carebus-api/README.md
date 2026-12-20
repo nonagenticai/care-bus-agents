@@ -53,7 +53,10 @@ Optional:
   `{tenant_id, licence_token, strata_token, expires_at, expires_in}` (`no-store`); a person's token is 403, a tenant
   without an active scope 404, a tenant without the licence 409 `not_licensed_for_tenant`, no minter 503
   `mcp_credentials_unconfigured`.
-- `VLLM_LICENSE_TOKEN`, `CAREBUS_LLM_BASE_URL`, `CAREBUS_MODEL` - LLM qualifier for chat; keyword rules when unset.
+- Chat qualification and research models resolve each tenant's `llm_small` / `llm_medium` / `llm_large` service rows
+  (`/api/services`); gates resolve `decision_model`. There is no platform/env model fallback. The standalone
+  `carebus` interaction REPL still accepts `VLLM_LICENSE_TOKEN`, `CAREBUS_LLM_BASE_URL` and `CAREBUS_MODEL` (all
+  required together; no defaults in daemon mode).
 - `SERVICE_ACTOR_ID` - care-bus' Keycloak service-account sub (hyphenated, non-nil uuid; malformed stops startup;
   unset = no actor). Set it on carebus-api, interaction and researcher. Platform-model calls (chat qualifier, research
   model) made for a tenant send `X-Effective-Tenant-Id`, `X-App-Id: care-bus`, `X-Project-Id` (the tenant-level

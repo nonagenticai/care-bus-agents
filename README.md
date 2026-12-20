@@ -52,7 +52,7 @@ Run the agents:
 for t in crm order delivery faq business-rules procedures; do ./target/debug/worker $t & done
 ./target/debug/tool-executor                      # MCP_URL set: a streamable-HTTP MCP server; else in-process fake tools
 ./target/debug/tail                               # live view of every bus
-./target/debug/interaction                        # chat as the customer; uses rig if VLLM_LICENSE_TOKEN is set
+./target/debug/interaction                        # chat as the customer (REPL: rig only with explicit VLLM_* / CAREBUS_* settings; daemon: rules)
 ```
 
 `docker compose up -d` also starts `carebus-demo-db`, PostgreSQL 18 on `:5442`, for
@@ -102,9 +102,9 @@ them. A required variable that is unset or empty stops the process, naming it.
 | `MCP_URL` | unset | MCP server endpoint (ends in `/mcp`); unset = the tool executor serves in-process fake tools |
 | `TOOL_TIMEOUT_MS` | `3000` | per-tool call budget |
 | `TOOL_TIMEOUT_MS_FAQ` | `20000` | the `faq` tool's budget (a slower model behind it) |
-| `VLLM_LICENSE_TOKEN` | unset | enables the rig-backed model path; unset = rule-based qualifiers |
-| `CAREBUS_LLM_BASE_URL` | `https://api.nonagentic.ai/vllm/v1` | model gateway base URL |
-| `CAREBUS_MODEL` | `local-llm` | model id sent to that gateway |
+| `VLLM_LICENSE_TOKEN` | unset | deployment-local standalone `interaction` REPL only; unset = keyword rules (API tenants use `llm_small`) |
+| `CAREBUS_LLM_BASE_URL` | unset | model gateway base URL for the standalone REPL; required with `VLLM_LICENSE_TOKEN` (no default) |
+| `CAREBUS_MODEL` | unset | model id for the standalone REPL; required with `VLLM_LICENSE_TOKEN` (no default) |
 | `SERVICE_ACTOR_ID` | unset | care-bus' Keycloak service-account sub, sent as `X-Actor-Id` when no person is behind a call; malformed stops startup |
 | `STRATA_RAG_URL`, `STRATA_INGEST_URL` | unset | knowledge and ingest endpoints; setting either also requires `STRATA_TOKENS_TENANT_ID` (or bundle tokens) |
 | `CAREBUS_SOURCE_KEY` | unset | 32-byte base64 AES-256-GCM key for source credentials; unset = they can be neither stored nor used |
