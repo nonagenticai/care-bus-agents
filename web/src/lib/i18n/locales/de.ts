@@ -1239,7 +1239,6 @@ export const de: LocaleCatalog = {
 	'jobs.agents.no_streams': 'Seine Gruppe existiert noch auf keinem Stream.',
 	'jobs.agents.model_routes': 'Modellrouten',
 	'jobs.agents.no_model_routes': 'Keine. Dieser Agent ist deterministisch.',
-	'jobs.agents.edit_providers': 'LLM-Anbieter bearbeiten',
 
 	// Analysen
 	'jobs.analytics.title': 'Analysen',
@@ -2106,10 +2105,10 @@ export const de: LocaleCatalog = {
 	'gates.provider.bound': 'Laya gebunden',
 	'gates.provider.model': 'Modell',
 	'gates.provider.default': 'Standard',
-	'gates.providers': 'Anbieter',
 	'gates.off_title': 'Gates sind aus',
-	'gates.off_before': 'Kein Laya-Anbieter ist an ',
-	'gates.off_middle': ' gebunden, daher wird jeder Gate-Punkt übersprungen. Binden Sie einen auf der Seite „',
+	'gates.off_before': 'Der Dienst ',
+	'gates.off_middle':
+		' ist nicht konfiguriert, daher wird jeder Gate-Punkt übersprungen. Konfigurieren Sie ihn auf der Seite „',
 	'gates.off_after': '“.',
 	'gates.flow.points_aria': 'Gate-Punkte',
 	'gates.flow.customer_message': 'Kundennachricht',

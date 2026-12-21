@@ -1228,7 +1228,6 @@ export const he: LocaleCatalog = {
 	'jobs.agents.no_streams': 'קבוצת הצרכנים שלו עדיין אינה קיימת באף זרם.',
 	'jobs.agents.model_routes': 'נתיבי מודל',
 	'jobs.agents.no_model_routes': 'אין. הסוכן הזה דטרמיניסטי.',
-	'jobs.agents.edit_providers': 'ערוך ספקי LLM',
 
 	// אנליטיקה
 	'jobs.analytics.title': 'אנליטיקה',
@@ -2043,10 +2042,9 @@ export const he: LocaleCatalog = {
 	'gates.provider.bound': 'laya משויך',
 	'gates.provider.model': 'מודל',
 	'gates.provider.default': 'ברירת מחדל',
-	'gates.providers': 'ספקים',
 	'gates.off_title': 'השערים כבויים',
-	'gates.off_before': 'לא משויך שום ספק laya אל ',
-	'gates.off_middle': ', ולכן כל נקודת שער מדולגת. שייך ספק אחד בעמוד ',
+	'gates.off_before': 'השירות ',
+	'gates.off_middle': ' אינו מוגדר, ולכן כל נקודת שער מדולגת. הגדר אותו בעמוד ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'נקודות שער',
 	'gates.flow.customer_message': 'הודעת הלקוח',

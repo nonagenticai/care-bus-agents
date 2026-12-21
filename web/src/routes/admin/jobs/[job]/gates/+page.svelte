@@ -338,7 +338,9 @@
 		</p>
 	{:else}
 		<Callout kind="gap" title={t('gates.off_title')}>
-			{t('gates.off_before')}<span class="mono">gates</span>{t('gates.off_middle')}<a href="/admin/services">
+			{t('gates.off_before')}<span class="mono">decision_model</span>{t('gates.off_middle')}<a
+				href="/admin/services"
+			>
 				{t('nav.services')}
 			</a>{t('gates.off_after')}
 		</Callout>

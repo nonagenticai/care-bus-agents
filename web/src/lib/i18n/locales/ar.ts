@@ -279,7 +279,7 @@ export const ar: LocaleCatalog = {
 	'shell.format.page': 'ص. {page}',
 	'shell.format.pages': 'ص. {start}–{end}',
 
-	// Admin top-level pages (dashboard, audit, jobs, onboarding, providers, tenant, users, the
+	// Admin top-level pages (dashboard, audit, jobs, onboarding, services, tenant, users, the
 	// not-found page).
 	'admin.tenant.title': 'إعدادات المستأجر',
 	'admin.tenant.intro':
@@ -1346,7 +1346,6 @@ export const ar: LocaleCatalog = {
 	'jobs.agents.no_streams': 'لا توجد مجموعته على أي تدفق بعد.',
 	'jobs.agents.model_routes': 'مسارات النموذج',
 	'jobs.agents.no_model_routes': 'لا شيء. هذا الوكيل حتمي.',
-	'jobs.agents.edit_providers': 'تعديل مزوّدي النماذج اللغوية',
 
 	// Analytics
 	'jobs.analytics.title': 'التحليلات',
@@ -2203,10 +2202,9 @@ export const ar: LocaleCatalog = {
 	'gates.provider.bound': 'Laya مرتبط',
 	'gates.provider.model': 'نموذج',
 	'gates.provider.default': 'الافتراضي',
-	'gates.providers': 'المزوّدون',
 	'gates.off_title': 'البوابات معطّلة',
-	'gates.off_before': 'لا يوجد مزوّد Laya مرتبط بـ',
-	'gates.off_middle': '، لذا تُتخطى كل نقاط البوابات. اربط مزوّدًا في ',
+	'gates.off_before': 'الخدمة ',
+	'gates.off_middle': ' غير مهيأة، لذا تُتخطى كل نقاط البوابات. اضبطها في ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'نقاط البوابات',
 	'gates.flow.customer_message': 'رسالة العميل',

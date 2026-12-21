@@ -1303,7 +1303,6 @@ export const pl: LocaleCatalog = {
 	'jobs.agents.no_streams': 'Jego grupa nie istnieje jeszcze w żadnym strumieniu.',
 	'jobs.agents.model_routes': 'Trasy modeli',
 	'jobs.agents.no_model_routes': 'Brak. Ten agent jest deterministyczny.',
-	'jobs.agents.edit_providers': 'Edytuj dostawców LLM',
 
 	// Analityka
 	'jobs.analytics.title': 'Analityka',
@@ -2167,10 +2166,10 @@ export const pl: LocaleCatalog = {
 	'gates.provider.bound': 'Laya powiązana',
 	'gates.provider.model': 'model',
 	'gates.provider.default': 'domyślny',
-	'gates.providers': 'Dostawcy',
 	'gates.off_title': 'Bramki są wyłączone',
-	'gates.off_before': 'Żaden dostawca Laya nie jest powiązany z ',
-	'gates.off_middle': ', więc każdy punkt bramki jest pomijany. Powiąż go w zakładce ',
+	'gates.off_before': 'Usługa ',
+	'gates.off_middle':
+		' nie jest skonfigurowana, więc każdy punkt bramki jest pomijany. Skonfiguruj ją w zakładce ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'Punkty bramek',
 	'gates.flow.customer_message': 'Wiadomość klienta',
