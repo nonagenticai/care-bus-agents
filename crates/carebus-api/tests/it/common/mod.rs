@@ -473,6 +473,106 @@ pub async fn env(test: &str) -> TestEnv {
     env_with(test, |_| {}).await
 }
 
+/// A loopback `decision_model` that answers every seeded gate question with a non-firing verdict.
+async fn neutral_gates() -> String {
+    use axum::{Json, routing::post};
+    let app = Router::new().route(
+        "/v1/systemone",
+        post(|Json(body): Json<Value>| async move {
+            let mut answers = serde_json::Map::new();
+            if let Some(questions) = body["questions"].as_object() {
+                for (key, q) in questions {
+                    let answer = match key.as_str() {
+                        "customer_consent" => json!({"noul": 0.9, "confidence": 0.9}),
+                        "emergency" | "bereavement" | "unbacked_claim" | "pii_leak" => {
+                            json!({"noul": 0.0, "confidence": 0.9})
+                        }
+                        "credentials_shared" => json!({
+                            "choice": "no", "confidence": 0.99,
+                            "probabilities": {"yes": 0.005, "no": 0.99, "unsure": 0.005}
+                        }),
+                        "frustration" => json!({
+                            "score": 0, "confidence": 0.99,
+                            "probabilities": {"0": 0.99}
+                        }),
+                        "topic" => json!({
+                            "choice": "other", "confidence": 0.1,
+                            "probabilities": {"other": 0.1}
+                        }),
+                        _ => match q["type"].as_str() {
+                            Some("noul") => json!({"noul": 0.55, "confidence": 0.5}),
+                            Some("score") => json!({"score": 0, "confidence": 0.5}),
+                            Some("choice") => {
+                                let choice = q["criteria"]
+                                    .as_object()
+                                    .and_then(|m| m.keys().next())
+                                    .cloned()
+                                    .unwrap_or_default();
+                                json!({"choice": choice, "confidence": 0.0})
+                            }
+                            _ => json!({"confidence": 0.0}),
+                        },
+                    };
+                    answers.insert(key.clone(), answer);
+                }
+            }
+            Json(json!({"model": body["model"], "answers": answers}))
+        }),
+    );
+    fakes::serve(app).await
+}
+
+/// Bind the bootstrap tenant's `decision_model` to a loopback stub whose answers never fire a gate.
+/// The environment must allow loopback (`source_fetch_allow_loopback`) to reach the stub.
+pub async fn bind_neutral_gates(e: &TestEnv) {
+    let url = neutral_gates().await;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_id, version, updated_by)
+         VALUES ($1::uuid, 'decision_model', $2, 'test', 'systemone_jev', 'jev-latest', '{}'::jsonb,
+                 $3, 1, 'test')
+         ON CONFLICT (tenant_id, service) DO UPDATE
+            SET destination_url = EXCLUDED.destination_url,
+                api_format = EXCLUDED.api_format,
+                model = EXCLUDED.model,
+                secret_sealed = NULL, secret_fpr = NULL, secret_updated_at = NULL,
+                secret_enc = NULL,
+                secret_id = EXCLUDED.secret_id,
+                version = tenant_service_endpoint.version + 1",
+    )
+    .bind(BOOT_TENANT)
+    .bind(url)
+    .bind(id)
+    .execute(pool(e))
+    .await
+    .expect("bind the neutral decision_model");
+}
+
+/// `env_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_rules_gates(test: &str) -> TestEnv {
+    env_with_rules_gates(test, |_| {}).await
+}
+
+/// `env_with_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_with_rules_gates(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
+    let e = env_with_rules(test, |c| {
+        tweak(c);
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    bind_neutral_gates(&e).await;
+    e
+}
+
+/// `env_demo_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_demo_rules_gates(test: &str) -> TestEnv {
+    let e = env_demo_with_rules(test, |c| c.source_fetch_allow_loopback = true).await;
+    bind_neutral_gates(&e).await;
+    e
+}
+
 /// Give a test environment the keyword-rules qualifier as its fixed test override (the chat
 /// tests that do not exercise a real `llm_small` registration).
 pub fn with_rules_qualifier(mut e: TestEnv) -> TestEnv {

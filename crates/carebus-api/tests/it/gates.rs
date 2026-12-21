@@ -1121,6 +1121,8 @@ async fn questions_are_validated_and_only_admins_write() {
 #[tokio::test]
 async fn gates_are_isolated_per_tenant() {
     let e = env("gates-rls").await;
+    let laya = laya_stub().await;
+    bind_laya(&e, &laya.url).await;
     let other =
         crate::common::insert_tenant(crate::common::pool(&e), crate::common::OTHER_TENANT).await;
     let other_job =
@@ -1292,23 +1294,43 @@ async fn a_chat_decision_model_renders_the_questions_and_malformed_reply_is_an_o
     assert_eq!(r["answers"]["emergency"]["fired"], true, "{r}");
 
     // The chat format rendered state + question + criteria to strict JSON and sent the
-    // decision prompt, not a systemone_jev body.
+    // decision prompt, not a systemone_jev body. One call per distinct text: the customer's
+    // own words for the `input = 'message'` questions and the request text for the rest.
     {
         let calls = seen.lock().unwrap();
-        assert_eq!(calls.len(), 1, "{calls:?}");
-        let body = &calls[0];
-        assert_eq!(body["model"], "chat-model");
-        assert_eq!(body["messages"][0]["role"], "system");
-        let system = body["messages"][0]["content"].as_str().unwrap();
-        assert!(system.contains("strict JSON"), "{system}");
-        assert_eq!(body["messages"][1]["role"], "user");
-        let rendered: Value =
-            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap();
-        assert_eq!(rendered["state"], state);
-        let q = &rendered["questions"]["emergency"];
-        assert_eq!(q["type"], "noul");
-        assert!(q["instructions"].as_str().is_some(), "{q}");
-        assert!(!q["criteria"].is_null(), "{q}");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        let rendered: Vec<Value> = calls
+            .iter()
+            .map(|body| {
+                assert_eq!(body["model"], "chat-model", "{body}");
+                assert_eq!(body["messages"][0]["role"], "system", "{body}");
+                let system = body["messages"][0]["content"].as_str().unwrap();
+                assert!(system.contains("strict JSON"), "{system}");
+                assert_eq!(body["messages"][1]["role"], "user", "{body}");
+                serde_json::from_str(body["messages"][1]["content"].as_str().unwrap()).unwrap()
+            })
+            .collect();
+        let request_state = format!("Customer message: {state}");
+        let message_group = rendered
+            .iter()
+            .find(|r| r["state"].as_str() == Some(state))
+            .unwrap_or_else(|| panic!("no message-text call in {rendered:?}"));
+        let request_group = rendered
+            .iter()
+            .find(|r| r["state"].as_str() == Some(request_state.as_str()))
+            .unwrap_or_else(|| panic!("no request-text call in {rendered:?}"));
+        for key in ["emergency", "bereavement"] {
+            let q = &message_group["questions"][key];
+            assert_eq!(q["type"], "noul", "{key}: {q}");
+            assert!(q["instructions"].as_str().is_some(), "{key}: {q}");
+            assert!(!q["criteria"].is_null(), "{key}: {q}");
+        }
+        for key in ["frustration", "topic"] {
+            let q = &request_group["questions"][key];
+            assert!(!q.is_null(), "{key}: {q}");
+            assert!(q["instructions"].as_str().is_some(), "{key}: {q}");
+            assert!(!q["criteria"].is_null(), "{key}: {q}");
+        }
     }
 
     // A malformed verdict is an outage (failed closed at the request point), never a reject.

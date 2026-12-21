@@ -1872,9 +1872,8 @@ mod tests {
             llm,
             &json!({"provider": "a", "api_format": "openai_chat", "destination_url": "https://93.184.216.34", "model": "m", "token": "t", "settings": {"x": 1}}),
         )
-        .unwrap();
-        let e = check_write_fields(llm, dotted, None).unwrap_err();
-        assert_eq!(e[0].code, "unknown_setting", "{e:?}");
+        .unwrap_err();
+        assert_eq!(dotted[0].code, "unknown_setting", "{dotted:?}");
 
         let conflict = parse_write_body(
             llm,
