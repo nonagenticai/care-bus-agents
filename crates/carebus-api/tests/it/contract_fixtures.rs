@@ -291,6 +291,7 @@ async fn every_route_matches_its_checked_in_fixture() {
         c.mcp_url = Some(format!("{mcp_base}/mcp"));
     })
     .await;
+    crate::common::bind_neutral_gates(&e).await;
     e.state.mcp = Some(Arc::new(mcp));
     let state = e.state.clone();
     let app = carebus_api::router(state.clone());
