@@ -90,13 +90,6 @@ pub async fn forbidden_walls(
     .await?)
 }
 
-/// The tenant's `external_llm_allowed` (migration 0023; no row = false), read under its RLS scope.
-pub async fn external_llm_allowed(db: &PgPool, tenant: Uuid) -> Result<bool> {
-    let mut tx = begin_scoped(db, tenant, None).await?;
-    let allowed = crate::routes::llm_providers::external_llm_allowed(&mut tx).await?;
-    Ok(allowed)
-}
-
 /// The job's answer language: its effective `language` setting (the tenant's override over the release's
 /// base), read under the job's RLS scope. Absent or unknown reads as English. This is the legacy fallback
 /// for a run that recorded no language of its own (migration 0042); a recorded language always wins.

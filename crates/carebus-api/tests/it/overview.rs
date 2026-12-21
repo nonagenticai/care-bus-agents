@@ -13,7 +13,7 @@ fn boot_bus(e: &crate::common::TestEnv) -> carebus::Bus {
 use std::sync::{Arc, Mutex};
 
 use carebus::mcp_http::{FnSource, HttpMcp, McpCredentials, TenantCredentials};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 fn health(b: &Value, n: &str) -> Value {
@@ -369,4 +369,122 @@ async fn overview_returns_promptly_when_the_case_counters_hang() {
     assert!(b["today"].is_null() && b["week_ago"].is_null(), "{b}");
     assert_eq!(health(&b, "postgres")["status"], "ok");
     assert_eq!(health(&b, "redis")["status"], "ok");
+}
+
+/// The overview's strata_rag probe uses the tenant's override row (URL + token) when present, with the same bearer
+/// and tenant/app headers as every other care-bus strata call, instead of the deployment env alone.
+#[tokio::test]
+async fn overview_probes_the_tenants_strata_override_with_its_token_and_headers() {
+    type Seen = Arc<Mutex<Vec<[String; 4]>>>;
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let stub = axum::Router::new().route(
+        "/health",
+        axum::routing::get(move |h: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                let hdr = |k: &str| {
+                    h.get(k)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                log.lock().unwrap().push([
+                    hdr("authorization"),
+                    hdr("x-tenant-id"),
+                    hdr("x-app-id"),
+                    hdr("x-actor-id"),
+                ]);
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let base = serve(stub).await;
+    let e = crate::common::env_with("overview-strata-override", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = None;
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": base, "token": "tenant-strata-token"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    let t = crate::common::user();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/overview"), Some(&t)),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    assert_eq!(health(&b, "strata_rag")["status"], "ok", "{b}");
+    assert!(
+        !b.to_string().contains("tenant-strata-token"),
+        "the token is never echoed: {b}"
+    );
+    let got = seen.lock().unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0][0], "Bearer tenant-strata-token");
+    assert_eq!(got[0][1], crate::common::BOOT_TENANT);
+    assert_eq!(got[0][2], "care-bus");
+    assert!(got[0][3].is_empty(), "no service actor configured");
+}
+
+#[tokio::test]
+async fn overview_does_not_send_the_deployment_token_to_a_tenant_chosen_strata_url() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let stub = axum::Router::new().route(
+        "/health",
+        axum::routing::get(move |h: axum::http::HeaderMap| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(
+                    h.get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string(),
+                );
+                axum::http::StatusCode::OK
+            }
+        }),
+    );
+    let base = serve(stub).await;
+    let e = crate::common::env_with("overview-strata-no-token", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some("https://93.184.216.34".into());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": base}),
+        ),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    let t = crate::common::user();
+    let (s, b) = crate::common::send(
+        &e.app,
+        crate::common::get(&crate::common::j("/overview"), Some(&t)),
+    )
+    .await;
+    assert_eq!(s, axum::http::StatusCode::OK, "{b}");
+    assert_eq!(health(&b, "strata_rag")["status"], "unconfigured", "{b}");
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "no probe request may reach the tenant-chosen host"
+    );
 }

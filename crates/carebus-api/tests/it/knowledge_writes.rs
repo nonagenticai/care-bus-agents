@@ -263,11 +263,7 @@ async fn strata_call_for_other_tenant_is_409() {
     .await;
     assert_eq!(s, StatusCode::CONFLICT, "{b}");
     assert_eq!(b["error"]["code"], "strata_not_provisioned_for_tenant");
-    for uri in [
-        "/api/knowledge/stores",
-        "/api/providers/slots",
-        "/api/ingest/jobs",
-    ] {
+    for uri in ["/api/knowledge/stores", "/api/ingest/jobs"] {
         let (s, b) = crate::common::send(&e.app, crate::common::get(uri, Some(&acme))).await;
         // ingest is not configured in this env: unconfigured stays 503, never a call
         let want = if uri == "/api/ingest/jobs" {
@@ -277,6 +273,10 @@ async fn strata_call_for_other_tenant_is_409() {
         };
         assert_eq!(s, want, "{uri}: {b}");
     }
+    // The local service registry is served without calling strata_rag.
+    let (s, b) =
+        crate::common::send(&e.app, crate::common::get("/api/services", Some(&acme))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
     assert!(
         seen.lock().unwrap().is_empty(),
         "nothing reaches strata_rag for a tenant its token is not pinned to"

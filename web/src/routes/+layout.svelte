@@ -104,7 +104,7 @@
 				[J('/tools'), t('nav.tools'), 'tools'],
 				[J('/backends'), t('nav.backends'), 'backends'],
 				[J('/gates'), t('nav.gates'), 'audit'],
-				['/admin/providers', t('nav.providers'), 'models'],
+				['/admin/services', t('nav.services'), 'models'],
 			],
 		],
 		[

@@ -334,12 +334,14 @@
 			<Status word="ok" label={t('gates.provider.bound')} />
 			<span class="muted">{t('gates.provider.model')}</span>
 			<span class="mono" dir="auto">{view.provider.model ?? t('gates.provider.default')}</span>
-			<a href="/admin/providers">{t('gates.providers')}</a>
+			<a href="/admin/services">{t('nav.services')}</a>
 		</p>
 	{:else}
 		<Callout kind="gap" title={t('gates.off_title')}>
-			{t('gates.off_before')}<span class="mono">gates</span>{t('gates.off_middle')}<a href="/admin/providers">
-				{t('gates.providers')}
+			{t('gates.off_before')}<span class="mono">decision_model</span>{t('gates.off_middle')}<a
+				href="/admin/services"
+			>
+				{t('nav.services')}
 			</a>{t('gates.off_after')}
 		</Callout>
 	{/if}

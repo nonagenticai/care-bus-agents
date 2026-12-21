@@ -301,6 +301,11 @@ async fn database() -> String {
     with_db_name(&srv.base, &name)
 }
 
+/// A fresh, empty database on the shared server (a scratch database dropped at process exit).
+pub async fn fresh_database() -> String {
+    database().await
+}
+
 /// A fixed AES-256 test key (bytes 0..32), encoded at runtime so no key literal is committed.
 /// Production reads CAREBUS_SOURCE_KEY from a SOPS secret.
 pub fn source_key() -> carebus_api::crypto::SourceKey {
@@ -386,32 +391,30 @@ pub async fn insert_connector(db: &PgPool, tenant: uuid::Uuid, job: uuid::Uuid, 
     .unwrap();
 }
 
-/// Binds `use_name` (`qualify` / `gates`) of the bootstrap tenant to a fresh token-less provider (kind `openai` for
-/// qualify, `laya` for gates) through an owner/superuser pool; returns the provider id.
+/// Binds a legacy LLM use of the bootstrap tenant to its canonical tenant service row (token-less,
+/// through an owner/superuser pool); returns the row's `secret_id`.
 pub async fn bind_llm_use(db: &PgPool, use_name: &str) -> uuid::Uuid {
     let id = uuid::Uuid::new_v4();
-    let kind = if use_name == "gates" {
-        "laya"
-    } else {
-        "openai"
+    let (service, format) = match use_name {
+        "qualify" => ("llm_small", "openai_chat"),
+        "gates" => ("decision_model", "systemone_jev"),
+        "research" => ("llm_medium", "openai_chat"),
+        "research_write" => ("llm_large", "openai_chat"),
+        other => panic!("unknown legacy use {other}"),
     };
     sqlx::query(
-        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, updated_by)
-         VALUES ($1::uuid, $2, $3, $4, 'https://llm.example.test/v1', 'test')",
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_id, version, updated_by)
+         VALUES ($1::uuid, $2, 'https://llm.example.test/v1', 'test', $3, 'test-model', '{}'::jsonb,
+                 $4, 1, 'test')
+         ON CONFLICT (tenant_id, service) DO UPDATE
+            SET destination_url = EXCLUDED.destination_url, api_format = EXCLUDED.api_format,
+                model = EXCLUDED.model, version = tenant_service_endpoint.version + 1",
     )
     .bind(BOOT_TENANT)
-    .bind(id)
-    .bind(format!("{use_name} provider"))
-    .bind(kind)
-    .execute(db)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
-         VALUES ($1::uuid, $2, $3, 'test-model', 'test')",
-    )
-    .bind(BOOT_TENANT)
-    .bind(use_name)
+    .bind(service)
+    .bind(format)
     .bind(id)
     .execute(db)
     .await
@@ -463,13 +466,143 @@ pub fn test_config(database_url: String, test: &str) -> Config {
         telegram: None,
         handover: None,
         service_actor: None,
-        // Never seed 0033's row from a developer's shell: a test that wants one writes it.
-        seed_platform_default: false,
     }
 }
 
 pub async fn env(test: &str) -> TestEnv {
     env_with(test, |_| {}).await
+}
+
+/// A loopback `decision_model` that answers every seeded gate question with a non-firing verdict.
+async fn neutral_gates() -> String {
+    use axum::{Json, routing::post};
+    let app = Router::new().route(
+        "/v1/systemone",
+        post(|Json(body): Json<Value>| async move {
+            let mut answers = serde_json::Map::new();
+            if let Some(questions) = body["questions"].as_object() {
+                for (key, q) in questions {
+                    let answer = match key.as_str() {
+                        "customer_consent" => json!({"noul": 0.9, "confidence": 0.9}),
+                        "emergency" | "bereavement" | "unbacked_claim" | "pii_leak" => {
+                            json!({"noul": 0.0, "confidence": 0.9})
+                        }
+                        "credentials_shared" => json!({
+                            "choice": "no", "confidence": 0.99,
+                            "probabilities": {"yes": 0.005, "no": 0.99, "unsure": 0.005}
+                        }),
+                        "frustration" => json!({
+                            "score": 0, "confidence": 0.99,
+                            "probabilities": {"0": 0.99}
+                        }),
+                        "topic" => json!({
+                            "choice": "other", "confidence": 0.1,
+                            "probabilities": {"other": 0.1}
+                        }),
+                        _ => match q["type"].as_str() {
+                            Some("noul") => json!({"noul": 0.55, "confidence": 0.5}),
+                            Some("score") => json!({"score": 0, "confidence": 0.5}),
+                            Some("choice") => {
+                                let choice = q["criteria"]
+                                    .as_object()
+                                    .and_then(|m| m.keys().next())
+                                    .cloned()
+                                    .unwrap_or_default();
+                                json!({"choice": choice, "confidence": 0.0})
+                            }
+                            _ => json!({"confidence": 0.0}),
+                        },
+                    };
+                    answers.insert(key.clone(), answer);
+                }
+            }
+            Json(json!({"model": body["model"], "answers": answers}))
+        }),
+    );
+    fakes::serve(app).await
+}
+
+/// Bind the bootstrap tenant's `decision_model` to a loopback stub whose answers never fire a gate.
+/// The environment must allow loopback (`source_fetch_allow_loopback`) to reach the stub.
+pub async fn bind_neutral_gates(e: &TestEnv) {
+    let url = neutral_gates().await;
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_id, version, updated_by)
+         VALUES ($1::uuid, 'decision_model', $2, 'test', 'systemone_jev', 'jev-latest', '{}'::jsonb,
+                 $3, 1, 'test')
+         ON CONFLICT (tenant_id, service) DO UPDATE
+            SET destination_url = EXCLUDED.destination_url,
+                api_format = EXCLUDED.api_format,
+                model = EXCLUDED.model,
+                secret_sealed = NULL, secret_fpr = NULL, secret_updated_at = NULL,
+                secret_enc = NULL,
+                secret_id = EXCLUDED.secret_id,
+                version = tenant_service_endpoint.version + 1",
+    )
+    .bind(BOOT_TENANT)
+    .bind(url)
+    .bind(id)
+    .execute(pool(e))
+    .await
+    .expect("bind the neutral decision_model");
+}
+
+/// `env_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_rules_gates(test: &str) -> TestEnv {
+    env_with_rules_gates(test, |_| {}).await
+}
+
+/// `env_with_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_with_rules_gates(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
+    let e = env_with_rules(test, |c| {
+        tweak(c);
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    bind_neutral_gates(&e).await;
+    e
+}
+
+/// `env_demo_rules` with a neutral loopback `decision_model` bound (the request gate passes).
+pub async fn env_demo_rules_gates(test: &str) -> TestEnv {
+    let e = env_demo_with_rules(test, |c| c.source_fetch_allow_loopback = true).await;
+    bind_neutral_gates(&e).await;
+    e
+}
+
+/// Give a test environment the keyword-rules qualifier as its fixed test override (the chat
+/// tests that do not exercise a real `llm_small` registration).
+pub fn with_rules_qualifier(mut e: TestEnv) -> TestEnv {
+    let mut state = e.state.clone();
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
+        carebus_api::chat_q::AnyQualifier::Rules(carebus::interaction::RuleQualifier),
+    );
+    e.state = state;
+    e.app = carebus_api::router(e.state.clone());
+    e
+}
+
+/// `env` with the keyword-rules qualifier fixed (for chat-turn tests).
+pub async fn env_rules(test: &str) -> TestEnv {
+    with_rules_qualifier(env(test).await)
+}
+
+/// `env_with` with the keyword-rules qualifier fixed (for chat-turn tests).
+pub async fn env_with_rules(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
+    with_rules_qualifier(env_with(test, tweak).await)
+}
+
+/// `env_demo` with the keyword-rules qualifier fixed (for chat-turn tests).
+pub async fn env_demo_rules(test: &str) -> TestEnv {
+    with_rules_qualifier(env_demo(test).await)
+}
+
+/// `env_demo_with` with the keyword-rules qualifier fixed (for chat-turn tests).
+pub async fn env_demo_with_rules(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
+    with_rules_qualifier(env_demo_with(test, tweak).await)
 }
 
 /// The test double's records in the shape a tenant backend serves. Test-only: production gets them

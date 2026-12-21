@@ -49,7 +49,7 @@ fn boot_scope() -> carebus::Scope {
 
 async fn tg_env(test: &str, api_url: &str) -> crate::common::TestEnv {
     let api_url = api_url.to_string();
-    crate::common::env_with(test, move |c| {
+    crate::common::env_with_rules(test, move |c| {
         c.telegram = Some(TelegramConfig {
             api_url,
             bot_token: "123:test".into(),
@@ -264,7 +264,7 @@ async fn wait_agent_reply(e: &crate::common::TestEnv, id: &str) -> String {
 
 #[tokio::test]
 async fn the_webhook_is_404_when_telegram_is_off() {
-    let e = crate::common::env("tg-off").await;
+    let e = crate::common::env_rules("tg-off").await;
     assert!(e.state.cfg.telegram.is_none(), "off by default");
     assert!(telegram::spawn_forwarder(e.state.clone()).is_none());
     let body = update(OWNER, false, Some("hi"));

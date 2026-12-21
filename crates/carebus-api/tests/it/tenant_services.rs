@@ -1,0 +1,1034 @@
+//! Issue #136 scenarios and the tenant-services contract v1:
+//! - no llm_small row -> typed unconfigured, no upstream call;
+//! - migration 0044 backfills the four model tiers with credentials preserved;
+//! - the services API is TenantAdmin-only, write-only for tokens and guards destinations;
+//! - strata remains a standard dependency with an optional tenant row override;
+//! - slot sync carries api_key only on a new token (omitting it keeps the stored secret).
+
+use std::sync::{Arc, Mutex};
+
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
+use axum::{Json, Router, routing::post};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
+
+use crate::common::{admin, get, json as http_json, send, user};
+
+const CATALOGUE: &str =
+    include_str!("../../../../docs/contracts/tenant-services/v1/catalogue.json");
+const DESTINATION_POLICY: &str =
+    include_str!("../../../../docs/contracts/tenant-services/v1/destination-policy.json");
+
+fn sha256_hex(s: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(s.as_bytes());
+    hex::encode(h.finalize())
+}
+
+#[test]
+fn contract_files_are_byte_pinned() {
+    assert_eq!(
+        sha256_hex(CATALOGUE),
+        "7092654efa5c4958c2583c9b28ea497d14357dab60287c9aa5ef993cbdc071cb"
+    );
+    assert_eq!(
+        sha256_hex(DESTINATION_POLICY),
+        "bf1d9082552955492bfe56c9337a523827de2ac1bf3d7702491f6e7170f729b4"
+    );
+}
+
+async fn services_get(e: &crate::common::TestEnv, service: &str) -> (StatusCode, Value) {
+    send(
+        &e.app,
+        get(&format!("/api/services/{service}"), Some(&admin())),
+    )
+    .await
+}
+
+async fn services_put(
+    e: &crate::common::TestEnv,
+    service: &str,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    send(
+        &e.app,
+        http_json(
+            "PUT",
+            &format!("/api/services/{service}"),
+            Some(token),
+            body,
+        ),
+    )
+    .await
+}
+
+async fn services_test(
+    e: &crate::common::TestEnv,
+    service: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    send(
+        &e.app,
+        http_json(
+            "POST",
+            &format!("/api/services/{service}/test"),
+            Some(&admin()),
+            body,
+        ),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_tenant_without_an_llm_small_row_is_typed_unconfigured() {
+    let e = crate::common::env("ts-unconfigured").await;
+    // Clear the test-only fixed-qualifier hook so resolution reads the service table.
+    let mut st = e.state.clone();
+    st.qualifier_override = Arc::new(carebus_api::chat_q::QualifierOverride::none());
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let err = carebus_api::chat_q::qualifier_for(&st, tenant)
+        .await
+        .unwrap_err();
+    let (status, code) = err.status_and_code();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(code, "unconfigured");
+    // The view agrees: no row, unconfigured source, no token.
+    let (s, v) = services_get(&e, "llm_small").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "unconfigured");
+    assert_eq!(v["token_present"], false);
+}
+
+#[tokio::test]
+async fn the_services_api_is_admin_only_write_only_and_validated() {
+    let e = crate::common::env("ts-api").await;
+    // Roles: read/write/test are TenantAdmin for care-bus.
+    assert_eq!(
+        send(&e.app, get("/api/services", Some(&user()))).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        send(&e.app, get("/api/services", None)).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (s, list) = send(&e.app, get("/api/services", Some(&admin()))).await;
+    assert_eq!(s, StatusCode::OK, "{list}");
+    let keys: Vec<&str> = list["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["service"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys.len(), 17);
+    assert_eq!(keys[0], "llm_small");
+    assert_eq!(keys[16], "strata_ingest");
+    assert_eq!(list["services"][0]["source"], "unconfigured");
+    assert_eq!(list["services"][15]["source"], "standard_dependency");
+
+    let token = "tok-write-only-7c1d";
+    let body = json!({
+        "destination_url": "https://93.184.216.34",
+        "provider": "acme",
+        "api_format": "openai_chat",
+        "model": "m1",
+        "token": token,
+        "settings": {}
+    });
+    let (s, b) = services_put(&e, "llm_small", &user(), body.clone()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    let (s, v) = services_put(&e, "llm_small", &admin(), body).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["service"], "llm_small");
+    assert_eq!(v["source"], "tenant");
+    assert_eq!(v["token_present"], true);
+    assert_eq!(v["destination_url"], "https://93.184.216.34");
+    assert_eq!(v["model"], "m1");
+    assert!(!v.to_string().contains(token), "{v}");
+
+    // Stored sealed, never clear; opens under the tenant + secret_id AAD.
+    let owner = crate::common::pool(&e);
+    let (sealed, enc, fpr, secret_id): (Option<String>, Option<String>, Option<String>, Uuid) =
+        sqlx::query_as(
+            "SELECT secret_sealed, secret_enc, secret_fpr, secret_id
+               FROM tenant_service_endpoint WHERE service = 'llm_small'",
+        )
+        .fetch_one(owner)
+        .await
+        .unwrap();
+    let sealed = sealed.expect("a v2 secret");
+    assert!(sealed.starts_with("v2:"));
+    assert!(enc.is_none());
+    assert!(fpr.is_some());
+    assert!(!sealed.contains(token));
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    assert_eq!(
+        carebus_api::provider_secret::open(
+            e.state.cfg.secrets(),
+            tenant,
+            secret_id,
+            Some(&sealed),
+            None
+        )
+        .unwrap()
+        .as_deref(),
+        Some(token)
+    );
+
+    // Omitted/blank token preserves the stored secret; reading back never echoes it.
+    for body in [
+        json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+               "api_format": "openai_chat", "model": "m2"}),
+        json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+               "api_format": "openai_chat", "model": "m3", "token": "   "}),
+    ] {
+        let (s, v) = services_put(&e, "llm_small", &admin(), body).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert_eq!(v["token_present"], true);
+        assert!(!v.to_string().contains(token));
+    }
+    let (_, got) = services_get(&e, "llm_small").await;
+    assert_eq!(got["model"], "m3");
+    assert_eq!(got["token_present"], true);
+    assert!(!got.to_string().contains(token));
+
+    // clear_token conflict and clear.
+    let (s, b) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+               "api_format": "openai_chat", "model": "m", "token": "new",
+               "clear_token": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["error"]["code"], "clear_token_conflict");
+    let (s, b) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+               "api_format": "openai_chat", "model": "m", "clear_token": true}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["token_present"], false);
+
+    // Validation errors use the contract codes.
+    let cases: Vec<(&str, Value, &str)> = vec![
+        (
+            "llm_small",
+            json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m", "token": "t", "bogus": 1}),
+            "invalid_field",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://93.184.216.34", "api_format": "openai_chat",
+                   "model": "m", "token": "t"}),
+            "missing_required_field",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+                   "api_format": "no_such_format", "model": "m", "token": "t"}),
+            "invalid_format",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://93.184.216.34", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m"}),
+            "token_required",
+        ),
+        (
+            "embedding",
+            json!({"destination_url": "https://93.184.216.34", "model": "e",
+                   "token": "t", "settings": {"bogus": 1}}),
+            "unknown_setting",
+        ),
+        (
+            "embedding",
+            json!({"destination_url": "https://93.184.216.34", "model": "e",
+                   "token": "t", "settings": {"dimensions": 0}}),
+            "invalid_setting",
+        ),
+        (
+            "video_gen",
+            json!({"destination_url": "https://93.184.216.34", "provider": "not-a-dialect",
+                   "model": "v", "token": "t"}),
+            "invalid_field",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "http://93.184.216.34", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m", "token": "t"}),
+            "destination_not_allowed",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://127.0.0.1/v1", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m", "token": "t"}),
+            "destination_not_allowed",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://169.254.169.254/latest", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m", "token": "t"}),
+            "destination_not_allowed",
+        ),
+        (
+            "llm_small",
+            json!({"destination_url": "https://user:pw@93.184.216.34/v1", "provider": "acme",
+                   "api_format": "openai_chat", "model": "m", "token": "t"}),
+            "destination_not_allowed",
+        ),
+    ];
+    for (service, body, code) in cases {
+        let (s, b) = services_put(&e, service, &admin(), body).await;
+        assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{service} {code}: {b}");
+        assert_eq!(b["error"]["code"], code, "{service}: {b}");
+    }
+    let (s, b) = services_get(&e, "not_a_service").await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["error"]["code"], "unknown_service");
+
+    // Allowed destinations (the full policy vector set lives in netguard's unit test).
+    for dest in [
+        "https://10.0.0.5/v1",
+        "https://[fd12:3456::10]/v1",
+        "https://api.nonagentic.ai/v1",
+    ] {
+        let (s, b) = services_put(
+            &e,
+            "llm_small",
+            &admin(),
+            json!({"destination_url": dest, "provider": "acme", "api_format": "openai_chat",
+                   "model": "m", "token": "t"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{dest}: {b}");
+    }
+
+    // No audit row carries the token.
+    let audit: String = sqlx::query_scalar(
+        "SELECT coalesce(string_agg(to_jsonb(a)::text, ' '), '') FROM audit_events a",
+    )
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert!(!audit.contains(token), "audit leaked token: {audit}");
+}
+
+#[tokio::test]
+async fn strata_is_a_standard_dependency_with_an_optional_override() {
+    type Seen = Arc<Mutex<Vec<(String, String, String)>>>;
+    async fn rag_stub() -> (String, Seen) {
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/api/stores",
+            post(move |h: HeaderMap, Json(_body): Json<Value>| {
+                let log = log.clone();
+                async move {
+                    let auth = h
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    let tenant = h
+                        .get("x-tenant-id")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("")
+                        .to_string();
+                    log.lock().unwrap().push((
+                        "POST".into(),
+                        "/api/stores".into(),
+                        format!("{auth}|{tenant}"),
+                    ));
+                    (
+                        StatusCode::CREATED,
+                        Json(json!({
+                            "id": crate::common::fakes::NEW_STORE,
+                            "parent_id": null,
+                            "kind": "leaf",
+                            "name": "warranty",
+                            "description": "",
+                            "children": []
+                        })),
+                    )
+                        .into_response()
+                }
+            }),
+        );
+        (crate::common::fakes::serve(app).await, seen)
+    }
+    let (deployment_url, deployment_seen) = rag_stub().await;
+    let (override_url, override_seen) = rag_stub().await;
+    let e = crate::common::env_with("ts-strata", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(deployment_url.clone());
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+    let create = || {
+        http_json(
+            "POST",
+            "/api/knowledge/stores",
+            Some(&admin()),
+            json!({"kind": "leaf", "name": "warranty"}),
+        )
+    };
+    let (s, b) = send(&e.app, create()).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    {
+        let got = deployment_seen.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(
+            got[0].2,
+            format!(
+                "Bearer {}|{}",
+                crate::common::fakes::RAG_TOKEN,
+                crate::common::BOOT_TENANT
+            )
+        );
+    }
+    assert!(override_seen.lock().unwrap().is_empty());
+
+    // A tenant override: URL + token together.
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"destination_url": override_url, "token": "tenant-strata-token"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "tenant");
+    assert_eq!(v["token_present"], true);
+    assert!(!v.to_string().contains("tenant-strata-token"));
+
+    let (s, b) = send(&e.app, create()).await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    {
+        let got = override_seen.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(
+            got[0].2,
+            format!("Bearer tenant-strata-token|{}", crate::common::BOOT_TENANT)
+        );
+    }
+    assert_eq!(deployment_seen.lock().unwrap().len(), 1);
+
+    // DELETE restores the standard dependency.
+    let (s, v) = send(
+        &e.app,
+        http_json(
+            "DELETE",
+            "/api/services/strata_rag",
+            Some(&admin()),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "standard_dependency");
+    let (s, _) = send(&e.app, create()).await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(deployment_seen.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn probe_states_are_typed_and_draft_values_are_never_echoed_or_stored() {
+    // Strict destination policy (default): loopback and plain HTTP are destination_not_allowed.
+    let e = crate::common::env("ts-probe-strict").await;
+    let (s, b) = services_test(
+        &e,
+        "llm_small",
+        json!({
+            "destination_url": "http://127.0.0.1:1/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "m",
+            "token": "draft-secret-9a"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "destination_not_allowed");
+    assert_eq!(b["source"], "draft");
+    assert!(!b.to_string().contains("draft-secret-9a"), "{b}");
+    // No row was written.
+    let (_, v) = services_get(&e, "llm_small").await;
+    assert_eq!(v["source"], "unconfigured");
+
+    // Empty test for a model service is unconfigured and makes no request.
+    let (s, b) = services_test(&e, "llm_small", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "unconfigured");
+    assert_eq!(b["source"], "unconfigured");
+
+    // A loopback stub with the test-only allowance exercises the HTTP outcome mapping.
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let s2 = seen.clone();
+    let ok = Router::new().route(
+        "/ok/v1/models",
+        axum::routing::get(move |h: HeaderMap| {
+            let s2 = s2.clone();
+            async move {
+                let auth = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                s2.lock().unwrap().push(auth);
+                (StatusCode::OK, Json(json!({"data": []})))
+            }
+        }),
+    );
+    let addr = crate::common::fakes::serve(ok).await;
+    let routes = Router::new()
+        .route(
+            "/unauth/v1/models",
+            axum::routing::get(|| async { StatusCode::UNAUTHORIZED }),
+        )
+        .route(
+            "/redirect/v1/models",
+            axum::routing::get(|| async {
+                (
+                    StatusCode::FOUND,
+                    [(axum::http::header::LOCATION, "/elsewhere")],
+                )
+            }),
+        )
+        .route(
+            "/err/v1/models",
+            axum::routing::get(|| async { StatusCode::INTERNAL_SERVER_ERROR }),
+        );
+    let base = crate::common::fakes::serve(routes).await;
+    let e2 =
+        crate::common::env_with("ts-probe-loop", |c| c.source_fetch_allow_loopback = true).await;
+    let draft = |dest: String| {
+        json!({
+            "destination_url": dest,
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "m",
+            "token": "draft-secret-9a"
+        })
+    };
+    let (s, b) = services_test(&e2, "llm_small", draft(format!("{addr}/ok"))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["http_status"], 200);
+    assert_eq!(b["status_class"], "2xx");
+    assert!(!b.to_string().contains("draft-secret-9a"));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    assert_eq!(seen.lock().unwrap()[0].as_str(), "Bearer draft-secret-9a");
+
+    for (dest, want_state, want_status) in [
+        (format!("{base}/unauth"), "unauthorized", json!(401)),
+        (format!("{base}/redirect"), "unexpected_status", json!(302)),
+        (format!("{base}/err"), "unexpected_status", json!(500)),
+    ] {
+        let (s, b) = services_test(&e2, "llm_small", draft(dest)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        assert_eq!(b["state"], want_state, "{b}");
+        assert_eq!(b["http_status"], want_status, "{b}");
+        assert!(!b.to_string().contains("draft-secret-9a"));
+    }
+    let (s, b) = services_test(&e2, "llm_small", draft("http://127.0.0.1:1".to_string())).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "unreachable", "{b}");
+}
+
+#[tokio::test]
+async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
+    type Seen = Arc<Mutex<Vec<[String; 4]>>>;
+    async fn health_stub() -> (String, Seen) {
+        let seen: Seen = Arc::default();
+        let log = seen.clone();
+        let app = Router::new().route(
+            "/health",
+            axum::routing::get(move |h: HeaderMap| {
+                let log = log.clone();
+                async move {
+                    let hdr = |k: &str| {
+                        h.get(k)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    log.lock().unwrap().push([
+                        hdr("authorization"),
+                        hdr("x-tenant-id"),
+                        hdr("x-app-id"),
+                        hdr("x-actor-id"),
+                    ]);
+                    StatusCode::OK
+                }
+            }),
+        );
+        (crate::common::fakes::serve(app).await, seen)
+    }
+    let (deployment_url, deployment_seen) = health_stub().await;
+    let (override_url, override_seen) = health_stub().await;
+    let e = crate::common::env_with("ts-strata-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(deployment_url.clone());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+
+    // No override row: the deployment URL and the deployment static token.
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["source"], "standard_dependency");
+    assert_eq!(b["destination_url"].as_str(), Some(deployment_url.as_str()));
+    {
+        let got = deployment_seen.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0][0], "Bearer deployment-token");
+        assert_eq!(got[0][1], crate::common::BOOT_TENANT);
+        assert_eq!(got[0][2], "care-bus");
+        assert!(got[0][3].is_empty(), "no service actor configured");
+    }
+
+    // URL-only override: the deployment/minted token must not reach a tenant-chosen host.
+    // Both probe and invocation report typed unconfigured and send nothing.
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"destination_url": override_url.clone()}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let err = carebus_api::services::strata_target(
+        &e.state,
+        tenant,
+        carebus_api::strata_tokens::StrataApp::Rag,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code(), "unconfigured");
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "unconfigured", "{b}");
+    assert_eq!(b["source"], "tenant");
+    assert!(
+        override_seen.lock().unwrap().is_empty(),
+        "the deployment token must never reach a tenant-chosen host"
+    );
+    assert_eq!(deployment_seen.lock().unwrap().len(), 1);
+
+    // Token-only override: the deployment URL with the tenant token, not unconfigured.
+    let (s, v) = send(
+        &e.app,
+        http_json(
+            "DELETE",
+            "/api/services/strata_rag",
+            Some(&admin()),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = services_put(&e, "strata_rag", &admin(), json!({"token": "tenant-token"})).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"], Value::Null);
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["source"], "tenant");
+    assert_eq!(b["destination_url"].as_str(), Some(deployment_url.as_str()));
+    {
+        let got = deployment_seen.lock().unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[1][0], "Bearer tenant-token");
+        assert_eq!(got[1][1], crate::common::BOOT_TENANT);
+        assert_eq!(got[1][2], "care-bus");
+    }
+    assert!(override_seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
+    let puts: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let p = puts.clone();
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |h: HeaderMap, Json(body): Json<Value>| {
+            let p = p.clone();
+            async move {
+                let auth = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                p.lock().unwrap().push((auth, body));
+                Json(json!({}))
+            }
+        }),
+    );
+    let rag = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-slot-sync", |c| {
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-1",
+            "token": "emb-secret",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(
+            got[0].0,
+            format!("Bearer {}", crate::common::fakes::RAG_TOKEN)
+        );
+        let body = &got[0].1;
+        let embed = &body["embed"];
+        assert_eq!(embed["base_url"], "https://93.184.216.34/v1");
+        assert_eq!(embed["dialect"], "openai");
+        assert_eq!(embed["model"], "embed-1");
+        assert_eq!(embed["dims"], 1024);
+        assert_eq!(embed["api_key"], "emb-secret");
+    }
+
+    // Update without a token: the same slot must be resent WITHOUT api_key.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-2",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["token_present"], true);
+    {
+        let got = puts.lock().unwrap();
+        assert_eq!(got.len(), 2, "{got:?}");
+        let body = &got[1].1;
+        let embed = &body["embed"];
+        assert_eq!(embed["model"], "embed-2");
+        assert!(embed.get("api_key").is_none(), "{embed}");
+    }
+
+    // A chat-tier save carries the full set: chat with its new key, embed without its key.
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-1",
+            "token": "chat-secret"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        assert_eq!(got.len(), 3, "{got:?}");
+        let body = &got[2].1;
+        assert_eq!(body["chat"]["model"], "chat-1");
+        assert_eq!(body["chat"]["api_key"], "chat-secret");
+        assert_eq!(body["embed"]["model"], "embed-2");
+        assert!(body["embed"].get("api_key").is_none(), "{body}");
+    }
+
+    // DELETE removes the slot from the full set.
+    let (s, v) = send(
+        &e.app,
+        http_json(
+            "DELETE",
+            "/api/services/embedding",
+            Some(&admin()),
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "unconfigured");
+    {
+        let got = puts.lock().unwrap();
+        assert_eq!(got.len(), 4, "{got:?}");
+        assert!(got[3].1.get("embed").is_none(), "{:?}", got[3].1);
+        assert!(got[3].1["chat"].get("api_key").is_none());
+    }
+}
+
+#[tokio::test]
+async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
+    // Initialise the shared test server + role, then take a fresh database.
+    let _init = crate::common::env("ts-migrate-init").await;
+    let url = crate::common::fresh_database().await;
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+
+    // Apply migrations 0001..0043 from a copy (same bytes/checksums).
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let tmp = std::env::temp_dir().join(format!("ts-mig-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    for entry in std::fs::read_dir(&src).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.as_str() < "0044" && name.ends_with(".sql") {
+            std::fs::copy(entry.path(), tmp.join(&name)).unwrap();
+        }
+    }
+    sqlx::migrate::Migrator::new(tmp.as_path())
+        .await
+        .unwrap()
+        .run(&pool)
+        .await
+        .unwrap();
+
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let keyring = crate::common::test_keyring();
+    let (p1, p2) = (Uuid::new_v4(), Uuid::new_v4());
+    let seal = |id: Uuid, token: &str| {
+        keyring.seal(
+            &carebus_api::provider_keyring::provider_scope(tenant, id),
+            token,
+        )
+    };
+    let (s1, s2) = (seal(p1, "openai-secret"), seal(p2, "laya-secret"));
+    for (id, name, kind, base, stored, version) in [
+        (
+            p1,
+            "Acme",
+            "openai",
+            "https://acme.example.com/v1",
+            &s1,
+            3i64,
+        ),
+        (
+            p2,
+            "Laya",
+            "laya",
+            "https://laya.example.com/laya",
+            &s2,
+            5i64,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO llm_providers
+                 (tenant_id, id, name, kind, base_url, secret_sealed, secret_fpr, secret_updated_at,
+                  version, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, 'test')",
+        )
+        .bind(tenant)
+        .bind(id)
+        .bind(name)
+        .bind(kind)
+        .bind(base)
+        .bind(stored.sealed.as_str())
+        .bind(stored.fingerprint.as_str())
+        .bind(version)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    for (use_name, provider, model) in [
+        ("qualify", p1, "small-m"),
+        ("research", p1, "medium-m"),
+        ("research_write", p1, "large-m"),
+        ("gates", p2, "jev-latest"),
+    ] {
+        sqlx::query(
+            "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
+             VALUES ($1, $2, $3, $4, 'test')",
+        )
+        .bind(tenant)
+        .bind(use_name)
+        .bind(provider)
+        .bind(model)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // The full migration set applies 0044 only; old tables stay in place (expand-safe).
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+
+    type Row = (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Uuid,
+        Option<String>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT service, destination_url, provider, api_format, model, secret_id, secret_sealed
+           FROM tenant_service_endpoint ORDER BY service",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(rows.len(), 4, "{rows:?}");
+    let expect = [
+        (
+            "decision_model",
+            "https://laya.example.com/laya",
+            "Laya",
+            "systemone_jev",
+            "jev-latest",
+            p2,
+            "laya-secret",
+        ),
+        (
+            "llm_large",
+            "https://acme.example.com/v1",
+            "Acme",
+            "openai_chat",
+            "large-m",
+            p1,
+            "openai-secret",
+        ),
+        (
+            "llm_medium",
+            "https://acme.example.com/v1",
+            "Acme",
+            "openai_chat",
+            "medium-m",
+            p1,
+            "openai-secret",
+        ),
+        (
+            "llm_small",
+            "https://acme.example.com/v1",
+            "Acme",
+            "openai_chat",
+            "small-m",
+            p1,
+            "openai-secret",
+        ),
+    ];
+    let source_key = crate::common::source_key();
+    let secrets = carebus_api::provider_secret::Secrets {
+        source_key: Some(&source_key),
+        keyring: Some(&keyring),
+    };
+    for (row, exp) in rows.iter().zip(expect.iter()) {
+        assert_eq!(row.0.as_str(), exp.0);
+        assert_eq!(row.1.as_deref(), Some(exp.1));
+        assert_eq!(row.2.as_deref(), Some(exp.2));
+        assert_eq!(row.3.as_deref(), Some(exp.3));
+        assert_eq!(row.4.as_deref(), Some(exp.4));
+        assert_eq!(row.5, exp.5);
+        let opened =
+            carebus_api::provider_secret::open(secrets, tenant, row.5, row.6.as_deref(), None)
+                .unwrap();
+        assert_eq!(opened.as_deref(), Some(exp.6));
+    }
+    let rls: bool = sqlx::query_scalar(
+        "SELECT relrowsecurity FROM pg_class WHERE relname = 'tenant_service_endpoint'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(rls);
+    let old: i64 = sqlx::query_scalar("SELECT count(*) FROM llm_provider_uses")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(old, 4, "old tables are retained (expand-safe)");
+    pool.close().await;
+    let _ = std::fs::remove_dir_all(tmp);
+}
+
+#[tokio::test]
+async fn qualify_resolves_the_tenants_llm_small_row() {
+    let e = crate::common::env("ts-qualify-row").await;
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let (s, v) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "small-1",
+            "token": "tok-qualify"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let q = carebus_api::chat_q::qualifier_for(&e.state, tenant)
+        .await
+        .expect("llm_small resolves");
+    assert!(matches!(*q, carebus_api::chat_q::AnyQualifier::Provider(_)));
+}
+
+/// The removed platform/env fallbacks are not resurrection paths: legacy `llm_providers`/`llm_provider_uses` rows and
+/// `platform_llm_default` (kept expand-only by migration 0044) are never read. With no `tenant_service_endpoint`
+/// row the qualifier stays typed `unconfigured`.
+#[tokio::test]
+async fn legacy_platform_default_and_provider_rows_are_not_read() {
+    let e = crate::common::env("ts-legacy-ignored").await;
+    let owner = crate::common::pool(&e);
+    let id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, version, updated_by)
+         VALUES ($1::uuid, $2, 'Legacy', 'openai', 'https://93.184.216.34/v1', 1, 'test')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .bind(id)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
+         VALUES ($1::uuid, 'qualify', $2, 'legacy-model', 'test')",
+    )
+    .bind(crate::common::BOOT_TENANT)
+    .bind(id)
+    .execute(owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO platform_llm_default (base_url, model)
+         VALUES ('https://93.184.216.34/v1', 'legacy-default')
+         ON CONFLICT (id) DO NOTHING",
+    )
+    .execute(owner)
+    .await
+    .unwrap();
+    let mut st = e.state.clone();
+    st.qualifier_override = Arc::new(carebus_api::chat_q::QualifierOverride::none());
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let err = carebus_api::chat_q::qualifier_for(&st, tenant)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code(), "unconfigured");
+    let (s, v) = services_get(&e, "llm_small").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["source"], "unconfigured");
+}

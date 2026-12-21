@@ -20,7 +20,7 @@ fn usage() -> LlmUsage {
 }
 
 async fn metered_env(test: &str, emit: bool) -> crate::common::TestEnv {
-    crate::common::env_with(test, |c| {
+    crate::common::env_with_rules(test, |c| {
         if emit {
             c.metering.emit_enabled = true;
             c.metering.redis_url = c.redis_url.clone();
@@ -33,8 +33,8 @@ async fn metered_env(test: &str, emit: bool) -> crate::common::TestEnv {
 /// One chat turn whose qualifier records `usage()`; returns the conversation id.
 async fn metered_turn(e: &crate::common::TestEnv) -> String {
     let mut state = e.state.clone();
-    state.platform =
-        carebus_api::chat_q::PlatformQualifier::test_fixed(AnyQualifier::Metered(usage()));
+    state.qualifier_override =
+        carebus_api::chat_q::QualifierOverride::test_fixed(AnyQualifier::Metered(usage()));
     let app = carebus_api::router(state);
     let t = crate::common::user();
     let (s, c) = crate::common::send(

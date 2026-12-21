@@ -13,10 +13,8 @@
 # feature exists to reject. Each rule is scoped to the file where that is true.
 
 crates/carebus-api/src/netguard.rs:\.internal|\.svc\.cluster\.local|100\.   # the SSRF block rule and the fixtures that assert it
-crates/carebus-api/src/routes/llm_providers.rs:\.internal|\.svc\.cluster\.local|100\.   # the provider base_url rule (doc comment) and fixtures asserting refusal
-crates/carebus-api/tests/it/llm_providers.rs:\.internal|\.svc\.cluster\.local|100\.   # fixtures asserting a private provider URL is refused
 crates/carebus-api/tests/it/source_test_connection.rs:\.internal|100\.   # fixtures asserting a private source URL is refused
-web/src/lib/api/providers.ts:\.internal   # client-side mirror of the netguard rule and its message
-web/tests/unit/providers.test.ts:\.internal|\.svc\.cluster\.local|100\.   # fixtures asserting the client refuses a private host
-web/src/lib/i18n/en/*.ts:\.internal|\.svc\.cluster\.local   # the provider URL refusal message (admin.providers.url.internal), user-facing copy naming the patterns the netguard rule refuses
-web/src/lib/i18n/locales/*.ts:\.internal|\.svc\.cluster\.local   # translations of that same refusal message; no hostnames, only the refused patterns
+docs/contracts/tenant-services/v1/contract.md:\.internal|100\.   # pinned contract copy naming the allowed destination classes
+docs/contracts/tenant-services/v1/destination-policy.json:\.internal|100\.   # pinned contract policy vectors naming the allowed destination classes
+web/src/lib/api/services.ts:\.internal   # client-side mirror of the destination policy rule and its message
+web/tests/unit/services.test.ts:\.internal   # fixtures asserting the client accepts the policy classes

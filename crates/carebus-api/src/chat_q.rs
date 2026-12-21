@@ -1,130 +1,64 @@
 //! The qualifier carebus-api uses for chat, resolved per tenant on every turn ([`qualifier_for`]):
-//! 1. the tenant's `qualify` binding (`llm_provider_uses` → an `openai` provider in `llm_providers`, token decrypted
-//!    with `CAREBUS_SOURCE_KEY`), cached per tenant and keyed by (provider id, provider `version`, model);
-//! 2. no binding: [`PlatformQualifier`] — migration 0033's singleton row, seeded once from the old env;
-//! 3. no binding and no row: keyword rules.
+//! the tenant's `llm_small` service row (`tenant_service_endpoint`), token opened from the sealed
+//! keyring, destination checked and pinned by the service destination guard. Every contract chat
+//! format (`openai_chat`, `inference_router`, `anthropic_messages`, `google_generate_content`) is
+//! invoked through the shared adapter in `crate::chat_format`. A missing row is the typed
+//! `unconfigured` error (503), never a platform model fallback. `QualifierOverride` is the
+//! test-only fixed-qualifier hook (production builds it as `none`).
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
-use carebus::interaction::{
-    DEFAULT_MODEL, Draft, Extraction, PromptBudget, Qualifier, RigQualifier, RuleQualifier,
-    StartData,
-};
+use carebus::interaction::{Draft, Extraction, Qualifier, RuleQualifier, StartData};
 use carebus::spaces::SpaceCatalog;
 
 use futures_util::future::BoxFuture;
 use uuid::Uuid;
 
+use crate::chat_format::ProviderQualifier;
 use crate::error::{ApiError, ApiResult};
 use crate::state::AppState;
 
-/// The platform default (0033), built per row version and cached: a super_admin's PUT is picked up
-/// on the next turn without a restart.
-///
-/// The platform model is deployment configuration, not tenant input: its base_url is the internal
-/// inference gateway, so it is deliberately **not** run through `crate::netguard` (which refuses
-/// every cluster-internal name). A tenant's provider is. `fixed` is the test override — when set,
-/// the row is never read and this is exactly the qualifier returned.
-pub struct PlatformQualifier {
+/// Test-only fixed qualifier. Production (`QualifierOverride::none`) resolves the tenant's
+/// `llm_small` row instead; the tests that script a qualifier replace `AppState::qualifier_override`.
+pub struct QualifierOverride {
     fixed: Option<Arc<AnyQualifier>>,
-    cache: Mutex<Option<(i64, Arc<AnyQualifier>)>>,
-    service_actor: Option<Uuid>,
 }
 
-impl PlatformQualifier {
-    pub fn new(service_actor: Option<Uuid>) -> Self {
-        Self {
-            fixed: None,
-            cache: Mutex::new(None),
-            service_actor,
-        }
+impl QualifierOverride {
+    pub fn none() -> Self {
+        Self { fixed: None }
     }
 
-    /// Tests: a fixed qualifier instead of the row (rules, a recording stub, …).
     pub fn fixed(q: Arc<AnyQualifier>) -> Self {
-        Self {
-            fixed: Some(q),
-            cache: Mutex::new(None),
-            service_actor: None,
-        }
+        Self { fixed: Some(q) }
     }
 
-    /// `AppState::platform` is an `Arc`; tests install a fixed qualifier by replacing that Arc.
+    /// Tests: a fixed qualifier instead of the tenant's `llm_small` row.
     pub fn test_fixed(q: AnyQualifier) -> Arc<Self> {
         Arc::new(Self::fixed(Arc::new(q)))
     }
 
-    /// The fixed qualifier, when this was built for a test (pointer-identity assertions).
     pub fn fixed_qualifier(&self) -> Option<Arc<AnyQualifier>> {
         self.fixed.clone()
     }
 
-    /// Drop the cached build: the row changed under us (`PUT /api/providers/platform`).
-    pub fn forget(&self) {
-        *self.cache.lock().expect("platform qualifier cache") = None;
-    }
-
-    /// The platform default for the next turn. No row (or a database that predates 0033) is the
-    /// keyword rules, never an error.
-    pub async fn resolve(&self, st: &AppState) -> ApiResult<Arc<AnyQualifier>> {
-        if let Some(q) = &self.fixed {
-            return Ok(q.clone());
-        }
-        let row: Option<(String, String, Option<String>, i64)> = sqlx::query_as(
-            "SELECT base_url, model, secret_sealed, version FROM platform_llm_default WHERE id",
-        )
-        .fetch_optional(&st.db)
-        .await
-        .or_else(|e| {
-            if matches!(&e, sqlx::Error::Database(d) if d.code().as_deref() == Some("42P01")) {
-                Ok(None)
-            } else {
-                Err(e)
-            }
-        })?;
-        let Some((base_url, model, sealed, version)) = row else {
-            return Ok(rules());
-        };
-        if let Some((_, q)) = self
-            .cache
-            .lock()
-            .expect("platform qualifier cache")
-            .as_ref()
-            .filter(|(v, _)| *v == version)
-        {
-            return Ok(q.clone());
-        }
-        let token = crate::provider_secret::open_platform(st.cfg.secrets(), sealed.as_deref())?
-            .unwrap_or_default();
-        let q = Arc::new(AnyQualifier::Rig(Box::new(
-            RigQualifier::with_service_actor(token, base_url, model, self.service_actor)
-                .map_err(ApiError::Internal)?
-                .with_budget(PromptBudget::default()),
-        )));
-        let mut cache = self.cache.lock().expect("platform qualifier cache");
-        if cache.as_ref().is_none_or(|(v, _)| version >= *v) {
-            *cache = Some((version, q.clone()));
-        }
-        Ok(q)
+    pub fn get(&self) -> Option<Arc<AnyQualifier>> {
+        self.fixed.clone()
     }
 }
 
-fn rules() -> Arc<AnyQualifier> {
-    Arc::new(AnyQualifier::Rules(RuleQualifier))
-}
-
-/// What a cached tenant qualifier was built from; any change rebuilds it. `version` (0032) is
-/// bumped inside every provider UPDATE, so it orders two concurrent admins' writes correctly;
-/// `updated_at` is the transaction's start time and can commit out of order.
+/// What a cached tenant qualifier was built from; any change rebuilds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct BuiltFrom {
-    provider: Uuid,
     version: i64,
+    secret_id: Uuid,
+    destination_url: Option<String>,
+    api_format: Option<String>,
     model: Option<String>,
 }
 
-/// Per-tenant qualifiers built from a `qualify` binding.
+/// Per-tenant qualifiers built from the `llm_small` service row.
 #[derive(Default)]
 pub struct TenantQualifiers {
     cache: Mutex<HashMap<Uuid, (BuiltFrom, Arc<AnyQualifier>)>>,
@@ -151,67 +85,74 @@ impl TenantQualifiers {
     }
 }
 
-/// The qualifier for one turn in `tenant`: its `qualify` binding, else [`PlatformQualifier`].
-/// A bound provider whose token cannot be used is an error, never a silent fallback to another model.
+/// The qualifier for one turn in `tenant`: resolved from `llm_small`. A missing row (or a row
+/// that cannot name an endpoint/model) is the typed `unconfigured` error and makes no upstream call.
 pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQualifier>> {
-    type Bound = (
-        Uuid,
-        String,
-        Option<String>,
-        Option<String>,
-        i64,
-        Option<String>,
-    );
-    let row: Option<Bound> = {
-        let mut tx = crate::tenancy::begin_scoped(&st.db, tenant, None).await?;
-        sqlx::query_as(
-            "SELECT p.id, p.base_url, p.secret_enc, p.secret_sealed, p.version, u.model
-               FROM llm_provider_uses u
-               JOIN llm_providers p ON p.tenant_id = u.tenant_id AND p.id = u.provider_id
-              WHERE u.\"use\" = 'qualify' AND p.kind = 'openai' AND p.deleted_at IS NULL",
+    if let Some(q) = st.qualifier_override.get() {
+        return Ok(q);
+    }
+    let unconfigured = |detail: &str| {
+        ApiError::Unavailable(
+            "unconfigured",
+            format!("llm_small is not configured for this tenant: {detail}"),
         )
-        .fetch_optional(&mut *tx)
-        .await?
     };
-    let Some((provider, base_url, secret_enc, secret_sealed, version, model)) = row else {
+    let Some(reg) = crate::services::load_registration(st, tenant, "llm_small").await? else {
         st.qualifiers.forget(tenant);
-        return st.platform.resolve(st).await;
+        return Err(unconfigured("no tenant row"));
+    };
+    let Some(destination_url) = reg.destination_url.clone() else {
+        st.qualifiers.forget(tenant);
+        return Err(unconfigured("destination_url is missing"));
+    };
+    let api_format = reg
+        .api_format
+        .clone()
+        .or_else(|| crate::services::spec("llm_small").and_then(crate::services::default_format));
+    let Some(api_format) = api_format else {
+        st.qualifiers.forget(tenant);
+        return Err(unconfigured("api_format is missing"));
+    };
+    let Some(model) = reg.model.clone() else {
+        st.qualifiers.forget(tenant);
+        return Err(unconfigured("model is missing"));
     };
     let from = BuiltFrom {
-        provider,
-        version,
-        model: model.clone(),
+        version: reg.version,
+        secret_id: reg.secret_id,
+        destination_url: Some(destination_url.clone()),
+        api_format: Some(api_format.clone()),
+        model: Some(model.clone()),
     };
     if let Some(q) = st.qualifiers.get(tenant, &from) {
         return Ok(q);
     }
-    let token = crate::provider_secret::open(
-        st.cfg.secrets(),
-        tenant,
-        provider,
-        secret_sealed.as_deref(),
-        secret_enc.as_deref(),
-    )?
-    .unwrap_or_default();
-    let model = model.unwrap_or_else(|| DEFAULT_MODEL.to_string());
-    // The stored base_url passed the literal guard on save; per cache entry its host is resolved, every answer
-    // checked and the client pinned to the checked address, with no redirects and no proxy (crate::netguard).
-    // The pin lives as long as the cache entry (until the provider or binding changes).
-    let builder = crate::netguard::check_and_pin(&base_url, st.cfg.source_fetch_allow_loopback)
-        .await
-        .map(|(_, b)| b)
-        .map_err(|r| {
-            ApiError::Internal(anyhow::anyhow!(
-                "the qualify provider's base_url is not callable: {}",
-                r.0
-            ))
-        })?;
+    if !crate::chat_format::is_chat_format(&api_format) {
+        st.qualifiers.forget(tenant);
+        return Err(unconfigured("api_format is not a chat format"));
+    }
+    let secret_id = reg.secret_id;
+    let token = reg.token;
+    // The stored destination passed the service destination policy on save; per cache entry its
+    // host is resolved, every answer checked and the client pinned to the checked address, with
+    // no redirects and no proxy (crate::netguard service mode).
+    let (_pinned_url, builder) = crate::netguard::service_check_and_pin(
+        &destination_url,
+        st.cfg.source_fetch_allow_loopback,
+    )
+    .await
+    .map_err(|r| ApiError::Unprocessable("destination_not_allowed", r.detail()))?;
     let http = builder
         .timeout(carebus::interaction::LLM_TIMEOUT)
         .build()
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("building the qualify client: {e}")))?;
-    let q = Arc::new(AnyQualifier::Rig(Box::new(RigQualifier::with_client(
-        token, base_url, model, http,
+    let q = Arc::new(AnyQualifier::Provider(Box::new(ProviderQualifier::new(
+        http,
+        api_format,
+        destination_url,
+        model,
+        token,
+        format!("provider:{secret_id}"),
     ))));
     st.qualifiers.put(tenant, from, q.clone());
     Ok(q)
@@ -225,7 +166,7 @@ pub type PreambleLog = std::sync::Arc<std::sync::Mutex<Vec<(String, Option<Strin
 
 pub enum AnyQualifier {
     Rules(RuleQualifier),
-    Rig(Box<RigQualifier>),
+    Provider(Box<ProviderQualifier>),
     /// Test hook: rules after a delay, so a request can be cancelled mid-qualification.
     Slow(std::time::Duration),
     /// Test hook: the model is down; every extraction fails.
@@ -247,6 +188,23 @@ pub enum AnyQualifier {
         std::time::Duration,
         std::sync::Arc<std::sync::atomic::AtomicUsize>,
     ),
+}
+
+impl std::fmt::Debug for AnyQualifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = match self {
+            AnyQualifier::Rules(_) => "Rules",
+            AnyQualifier::Provider(_) => "Provider",
+            AnyQualifier::Slow(_) => "Slow",
+            AnyQualifier::Failing => "Failing",
+            AnyQualifier::Then(_) => "Then",
+            AnyQualifier::Record(..) => "Record",
+            AnyQualifier::RecordPreamble(_) => "RecordPreamble",
+            AnyQualifier::Metered(_) => "Metered",
+            AnyQualifier::FailAfter(..) => "FailAfter",
+        };
+        f.debug_tuple(name).finish()
+    }
 }
 
 impl Qualifier for AnyQualifier {
@@ -273,7 +231,7 @@ impl Qualifier for AnyQualifier {
                 q.extract_with(text, draft, start, spaces, job_preamble)
                     .await
             }
-            AnyQualifier::Rig(q) => {
+            AnyQualifier::Provider(q) => {
                 q.extract_with(text, draft, start, spaces, job_preamble)
                     .await
             }

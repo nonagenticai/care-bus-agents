@@ -235,38 +235,13 @@ pub struct EvalInput<'a> {
     pub case_id: Option<&'a str>,
 }
 
-/// The `gates` binding: (provider id, base_url, token in either stored form, model).
-type Binding = (Uuid, String, Option<String>, Option<String>, Option<String>);
-
-/// The licences app and bundle the tenant's platform laya licence is minted on (licences 080: the care-bus bundle
-/// includes laya).
-pub const LAYA_APP: &str = "laya";
-pub const LAYA_BUNDLE: &str = "care-bus";
-
-/// The bearer of one evaluation's laya calls.
-enum Bearer {
-    /// The binding's stored token (tenant BYO), or none at all (no stored token, minter off).
-    Fixed(Option<String>),
-    /// The tenant's minted platform laya licence: refreshed and retried once on a 401.
-    Minted(String),
-}
-
-impl Bearer {
-    fn token(&self) -> Option<&str> {
-        match self {
-            Bearer::Fixed(t) => t.as_deref(),
-            Bearer::Minted(t) => Some(t),
-        }
-    }
-}
-
-/// The tenant's platform laya licence, as a failed call's error text when it cannot be minted.
-async fn mint_laya(st: &AppState, tenant: Uuid) -> Result<String, String> {
-    st.strata_tokens
-        .minted(LAYA_APP, Some(LAYA_BUNDLE), tenant)
-        .await
-        .map(|(t, _)| t)
-        .map_err(|e| format!("{}: {e}", e.code()))
+/// The tenant's `decision_model` service row, resolved once per evaluation.
+#[derive(Clone)]
+struct Binding {
+    destination_url: String,
+    api_format: String,
+    model: String,
+    token: Option<String>,
 }
 
 /// Evaluate one gate point and log its verdict. Errors are database errors (or reading the questions timed out);
@@ -292,22 +267,26 @@ pub async fn evaluate(st: &AppState, i: &EvalInput<'_>) -> ApiResult<Evaluation>
     }
     let has_closed = questions.iter().any(|q| q.fail == "closed");
     let plan = Plan::new(&questions, i);
-    let mut ev = match binding {
-        None => Evaluation::plain("skipped", has_closed),
-        // Every question kept from laya by its precheck: nothing to ask, nothing fires.
-        Some(_) if plan.calls.is_empty() => decide(&plan, Map::new(), None, has_closed),
-        Some(b) => {
-            match tokio::time::timeout_at(decide_by, ask(st, i.tenant, &plan, b, has_closed)).await
-            {
-                Ok(ev) => ev,
-                // Out of budget is a transport failure: closed questions hand off, open ones pass.
-                Err(_) => failed(
-                    &plan.asked,
-                    has_closed,
-                    "the gate evaluation timed out".into(),
-                    Some(started.elapsed().as_millis() as u64),
-                ),
-            }
+    let mut ev = if plan.calls.is_empty() {
+        // Every question kept from the model by its precheck: nothing to ask, nothing fires.
+        decide(&plan, Map::new(), None, has_closed)
+    } else {
+        let Some(b) = binding else {
+            return Err(ApiError::Unavailable(
+                "unconfigured",
+                "decision_model is not configured for this tenant; save it at PUT /api/services/decision_model."
+                    .into(),
+            ));
+        };
+        match tokio::time::timeout_at(decide_by, ask(st, &plan, b, has_closed)).await {
+            Ok(ev) => ev,
+            // Out of budget is a transport failure: closed questions hand off, open ones pass.
+            Err(_) => failed(
+                &plan.asked,
+                has_closed,
+                "the gate evaluation timed out".into(),
+                Some(started.elapsed().as_millis() as u64),
+            ),
         }
     };
     ev.texts = Some(plan.texts());
@@ -327,7 +306,7 @@ pub async fn evaluate(st: &AppState, i: &EvalInput<'_>) -> ApiResult<Evaluation>
 
 /// The enabled questions of the point and the `gates` binding.
 async fn load(st: &AppState, i: &EvalInput<'_>) -> ApiResult<(Vec<Question>, Option<Binding>)> {
-    Ok({
+    let (questions, row) = {
         let mut tx = begin_scoped(&st.db, i.tenant, Some(i.job_id)).await?;
         let questions: Vec<Question> = sqlx::query_as(concat!(
             "SELECT ",
@@ -337,16 +316,45 @@ async fn load(st: &AppState, i: &EvalInput<'_>) -> ApiResult<(Vec<Question>, Opt
         .bind(i.point)
         .fetch_all(&mut *tx)
         .await?;
-        let binding: Option<Binding> = sqlx::query_as(
-            "SELECT p.id, p.base_url, p.secret_enc, p.secret_sealed, u.model
-               FROM llm_provider_uses u
-               JOIN llm_providers p ON p.tenant_id = u.tenant_id AND p.id = u.provider_id
-              WHERE u.\"use\" = 'gates' AND p.kind = 'laya' AND p.deleted_at IS NULL",
-        )
-        .fetch_optional(&mut *tx)
-        .await?;
-        (questions, binding)
-    })
+        let row = crate::services::row_in(&mut tx, "decision_model").await?;
+        (questions, row)
+    };
+    let binding = match row {
+        None => None,
+        Some(row) => {
+            let destination_url = row.destination_url.clone().ok_or_else(|| {
+                ApiError::Unavailable(
+                    "unconfigured",
+                    "decision_model has no destination_url".into(),
+                )
+            })?;
+            let api_format = row
+                .api_format
+                .clone()
+                .or_else(|| {
+                    crate::services::spec("decision_model")
+                        .and_then(crate::services::default_format)
+                })
+                .ok_or_else(|| {
+                    ApiError::Unavailable("unconfigured", "decision_model has no api_format".into())
+                })?;
+            let model = row
+                .model
+                .clone()
+                .or_else(|| (api_format == "systemone_jev").then(|| "jev-latest".to_string()))
+                .ok_or_else(|| {
+                    ApiError::Unavailable("unconfigured", "decision_model has no model".into())
+                })?;
+            let token = crate::services::open_row_token(st.cfg.secrets(), i.tenant, &row)?;
+            Some(Binding {
+                destination_url,
+                api_format,
+                model,
+                token,
+            })
+        }
+    };
+    Ok((questions, binding))
 }
 
 /// The questions of one evaluation by the text each reads: one laya call per distinct text, and those whose precheck
@@ -427,42 +435,36 @@ fn failed(
     ev
 }
 
-/// The laya calls (one per distinct text, concurrently) and the firing rules.
-async fn ask(
-    st: &AppState,
-    tenant: Uuid,
-    plan: &Plan<'_>,
-    (provider, base_url, secret_enc, secret_sealed, model): Binding,
-    has_closed: bool,
-) -> Evaluation {
+/// The decision-model calls (one per distinct text, concurrently) and the firing rules.
+async fn ask(st: &AppState, plan: &Plan<'_>, binding: Binding, has_closed: bool) -> Evaluation {
     let asked = &plan.asked;
     let fail =
         |error: String, latency_ms: Option<u64>| failed(asked, has_closed, error, latency_ms);
-    let stored = crate::provider_secret::open(
-        st.cfg.secrets(),
-        tenant,
-        provider,
-        secret_sealed.as_deref(),
-        secret_enc.as_deref(),
-    );
-    let mut bearer = match stored {
-        Err(_) => return fail("the gates provider's token cannot be read".into(), None),
-        Ok(Some(t)) if !t.is_empty() => Bearer::Fixed(Some(t)),
-        Ok(_) if st.strata_tokens.minting() => match mint_laya(st, tenant).await {
-            Ok(t) => Bearer::Minted(t),
-            Err(e) => return fail(e, None),
-        },
-        Ok(_) => Bearer::Fixed(None),
-    };
-    let model = model.unwrap_or_else(|| DEFAULT_LAYA_MODEL.to_string());
+    let Binding {
+        destination_url,
+        api_format,
+        model,
+        token,
+    } = binding;
+    let token = token.filter(|t| !t.is_empty());
     let started = Instant::now();
-    // The stored base_url passed the literal guard on save; its host is resolved now, every answer checked and the
-    // connection pinned (crate::netguard). A refused or unresolvable host is a failed call.
-    let http = match netguard::check_and_pin(
-        &laya::systemone_url(&base_url),
-        st.cfg.source_fetch_allow_loopback,
-    )
-    .await
+    let check_url = if api_format == "systemone_jev" {
+        laya::systemone_url(&destination_url)
+    } else {
+        match crate::services::format_request_url(&destination_url, &api_format, Some(&model)) {
+            Some(u) => u,
+            None => {
+                return fail(
+                    format!("decision_model api_format {api_format} has no request path"),
+                    None,
+                );
+            }
+        }
+    };
+    // The stored destination passed the service destination policy on save; its host is resolved
+    // now, every answer checked and the connection pinned (crate::netguard service mode).
+    let http = match netguard::service_check_and_pin(&check_url, st.cfg.source_fetch_allow_loopback)
+        .await
     {
         Ok((_, builder)) => match builder.build() {
             Ok(c) => c,
@@ -470,24 +472,20 @@ async fn ask(
         },
         Err(r) => {
             return fail(
-                format!("laya is not callable: {}", r.0),
+                format!("the decision model is not callable: {}", r.detail()),
                 Some(started.elapsed().as_millis() as u64),
             );
         }
     };
-    let mut results = call_all(&http, &base_url, bearer.token(), &model, plan).await;
-    // A refused minted licence (expired early, revoked): drop it, mint a new one and ask once more.
-    let refused = results
-        .iter()
-        .any(|r| matches!(r, Err(laya::LayaError::Status(401))));
-    if refused && matches!(bearer, Bearer::Minted(_)) {
-        st.strata_tokens.forget(tenant, LAYA_APP);
-        bearer = match mint_laya(st, tenant).await {
-            Ok(t) => Bearer::Minted(t),
-            Err(e) => return fail(e, Some(started.elapsed().as_millis() as u64)),
-        };
-        results = call_all(&http, &base_url, bearer.token(), &model, plan).await;
-    }
+    let results = call_all(
+        &http,
+        &api_format,
+        &destination_url,
+        token.as_deref(),
+        &model,
+        plan,
+    )
+    .await;
     let latency_ms = started.elapsed().as_millis() as u64;
     let mut answers = Map::new();
     for result in results {
@@ -499,10 +497,49 @@ async fn ask(
     decide(plan, answers, Some(latency_ms), has_closed)
 }
 
-/// One laya call per distinct text of the plan, concurrently.
+/// One model call for one distinct text: `systemone_jev` uses Laya System-1, any chat format
+/// uses the decision chat prompt.
+#[allow(clippy::too_many_arguments)]
+async fn call_one(
+    http: &reqwest::Client,
+    api_format: &str,
+    destination_url: &str,
+    token: Option<&str>,
+    model: &str,
+    text: &str,
+    questions: Map<String, Value>,
+) -> Result<Map<String, Value>, laya::LayaError> {
+    if api_format == "systemone_jev" {
+        laya::systemone(
+            http,
+            destination_url,
+            token,
+            model,
+            text,
+            questions,
+            LAYA_TIMEOUT,
+        )
+        .await
+    } else {
+        decision_chat(
+            http,
+            api_format,
+            destination_url,
+            token,
+            model,
+            text,
+            questions,
+            LAYA_TIMEOUT,
+        )
+        .await
+    }
+}
+
+/// One model call per distinct text of the plan, concurrently.
 async fn call_all(
     http: &reqwest::Client,
-    base_url: &str,
+    api_format: &str,
+    destination_url: &str,
     token: Option<&str>,
     model: &str,
     plan: &Plan<'_>,
@@ -512,9 +549,102 @@ async fn call_all(
         for q in qs {
             questions.insert(q.key.clone(), q.laya());
         }
-        laya::systemone(http, base_url, token, model, text, questions, LAYA_TIMEOUT)
+        call_one(
+            http,
+            api_format,
+            destination_url,
+            token,
+            model,
+            text,
+            questions,
+        )
     });
     futures_util::future::join_all(calls).await
+}
+
+/// The prompt for a chat-format decision model: state + question + criteria rendered to strict JSON.
+const DECISION_SYSTEM_PROMPT: &str = "You evaluate customer-care gate questions. Return ONLY a strict \
+JSON object mapping each question key to its answer object. For a `noul` question return \
+{\"noul\": <probability 0..1>, \"confidence\": <0..1>}; for `choice` return \
+{\"choice\": \"<one of the criteria keys>\", \"confidence\": 0..1, \"probabilities\": {\"<option>\": <prob>}}; \
+for `score` return {\"score\": <index 0..levels-1>, \"confidence\": 0..1, \"probabilities\": {\"<index>\": <prob>}}. \
+No prose, no code fences.";
+
+/// A chat-format `decision_model` call (`openai_chat`, `inference_router`, `anthropic_messages`
+/// or `google_generate_content`): state+question+criteria as strict JSON, the reply parsed as a
+/// verdict object. Any failure is an outage (`Err`), never a reject verdict.
+#[allow(clippy::too_many_arguments)]
+async fn decision_chat(
+    http: &reqwest::Client,
+    api_format: &str,
+    destination_url: &str,
+    token: Option<&str>,
+    model: &str,
+    state: &str,
+    questions: Map<String, Value>,
+    timeout: std::time::Duration,
+) -> Result<Map<String, Value>, laya::LayaError> {
+    use laya::LayaError;
+    let ms = timeout.as_millis() as u64;
+    let user = json!({"state": state, "questions": questions}).to_string();
+    let req = crate::chat_format::ChatRequest {
+        messages: vec![
+            json!({"role": "system", "content": DECISION_SYSTEM_PROMPT}),
+            json!({"role": "user", "content": user}),
+        ],
+        tools: vec![],
+        tool_choice: None,
+        max_tokens: Some(1024),
+        temperature: Some(0.0),
+    };
+    let ep = crate::chat_format::ChatEndpoint {
+        api_format,
+        destination_url,
+        model,
+        token,
+    };
+    let call = async {
+        let reply = crate::chat_format::send_with_timeout(http, &ep, &req, timeout)
+            .await
+            .map_err(|e| chat_laya_error(e, ms))?;
+        let content = crate::chat_format::message_text(&reply.message).ok_or(LayaError::BadBody)?;
+        let trimmed = content.trim();
+        let trimmed = trimmed
+            .strip_prefix("```json")
+            .or_else(|| trimmed.strip_prefix("```"))
+            .unwrap_or(trimmed);
+        let trimmed = trimmed.strip_suffix("```").unwrap_or(trimmed).trim();
+        let (Some(start), Some(end)) = (trimmed.find('{'), trimmed.rfind('}')) else {
+            return Err(LayaError::BadBody);
+        };
+        let parsed: Value =
+            serde_json::from_str(&trimmed[start..=end]).map_err(|_| LayaError::BadBody)?;
+        let obj = parsed
+            .get("answers")
+            .and_then(Value::as_object)
+            .or_else(|| parsed.as_object())
+            .ok_or(LayaError::BadBody)?;
+        Ok(obj
+            .iter()
+            .filter(|(_, v)| v.is_object())
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
+    };
+    match tokio::time::timeout(timeout, call).await {
+        Ok(r) => r,
+        Err(_) => Err(LayaError::Timeout(ms)),
+    }
+}
+
+/// Map the shared chat adapter's typed failure onto the gate error (which carries the formatted text).
+fn chat_laya_error(e: crate::chat_format::ChatError, ms: u64) -> laya::LayaError {
+    use laya::LayaError;
+    match e {
+        crate::chat_format::ChatError::Timeout => LayaError::Timeout(ms),
+        crate::chat_format::ChatError::Unreachable => LayaError::Transport,
+        crate::chat_format::ChatError::Http { status, .. } => LayaError::Status(status),
+        _ => LayaError::BadBody,
+    }
 }
 
 /// The firing rules over laya's answers (every asked question must have a readable one, else the call failed) and

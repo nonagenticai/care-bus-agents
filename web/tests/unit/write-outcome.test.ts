@@ -6,8 +6,8 @@ import {
 	CONNECTOR_FAULTS,
 	classifyWriteError,
 	compareConnector,
-	compareProvider,
-	compareRemoved,
+	compareService,
+	compareServiceCleared,
 	compareSource,
 	faultyMappingRows,
 	fieldFault,
@@ -18,7 +18,7 @@ import {
 } from '../../src/lib/write-outcome';
 import { draftOf, inputOf } from '../../src/lib/sources';
 import type { Connector, Source } from '../../src/lib/api/types';
-import type { ProviderInput, ProviderView } from '../../src/lib/api/providers';
+import type { ServiceView, ServiceWrite } from '../../src/lib/api/services';
 import { toConnectorInput } from '../../src/routes/admin/jobs/[job]/backends/connector-form';
 
 const fail =
@@ -143,60 +143,49 @@ describe('compareConnector', () => {
 	});
 });
 
-describe('compareProvider', () => {
-	const view: ProviderView = {
-		base_url: 'https://p.example/v1',
-		dialect: 'openai',
+describe('compareService', () => {
+	const view: ServiceView = {
+		service: 'embedding',
+		source: 'tenant',
+		destination_url: 'https://p.example/v1',
+		provider: null,
+		api_format: 'openai_embeddings',
 		model: 'm',
-		model_id: null,
-		dims: 1024,
-		regions: ['eu'],
-		zdr: true,
-		timeout_ms: 1000,
-		concurrency: 2,
-		has_api_key: true,
-		thinking: null,
-		temperature: null,
-		updated_at: null,
+		token_present: true,
+		settings: { dimensions: 1024 },
 	};
-	const sent: ProviderInput = {
-		base_url: 'https://p.example/v1',
-		dialect: 'openai',
+	const sent: ServiceWrite = {
+		destination_url: 'https://p.example/v1',
+		api_format: 'openai_embeddings',
 		model: 'm',
-		model_id: null,
-		dims: 1024,
-		regions: ['eu'],
-		zdr: true,
-		timeout_ms: 1000,
-		concurrency: 2,
+		settings: { dimensions: 1024 },
 	};
-	it('confirms non-secret fields and marks a sent key as unchecked', () => {
-		expect(compareProvider(sent, view)).toEqual({ differs: [], unchecked: [] });
-		expect(compareProvider({ ...sent, api_key: 'k' }, view)).toEqual({ differs: [], unchecked: ['API key'] });
+	it('confirms non-secret fields and marks a sent token as unchecked', () => {
+		expect(compareService(sent, view)).toEqual({ differs: [], unchecked: [] });
+		expect(compareService({ ...sent, token: 'k' }, view)).toEqual({
+			differs: [],
+			unchecked: ['API key'],
+		});
 	});
-	it('a sent key with no key stored, a changed field, or no registration is not saved', () => {
-		expect(compareProvider({ ...sent, api_key: 'k' }, { ...view, has_api_key: false }).differs).toEqual([
-			'api_key',
+	it('a sent token with no token stored, a cleared token still stored, a changed field or no row is not saved', () => {
+		expect(compareService({ ...sent, token: 'k' }, { ...view, token_present: false }).differs).toEqual([
+			'token_present',
 		]);
-		expect(compareProvider({ ...sent, dims: 768 }, view).differs).toEqual(['dims']);
-		expect(compareProvider(sent, null).differs.length).toBeGreaterThan(0);
+		expect(compareService({ ...sent, clear_token: true }, view).differs).toEqual(['token_present']);
+		expect(compareService({ ...sent, clear_token: true }, { ...view, token_present: false }).differs).toEqual(
+			[],
+		);
+		expect(compareService({ ...sent, settings: { dimensions: 768 } }, view).differs).toEqual(['settings']);
+		expect(compareService(sent, null).differs.length).toBeGreaterThan(0);
 	});
-	it('a removal landed when no registration is left', () => {
-		expect(compareRemoved(null).differs).toEqual([]);
-		expect(compareRemoved(view).differs).toEqual(['provider']);
-	});
-	it('checks chat settings after a lost save answer, including resets to provider defaults', () => {
-		const { dims: _, ...fields } = sent;
-		const chat = { ...fields, thinking: true, temperature: 0.2 };
-		const stored = { ...view, dims: null, thinking: true, temperature: 0.2 };
-		expect(compareProvider(chat, stored).differs).toEqual([]);
-		expect(compareProvider(chat, { ...stored, thinking: false, temperature: 0.7 }).differs).toEqual([
-			'thinking',
-			'temperature',
-		]);
-		expect(compareProvider({ ...chat, thinking: null, temperature: null }, stored).differs).toEqual([
-			'thinking',
-			'temperature',
+	it('a clear landed when the row is unconfigured or the strata override is gone', () => {
+		expect(compareServiceCleared(null).differs).toEqual(['service']);
+		expect(compareServiceCleared({ ...view, source: 'unconfigured' }).differs).toEqual([]);
+		expect(
+			compareServiceCleared({ ...view, service: 'strata_rag', source: 'standard_dependency' }).differs,
+		).toEqual([]);
+		expect(compareServiceCleared({ ...view, service: 'strata_rag', source: 'tenant' }).differs).toEqual([
+			'source',
 		]);
 	});
 });
@@ -276,14 +265,18 @@ describe('fieldFault', () => {
 });
 
 describe('round trips of the shipped fixtures', () => {
-	it('an unchanged tenant provider re-read after a lost answer is confirmed', async () => {
+	it('an unchanged tenant service re-read after a lost answer is confirmed', async () => {
 		const { readFileSync } = await import('node:fs');
-		const { draftFor, toProviderInput } = await import('../../src/lib/api/providers');
-		const data = JSON.parse(readFileSync('src/lib/api/fixtures/providers/providers.json', 'utf8'));
-		const tenant = data.capabilities.filter((c: { source: string }) => c.source === 'tenant');
+		const { SERVICE_DEFINITIONS, serviceDraftFor, toServiceWrite } =
+			await import('../../src/lib/api/services');
+		const data = JSON.parse(readFileSync('src/lib/api/fixtures/services/services.json', 'utf8'));
+		const tenant = (data.services as ServiceView[]).filter((s) => s.source === 'tenant');
 		expect(tenant.length).toBeGreaterThan(0);
-		for (const c of tenant)
-			expect(compareProvider(toProviderInput(c, draftFor(c)), c.provider).differs).toEqual([]);
+		for (const s of tenant) {
+			const def = SERVICE_DEFINITIONS[s.service];
+			const sent = toServiceWrite(def, serviceDraftFor(def, s));
+			expect(compareService(sent, s).differs, s.service).toEqual([]);
+		}
 	});
 	it('an unchanged source re-read after a lost answer is confirmed', async () => {
 		const { readFileSync } = await import('node:fs');

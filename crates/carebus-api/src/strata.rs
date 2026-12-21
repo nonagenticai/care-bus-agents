@@ -25,13 +25,10 @@ pub(crate) async fn call(
     path: &str,
     body: Option<Value>,
 ) -> ApiResult<Reply> {
-    let base = s
-        .cfg
-        .strata_rag_url
-        .as_deref()
+    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
+        .await?
         .ok_or(ApiError::Upstream(NAME))?;
-    let cred = s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
-    upstream::call(&s.http, NAME, Some(base), cred.auth(), method, path, body).await
+    upstream::call(&s.http, NAME, Some(&base), cred.auth(), method, path, body).await
 }
 
 /// The person a strata_rag write is recorded against (`X-Actor-Id`): the caller's subject when it is a uuid (a
@@ -51,16 +48,13 @@ pub(crate) async fn call_as(
     payload: Payload,
     timeout: Option<std::time::Duration>,
 ) -> ApiResult<Reply> {
-    let base = s
-        .cfg
-        .strata_rag_url
-        .as_deref()
+    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
+        .await?
         .ok_or(ApiError::Upstream(NAME))?;
-    let cred = s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
     upstream::call_extra(
         &s.http,
         NAME,
-        Some(base),
+        Some(&base),
         cred.auth(),
         method,
         path,
@@ -118,9 +112,9 @@ fn conflict_code(code: Option<&str>) -> &'static str {
 /// check it first, so the refusal is neither sent nor audited as a write attempt. Unconfigured passes: the call
 /// itself is then the 503.
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    if s.cfg.strata_rag_url.is_some() {
-        s.strata_tokens.cred(&s.cfg, StrataApp::Rag, tenant).await?;
-    }
+    // Resolve through the invocation path: a tenant override URL without a tenant token is
+    // typed unconfigured, and the deployment credential is checked only for the deployment URL.
+    crate::services::strata_target(s, tenant, StrataApp::Rag).await?;
     Ok(())
 }
 

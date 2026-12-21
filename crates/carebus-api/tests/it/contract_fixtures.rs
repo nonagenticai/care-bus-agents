@@ -281,7 +281,7 @@ async fn every_route_matches_its_checked_in_fixture() {
     let (mcp, mcp_base) = stub_mcp().await;
     let (ingest_url, ingest) = crate::common::fakes::start().await;
     let sample = crate::common::fakes::sample_api().await;
-    let mut e = crate::common::env_with("fixtures", |c| {
+    let mut e = crate::common::env_with_rules("fixtures", |c| {
         c.strata_rag_url = Some(up.clone());
         c.strata_ingest_url = Some(ingest_url.clone());
         c.strata_ingest_token = Some(crate::common::fakes::INGEST_TOKEN.into());
@@ -291,6 +291,7 @@ async fn every_route_matches_its_checked_in_fixture() {
         c.mcp_url = Some(format!("{mcp_base}/mcp"));
     })
     .await;
+    crate::common::bind_neutral_gates(&e).await;
     e.state.mcp = Some(Arc::new(mcp));
     let state = e.state.clone();
     let app = carebus_api::router(state.clone());

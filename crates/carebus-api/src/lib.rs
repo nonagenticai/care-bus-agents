@@ -1,5 +1,6 @@
 pub mod audit;
 pub mod auth;
+pub mod chat_format;
 pub mod chat_q;
 pub mod config;
 pub mod conveyor;
@@ -26,6 +27,7 @@ pub mod research;
 pub mod routes;
 pub mod runs;
 pub mod secrets;
+pub mod services;
 pub mod signup;
 pub mod sources;
 pub mod state;

@@ -39,7 +39,7 @@ async fn bot_stub() -> (String, Arc<Mutex<Vec<Value>>>) {
 
 async fn env_with_bot(test: &str) -> (crate::common::TestEnv, Arc<Mutex<Vec<Value>>>) {
     let (url, seen) = bot_stub().await;
-    let e = crate::common::env_with(test, move |cfg| {
+    let e = crate::common::env_with_rules(test, move |cfg| {
         cfg.handover = Some(HandoverConfig {
             api_url: url,
             bot_token: "123:abc".into(),
@@ -431,7 +431,7 @@ async fn without_facts_the_handover_note_keeps_the_legacy_opening() {
 /// the Poppy surface (chat-bridge reads this field and relays it as the negotiated extension).
 #[tokio::test]
 async fn the_events_route_carries_the_agents_a2ui_messages() {
-    let e = crate::common::env("webchat_ui_events").await;
+    let e = crate::common::env_rules("webchat_ui_events").await;
     let (key, secret) = register(&e).await;
     let id = conversation(&e, &key, &secret).await;
     settle_first_turn(&e, &key, &secret, &id).await;

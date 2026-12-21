@@ -37,7 +37,6 @@ export const enJobs = {
 	'jobs.agents.no_streams': 'Its group exists on no stream yet.',
 	'jobs.agents.model_routes': 'Model routes',
 	'jobs.agents.no_model_routes': 'None. This agent is deterministic.',
-	'jobs.agents.edit_providers': 'Edit LLM providers',
 
 	// Analytics
 	'jobs.analytics.title': 'Analytics',

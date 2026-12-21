@@ -23,7 +23,7 @@ pub enum LayaError {
 const MAX_BODY: usize = 1 << 20;
 
 pub fn systemone_url(base_url: &str) -> String {
-    format!("{}/v1/systemone", base_url.trim_end_matches('/'))
+    crate::services::join_endpoint(base_url, "/v1/systemone")
 }
 
 /// One call with every question of a gate point. Returns the `answers` object.
@@ -88,6 +88,14 @@ mod tests {
     fn the_url_is_under_v1() {
         assert_eq!(
             systemone_url("https://api.nonagentic.ai/laya/"),
+            "https://api.nonagentic.ai/laya/v1/systemone"
+        );
+        assert_eq!(
+            systemone_url("https://api.nonagentic.ai/laya/v1"),
+            "https://api.nonagentic.ai/laya/v1/systemone"
+        );
+        assert_eq!(
+            systemone_url("https://api.nonagentic.ai/laya/v1/"),
             "https://api.nonagentic.ai/laya/v1/systemone"
         );
     }

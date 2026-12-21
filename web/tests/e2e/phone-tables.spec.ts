@@ -14,7 +14,7 @@ const PAGES: [name: string, path: string][] = [
 	['buses', job('/buses')],
 	['ingest jobs', '/admin/knowledge/jobs'],
 	['audit', '/admin/audit'],
-	['providers', '/admin/providers'],
+	['services', '/admin/services'],
 ];
 
 for (const [name, path] of PAGES) {

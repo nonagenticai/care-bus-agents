@@ -1,19 +1,12 @@
 import type * as T from './types';
 import type {
-	LlmProvider,
-	LlmProviderInput,
-	LlmProviderTest,
-	LlmProviderTestInput,
-	LlmProviders,
-	LlmSettings,
-	LlmUse,
-	LlmUseBinding,
-	LlmUseInput,
-	PlatformDefault,
-	PlatformDefaultInput,
-	ProviderInput,
-	ProviderSlots,
-} from './providers';
+	ServiceKey,
+	ServiceListOut,
+	ServiceProbeOut,
+	ServiceTestIn,
+	ServiceView,
+	ServiceWrite,
+} from './services';
 import type {
 	ApproveResult,
 	InviteInput,
@@ -234,34 +227,18 @@ export function createClient(o: Opts) {
 			before?: string;
 		}) => req<T.Paged<T.CaseRow>>('GET', J(`/cases${qs(q)}`)),
 		case: (id: string) => req<T.CaseDetail>('GET', J(`/cases/${seg(id)}`)),
-		/** The tenant's LLM providers, the qualify/gates bindings and the platform default (spec §2). */
-		llmProviders: () => req<LlmProviders>('GET', '/api/providers'),
-		/** The deployment-wide default (0033). Members read it; a super_admin changes it. */
-		platformDefault: () => req<PlatformDefault>('GET', '/api/providers/platform'),
-		setPlatformDefault: (input: PlatformDefaultInput) =>
-			req<PlatformDefault>('PUT', '/api/providers/platform', input),
-		/** `token` is write-only. */
-		createLlmProvider: (input: LlmProviderInput) => req<LlmProvider>('POST', '/api/providers', input),
-		/** `token` absent = keep the stored one, `""` = clear it. */
-		updateLlmProvider: (id: string, input: LlmProviderInput) =>
-			req<LlmProvider>('PUT', `/api/providers/${seg(id)}`, input),
-		/** 409 `provider_in_use` while a use is bound to it. */
-		deleteLlmProvider: (id: string) => req<void>('DELETE', `/api/providers/${seg(id)}`),
-		testLlmProvider: (id: string) => req<LlmProviderTest>('POST', `/api/providers/${seg(id)}/test`),
-		/** Tests unsaved form values. 422 `token_required_for_new_base_url`: a stored token never goes to a new URL. */
-		testLlmProviderDraft: (input: LlmProviderTestInput) =>
-			req<LlmProviderTest>('POST', '/api/providers/test', input),
-		bindLlmUse: (use: LlmUse, input: LlmUseInput) =>
-			req<LlmUseBinding>('PUT', `/api/providers/uses/${seg(use)}`, input),
-		/** The tenant's LLM settings (tenant_admin): `external_llm_allowed` gates research runs only. */
-		setLlmSettings: (input: LlmSettings) => req<LlmSettings>('PUT', '/api/providers/settings', input),
-		/** strata_rag / strata_ingest registrations, proxied by carebus-api. */
-		providerSlots: () => req<ProviderSlots>('GET', '/api/providers/slots'),
-		/** `api_key` is write-only; omit it to keep the stored key (same base_url only). */
-		saveProviderSlot: (capability: string, input: ProviderInput) =>
-			req<ProviderSlots>('PUT', `/api/providers/slots/${seg(capability)}`, input),
-		removeProviderSlot: (capability: string) =>
-			req<ProviderSlots>('DELETE', `/api/providers/slots/${seg(capability)}`),
+		/** Every canonical tenant service, in catalogue order (contract tenant-services v1). */
+		services: () => req<ServiceListOut>('GET', '/api/services'),
+		/** One canonical service. `token_present` is exposed; the token itself never is. */
+		service: (service: ServiceKey) => req<ServiceView>('GET', `/api/services/${seg(service)}`),
+		/** Blank/omitted `token` preserves the stored one; `clear_token: true` deletes it. */
+		saveService: (service: ServiceKey, input: ServiceWrite) =>
+			req<ServiceView>('PUT', `/api/services/${seg(service)}`, input),
+		/** Deletes the tenant row (a model service becomes `unconfigured`) or the strata override. */
+		deleteService: (service: ServiceKey) => req<ServiceView>('DELETE', `/api/services/${seg(service)}`),
+		/** Probes with optional draft overrides; a draft token is never persisted or echoed. */
+		testService: (service: ServiceKey, input: ServiceTestIn) =>
+			req<ServiceProbeOut>('POST', `/api/services/${seg(service)}/test`, input),
 		// routes::signups (super_admin; 503 signup_not_configured while the feature is off). `before` is the `next`
 		// cursor of the previous page.
 		signups: (q: { status?: SignupListStatus; limit?: number; before?: string | null } = {}) =>

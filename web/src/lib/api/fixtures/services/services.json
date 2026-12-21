@@ -1,0 +1,181 @@
+{
+  "services": [
+    {
+      "service": "llm_small",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "llm_medium",
+      "source": "tenant",
+      "destination_url": "https://llm.example.eu/v1",
+      "provider": "acme",
+      "api_format": "openai_chat",
+      "model": "model-name",
+      "token_present": true,
+      "settings": {}
+    },
+    {
+      "service": "llm_large",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "decision_model",
+      "source": "tenant",
+      "destination_url": "https://decision.example.eu/v1",
+      "provider": "acme",
+      "api_format": "systemone_jev",
+      "model": "jev-latest",
+      "token_present": true,
+      "settings": {}
+    },
+    {
+      "service": "embedding",
+      "source": "tenant",
+      "destination_url": "https://embed.example.eu/v1",
+      "provider": null,
+      "api_format": "openai_embeddings",
+      "model": "acme-embed",
+      "token_present": true,
+      "settings": {
+        "dimensions": 1024
+      }
+    },
+    {
+      "service": "reranker",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "vlm",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "ocr",
+      "source": "tenant",
+      "destination_url": "https://ocr.example.eu/v1",
+      "provider": null,
+      "api_format": "/v1/ocr",
+      "model": "mistral-ocr-latest",
+      "token_present": true,
+      "settings": {}
+    },
+    {
+      "service": "asr",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "tts",
+      "source": "tenant",
+      "destination_url": "https://tts.example.eu/v1",
+      "provider": null,
+      "api_format": "/api/tts/synthesize",
+      "model": "acme-tts",
+      "token_present": true,
+      "settings": {
+        "voice": "alloy",
+        "language": "en"
+      }
+    },
+    {
+      "service": "image_gen",
+      "source": "tenant",
+      "destination_url": "https://image.example.eu/v1",
+      "provider": null,
+      "api_format": "/v1/images/generations",
+      "model": "acme-image",
+      "token_present": false,
+      "settings": {
+        "size": "1024x1024"
+      }
+    },
+    {
+      "service": "video_gen",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "unlimited_svg",
+      "source": "tenant",
+      "destination_url": "https://svg.example.eu",
+      "provider": null,
+      "api_format": "/api/svg",
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "jeveration",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "docling",
+      "source": "unconfigured",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "strata_rag",
+      "source": "standard_dependency",
+      "destination_url": null,
+      "provider": null,
+      "api_format": null,
+      "model": null,
+      "token_present": false,
+      "settings": {}
+    },
+    {
+      "service": "strata_ingest",
+      "source": "tenant",
+      "destination_url": "https://ingest.example.eu",
+      "provider": null,
+      "api_format": "native",
+      "model": null,
+      "token_present": true,
+      "settings": {}
+    }
+  ]
+}

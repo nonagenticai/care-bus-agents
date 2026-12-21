@@ -5,7 +5,7 @@
 //! no backfill:
 //!
 //! * `v2:<kid>:…` under `PROVIDER_SECRET_KEYS` (crate::provider_keyring), bound to
-//!   `<tenant>:llm_key:<provider>` — what every write uses once the keyring is configured, and what
+//!   `<tenant>:llm_key:<secret_id>` — what every write uses once the keyring is configured, and what
 //!   a re-seal moves a row onto;
 //! * standard base64 of `nonce || ciphertext+tag` under `CAREBUS_SOURCE_KEY`, bound to the provider
 //!   id alone (`secret_enc`).
@@ -26,37 +26,6 @@ use crate::provider_keyring::{self, Keyring};
 pub struct Secrets<'a> {
     pub source_key: Option<&'a SourceKey>,
     pub keyring: Option<&'a Keyring>,
-}
-
-/// The platform default's AAD scope: there is one row and no tenant, so it cannot use
-/// [`provider_keyring::provider_scope`].
-pub const PLATFORM_SCOPE: &str = "platform:llm_key:default";
-
-/// Seal the platform default's token under the current kid (0033's row, written by a super_admin).
-pub fn seal_platform(s: Secrets<'_>, token: &str) -> Result<Stored, SecretError> {
-    let kr = s.keyring.ok_or(SecretError::NotConfigured(
-        "PROVIDER_SECRET_KEYS is not set, so provider secrets cannot be stored or used.",
-    ))?;
-    let out = kr.seal(PLATFORM_SCOPE, token);
-    Ok(Stored {
-        sealed: out.sealed,
-        fingerprint: out.fingerprint,
-    })
-}
-
-/// The platform default's usable token; `None` when the row stores none.
-pub fn open_platform(s: Secrets<'_>, sealed: Option<&str>) -> Result<Option<String>, SecretError> {
-    match sealed.filter(|v| !v.is_empty()) {
-        None => Ok(None),
-        Some(v) => {
-            let kr = s.keyring.ok_or(SecretError::NotConfigured(
-                "PROVIDER_SECRET_KEYS is not set, so provider secrets cannot be stored or used.",
-            ))?;
-            kr.open(PLATFORM_SCOPE, v)
-                .map(Some)
-                .map_err(|_| SecretError::Unreadable)
-        }
-    }
 }
 
 /// A secret to store: the value for `secret_sealed` and the fingerprint shown in its place.

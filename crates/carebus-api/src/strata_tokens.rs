@@ -145,6 +145,26 @@ pub struct StrataCred {
 }
 
 impl StrataCred {
+    /// Credentials for a tenant-owned `strata_rag` / `strata_ingest` override row: the tenant's
+    /// stored token wins over the deployment's static/minted credential (contract v1 BYO rule).
+    pub fn tenant_override(
+        token: String,
+        tenant: Uuid,
+        app: StrataApp,
+        service_actor: Option<Uuid>,
+    ) -> Self {
+        let (app_id, actor) = match app {
+            StrataApp::Rag => (Some(carebus::identity::APP_ID), service_actor),
+            StrataApp::Ingest => (None, None),
+        };
+        Self {
+            token: Some(token),
+            tenant,
+            app: app_id,
+            actor,
+        }
+    }
+
     pub fn auth(&self) -> Auth<'_> {
         Auth {
             token: self.token.as_deref(),
@@ -206,18 +226,45 @@ impl StrataTokens {
 
     /// The credentials a call to `app` acting for `tenant` is sent with.
     pub async fn cred(&self, cfg: &Config, app: StrataApp, tenant: Uuid) -> ApiResult<StrataCred> {
+        let static_token = match app {
+            StrataApp::Rag => cfg.strata_rag_token.as_deref(),
+            StrataApp::Ingest => cfg.strata_ingest_token.as_deref(),
+        };
+        self.cred_for(
+            app,
+            tenant,
+            static_token,
+            cfg.strata_tenant,
+            cfg.service_actor,
+        )
+        .await
+    }
+
+    /// [`Self::cred`] with the deployment settings passed explicitly (the researcher resolves strata overrides
+    /// without a full [`Config`]): minted per-tenant licence tokens when minting is on, else the static token only
+    /// for the tenant named by `strata_tenant` (409 `strata_not_provisioned_for_tenant` for any other).
+    pub async fn cred_for(
+        &self,
+        app: StrataApp,
+        tenant: Uuid,
+        static_token: Option<&str>,
+        strata_tenant: Option<Uuid>,
+        service_actor: Option<Uuid>,
+    ) -> ApiResult<StrataCred> {
         // care-bus' identity to strata_rag, which relays it to inference-router (strata_rag#30).
         let (app_id, actor) = match app {
-            StrataApp::Rag => (Some(carebus::identity::APP_ID), cfg.service_actor),
+            StrataApp::Rag => (Some(carebus::identity::APP_ID), service_actor),
             StrataApp::Ingest => (None, None),
         };
         if !self.minting() {
-            let auth = match app {
-                StrataApp::Rag => cfg.strata_rag_auth(tenant)?,
-                StrataApp::Ingest => cfg.strata_ingest_auth(tenant)?,
-            };
+            if strata_tenant != Some(tenant) {
+                return Err(ApiError::Conflict(
+                    "strata_not_provisioned_for_tenant",
+                    "Knowledge and ingest are not provisioned for this tenant yet.".into(),
+                ));
+            }
             return Ok(StrataCred {
-                token: auth.token.map(str::to_string),
+                token: static_token.map(str::to_string),
                 tenant,
                 app: app_id,
                 actor,

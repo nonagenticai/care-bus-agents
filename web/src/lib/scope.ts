@@ -1,6 +1,6 @@
 /**
  * Job-scoped admin URLs (W3 plan 14). Job pages live under `/admin/jobs/{job}/…`; the tenant pages (audit,
- * providers, users, knowledge stores and ingest jobs) stay at `/admin/…`. The pre-W3 job page URLs
+ * services, users, knowledge stores and ingest jobs) stay at `/admin/…`. The pre-W3 job page URLs
  * (`/admin/cases`, `/admin`, …) redirect to the same page of the current job.
  */
 

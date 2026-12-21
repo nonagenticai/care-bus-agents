@@ -22,7 +22,17 @@ async fn main() -> anyhow::Result<()> {
         &args,
         std::env::var("CAREBUS_INTERACTION_DAEMON").ok().as_deref(),
     );
-    if std::env::var("VLLM_LICENSE_TOKEN").is_ok() {
+    // The daemon relays replies for every registered tenant scope; it must never fall back to an environment
+    // model. A model qualifier here is a deployment-local REPL aid only, and only with all three settings given
+    // explicitly (no default endpoint or model): API tenants resolve their own `llm_small` row in carebus-api.
+    let explicit_rig = [
+        "VLLM_LICENSE_TOKEN",
+        "CAREBUS_LLM_BASE_URL",
+        "CAREBUS_MODEL",
+    ]
+    .iter()
+    .all(|k| std::env::var(k).is_ok_and(|v| !v.trim().is_empty()));
+    if mode == Mode::Repl && explicit_rig {
         run(root, &args, mode, RigQualifier::from_env, "rig extractor").await
     } else {
         run(
@@ -30,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
             &args,
             mode,
             || Ok(RuleQualifier),
-            "keyword rules; set VLLM_LICENSE_TOKEN to use rig",
+            "keyword rules; tenant model qualifiers resolve in carebus-api (standalone REPL needs VLLM_LICENSE_TOKEN, CAREBUS_LLM_BASE_URL and CAREBUS_MODEL for rig)",
         )
         .await
     }

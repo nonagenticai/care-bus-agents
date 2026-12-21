@@ -15,7 +15,7 @@ fn boot_bus(e: &crate::common::TestEnv) -> carebus::Bus {
 
 #[tokio::test]
 async fn return_is_held_until_reason_then_published_with_case_link() {
-    let e = crate::common::env_demo("conv").await;
+    let e = crate::common::env_demo_rules_gates("conv").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,
@@ -84,7 +84,7 @@ async fn return_is_held_until_reason_then_published_with_case_link() {
 
 #[tokio::test]
 async fn busy_message_is_queued_202_logged_at_once_and_empty_is_400() {
-    let e = crate::common::env("conv-busy").await;
+    let e = crate::common::env_rules_gates("conv-busy").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -184,10 +184,10 @@ async fn wait_idle(bus: &carebus::Bus, id: &str) {
 
 #[tokio::test]
 async fn messages_sent_during_a_slow_turn_are_coalesced_into_one_qualifier_call() {
-    let e = crate::common::env("conv-coalesce").await;
+    let e = crate::common::env_rules_gates("conv-coalesce").await;
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Record(
             std::time::Duration::from_millis(500),
             seen.clone(),
@@ -265,11 +265,11 @@ async fn messages_sent_during_a_slow_turn_are_coalesced_into_one_qualifier_call(
 
 #[tokio::test]
 async fn the_turn_uses_the_jobs_effective_preamble() {
-    let e = crate::common::env("conv-preamble").await;
+    let e = crate::common::env_rules_gates("conv-preamble").await;
     let seen: carebus_api::chat_q::PreambleLog =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::RecordPreamble(seen.clone()),
     );
     let app = carebus_api::router(state);
@@ -314,11 +314,11 @@ async fn the_turn_uses_the_jobs_effective_preamble() {
 
 #[tokio::test]
 async fn the_turn_without_a_job_preamble_qualifies_with_none() {
-    let e = crate::common::env("conv-preamble-none").await;
+    let e = crate::common::env_rules_gates("conv-preamble-none").await;
     let seen: carebus_api::chat_q::PreambleLog =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::RecordPreamble(seen.clone()),
     );
     let app = carebus_api::router(state);
@@ -356,7 +356,7 @@ async fn the_turn_without_a_job_preamble_qualifies_with_none() {
 
 #[tokio::test]
 async fn a_text_queued_while_the_last_batch_is_qualified_is_still_answered() {
-    let e = crate::common::env("conv-late").await;
+    let e = crate::common::env_rules_gates("conv-late").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -393,7 +393,7 @@ async fn a_text_queued_while_the_last_batch_is_qualified_is_still_answered() {
         })
     });
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Then(hook),
     );
     let app = carebus_api::router(state);
@@ -430,7 +430,7 @@ async fn a_text_queued_while_the_last_batch_is_qualified_is_still_answered() {
 
 #[tokio::test]
 async fn finish_turn_keeps_the_lock_while_texts_wait_and_releases_it_when_empty() {
-    let e = crate::common::env("conv-finish").await;
+    let e = crate::common::env_rules_gates("conv-finish").await;
     let bus = &boot_bus(&e);
     let token = carebus::chat::acquire_lock(bus, "cf")
         .await
@@ -485,7 +485,7 @@ async fn finish_turn_keeps_the_lock_while_texts_wait_and_releases_it_when_empty(
 
 #[tokio::test]
 async fn simultaneous_sends_publish_the_case_at_most_once() {
-    let e = crate::common::env_demo("conv-race").await;
+    let e = crate::common::env_demo_rules_gates("conv-race").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -541,7 +541,7 @@ async fn simultaneous_sends_publish_the_case_at_most_once() {
 
 #[tokio::test]
 async fn lock_release_only_deletes_the_holders_own_lock() {
-    let e = crate::common::env("conv-lock").await;
+    let e = crate::common::env_rules_gates("conv-lock").await;
     let bus = &boot_bus(&e);
     let first = carebus::chat::acquire_lock(bus, "c1")
         .await
@@ -587,7 +587,7 @@ async fn lock_release_only_deletes_the_holders_own_lock() {
 
 #[tokio::test]
 async fn case_history_carries_the_conversation_id_whichever_side_writes_first() {
-    let e = crate::common::env_demo("conv-hist").await;
+    let e = crate::common::env_demo_rules_gates("conv-hist").await;
     let recorder = carebus_api::recorder::spawn(e.state.clone(), "conv-hist-test".into());
     let t = crate::common::user();
     let (_, c) = crate::common::send(
@@ -641,7 +641,7 @@ async fn case_history_carries_the_conversation_id_whichever_side_writes_first() 
 
 #[tokio::test]
 async fn relay_reply_routes_to_the_linked_conversation_only() {
-    let e = crate::common::env("relay").await;
+    let e = crate::common::env_rules_gates("relay").await;
     let bus = &boot_bus(&e);
     let _: () = redis::cmd("SET")
         .arg(carebus::chat::case_conv_key(bus, "CASE-X"))
@@ -672,7 +672,7 @@ async fn relay_reply_routes_to_the_linked_conversation_only() {
 
 #[tokio::test]
 async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
-    let e = crate::common::env("daemon").await;
+    let e = crate::common::env_rules_gates("daemon").await;
     let bus = boot_bus(&e);
     let _: () = redis::cmd("SET")
         .arg(carebus::chat::case_conv_key(&bus, "CASE-D"))
@@ -704,9 +704,9 @@ async fn daemon_reply_path_reaches_the_conversation_without_stdin() {
 
 #[tokio::test]
 async fn dropping_the_request_mid_handle_releases_the_lock_and_publishes_exactly_once() {
-    let e = crate::common::env_demo("conv-cancel").await;
+    let e = crate::common::env_demo_rules_gates("conv-cancel").await;
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Slow(std::time::Duration::from_millis(400)),
     );
     let app = carebus_api::router(state.clone());
@@ -818,7 +818,7 @@ async fn conversation_awaiting_reason(app: &axum::Router, t: &str) -> String {
 
 #[tokio::test]
 async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
-    let e = crate::common::env_demo("conv-llm-down").await;
+    let e = crate::common::env_demo_rules_gates("conv-llm-down").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -830,7 +830,7 @@ async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
         .await
         .unwrap();
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Failing,
     );
     let app = carebus_api::router(state);
@@ -880,7 +880,7 @@ async fn a_failing_qualifier_is_a_503_naming_the_llm_and_leaves_the_draft() {
 
 #[tokio::test]
 async fn a_published_turn_answers_published_and_links_even_when_saving_the_draft_fails() {
-    let e = crate::common::env_demo("conv-draft-fail").await;
+    let e = crate::common::env_demo_rules_gates("conv-draft-fail").await;
     let t = crate::common::user();
     let id = conversation_awaiting_reason(&e.app, &t).await;
     wait_idle(&boot_bus(&e), &id).await;
@@ -901,7 +901,7 @@ async fn a_published_turn_answers_published_and_links_even_when_saving_the_draft
         })
     });
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Then(hook),
     );
     let app = carebus_api::router(state);
@@ -940,7 +940,7 @@ async fn a_published_turn_answers_published_and_links_even_when_saving_the_draft
 /// crates/carebus/tests/effective_tenant.rs); without the wrap it sees none and this fails.
 #[tokio::test]
 async fn a_chat_turn_qualifies_with_the_conversations_tenant_as_effective_tenant() {
-    let e = crate::common::env("conv-effective-tenant").await;
+    let e = crate::common::env_rules_gates("conv-effective-tenant").await;
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Option<uuid::Uuid>>::new()));
     let s = seen.clone();
     // Called inside the qualifier's extract, i.e. exactly where the platform model's request is made.
@@ -951,7 +951,7 @@ async fn a_chat_turn_qualifies_with_the_conversations_tenant_as_effective_tenant
         Box::pin(async {})
     });
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Then(hook),
     );
     let app = carebus_api::router(state);
@@ -989,7 +989,7 @@ async fn a_chat_turn_qualifies_with_the_conversations_tenant_as_effective_tenant
 
 #[tokio::test]
 async fn link_case_is_idempotent() {
-    let e = crate::common::env("conv-link-twice").await;
+    let e = crate::common::env_rules_gates("conv-link-twice").await;
     let bus = &boot_bus(&e);
     carebus::chat::link_case(bus, "conv-l", "CASE-1")
         .await
@@ -1026,10 +1026,10 @@ fn roles_and_texts(g: &serde_json::Value) -> Vec<(String, String)> {
 
 #[tokio::test]
 async fn a_queued_turn_that_fails_tells_the_conversation_and_releases_the_lock() {
-    let e = crate::common::env("conv-queued-fail").await;
+    let e = crate::common::env_rules_gates("conv-queued-fail").await;
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::FailAfter(
             1,
             std::time::Duration::from_millis(400),
@@ -1082,10 +1082,10 @@ async fn a_queued_turn_that_fails_tells_the_conversation_and_releases_the_lock()
 
 #[tokio::test]
 async fn the_sweeper_drains_an_inbox_whose_holder_died() {
-    let e = crate::common::env("conv-sweep").await;
+    let e = crate::common::env_rules_gates("conv-sweep").await;
     let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     let mut state = e.state.clone();
-    state.platform = carebus_api::chat_q::PlatformQualifier::test_fixed(
+    state.qualifier_override = carebus_api::chat_q::QualifierOverride::test_fixed(
         carebus_api::chat_q::AnyQualifier::Record(std::time::Duration::ZERO, seen.clone()),
     );
     let app = carebus_api::router(state.clone());
@@ -1182,7 +1182,7 @@ async fn start_returns_the_customers_name_and_tier_from_the_demo_customers_table
         json!({"customer_id": "C-10482", "name": "Anna de Vries", "tier": "Gold", "city": "Utrecht"}),
     )
     .await;
-    let e = crate::common::env_with("conv-start-profile", |c| {
+    let e = crate::common::env_with_rules_gates("conv-start-profile", |c| {
         c.demo_backends_url = Some(url);
         c.demo_backends_token = Some("demo-secret".into());
     })
@@ -1223,7 +1223,7 @@ async fn start_still_succeeds_with_null_profile_when_the_lookup_fails() {
         ("blank", Some(blank)),
         ("down", Some("http://127.0.0.1:9".to_string())),
     ] {
-        let e = crate::common::env_with(&format!("conv-start-{label}"), |c| {
+        let e = crate::common::env_with_rules_gates(&format!("conv-start-{label}"), |c| {
             c.demo_backends_url = url
         })
         .await;
@@ -1251,7 +1251,7 @@ async fn start_still_succeeds_with_null_profile_when_the_lookup_fails() {
 async fn the_demo_job_keeps_its_demo_customer() {
     // The demo tenant's job-settings row carries `demo_customer`; the console acts as that record even
     // when demo-backends is not configured.
-    let e = crate::common::env("conv-demo-customer").await;
+    let e = crate::common::env_rules_gates("conv-demo-customer").await;
     set_job_setting(&e, "customer_care_agent", "demo_customer", "C-10482").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
@@ -1330,7 +1330,7 @@ async fn the_demo_job_reads_its_start_data_from_demo_backends_db() {
         }),
     )
     .await;
-    let e = crate::common::env_with("conv-start-data", |c| {
+    let e = crate::common::env_with_rules_gates("conv-start-data", |c| {
         c.demo_backends_url = Some(url);
         c.demo_backends_token = Some("demo-secret".into());
     })
@@ -1380,7 +1380,7 @@ async fn a_visitor_turn_gets_empty_start_data() {
     // infer and the qualifier asks for one. The bootstrap job has the retail spaces, no demo setting.
     let (url, seen) =
         fake_start_data(200, json!({"customer": {}, "orders": [], "payments": []})).await;
-    let e = crate::common::env_with("conv-visitor-start", |c| {
+    let e = crate::common::env_with_rules_gates("conv-visitor-start", |c| {
         c.demo_backends_url = Some(url);
         c.demo_backends_token = Some("demo-secret".into());
     })
@@ -1424,7 +1424,7 @@ async fn a_visitor_turn_gets_empty_start_data() {
 #[tokio::test]
 async fn a_demo_backends_failure_is_empty_start_data() {
     // The demo customer is configured, but its backend is down: the turn still runs, with no records.
-    let e = crate::common::env_with("conv-start-down", |c| {
+    let e = crate::common::env_with_rules_gates("conv-start-down", |c| {
         c.demo_backends_url = Some("http://127.0.0.1:9".into());
         c.demo_backends_token = Some("demo-secret".into());
     })
@@ -1461,7 +1461,7 @@ async fn a_demo_backends_failure_is_empty_start_data() {
 
 #[tokio::test]
 async fn no_seeded_demo_content_in_a_new_job() {
-    let e = crate::common::env("conv-no-seed").await;
+    let e = crate::common::env_rules_gates("conv-no-seed").await;
     // 0039 seeded the bootstrap job; 0040 removes it, so even the inherited base has no demo keys.
     let seeded: serde_json::Value =
         sqlx::query_scalar("SELECT settings FROM jobs WHERE key = 'customer_care_agent'")
@@ -1493,7 +1493,7 @@ async fn a_job_without_a_console_customer_starts_as_a_visitor() {
     // A job created without `demo_customer` (the website's `website_chat`, and every other non-retail job)
     // must not adopt a bootstrap demo record: the conversation belongs to a fresh visitor and no demo
     // profile is looked up.
-    let e = crate::common::env("conv-visitor").await;
+    let e = crate::common::env_rules_gates("conv-visitor").await;
     sqlx::query(
         "INSERT INTO jobs (tenant_id, key, label) VALUES ($1::uuid, 'website_chat', 'Website chat')",
     )
@@ -1523,7 +1523,7 @@ async fn a_job_without_a_console_customer_starts_as_a_visitor() {
 /// language: today's English while none is set, Polish once the job's setting is "pl".
 #[tokio::test]
 async fn the_turn_replies_in_the_jobs_language() {
-    let e = crate::common::env("conv-language").await;
+    let e = crate::common::env_rules_gates("conv-language").await;
     let t = crate::common::user();
     let (_, c) = crate::common::send(
         &e.app,
@@ -1586,7 +1586,7 @@ async fn the_turn_replies_in_the_jobs_language() {
 /// (byte-identical to the old literal) while none is set, Polish once the job's setting is "pl".
 #[tokio::test]
 async fn the_published_acknowledgement_follows_the_jobs_language() {
-    let e = crate::common::env_demo("conv-language-published").await;
+    let e = crate::common::env_demo_rules_gates("conv-language-published").await;
     let t = crate::common::user();
     // No language is set: the published turn acknowledges with today's English text, byte-identical.
     let id = conversation_awaiting_reason(&e.app, &t).await;
@@ -1648,7 +1648,7 @@ async fn the_published_acknowledgement_follows_the_jobs_language() {
 /// Customer chat page's chrome can follow it: English while none is set, the job's "pl" once it is.
 #[tokio::test]
 async fn the_conversation_carries_the_jobs_language() {
-    let e = crate::common::env("conv-language-response").await;
+    let e = crate::common::env_rules_gates("conv-language-response").await;
     let t = crate::common::user();
     let (s, c) = crate::common::send(
         &e.app,

@@ -32,7 +32,6 @@ const FIXED: Record<string, string> = {
 	'/api/demo/faults': 'demo_faults',
 	'/api/sources': 'sources',
 	'/api/ingest/jobs': 'ingest_jobs',
-	'/api/providers/slots': 'providers/providers',
 };
 
 /** POST /api/procedures with routes::procedures::create's version and steps-mirror-the-plan checks and codes. */
@@ -91,7 +90,7 @@ function mockCreateRelation(
 /**
  * One request the page made. `path` is the route with the job prefix taken off (`/api/jobs/{job}/cases` is
  * recorded as `/api/cases`, with `job` = its key), so specs name routes as before; `job` is null for tenant
- * routes (`/api/knowledge/…`, `/api/providers`, `/api/me`, …). `tenant` is the `x-active-tenant-id` sent, if any.
+ * routes (`/api/knowledge/…`, `/api/services`, `/api/me`, …). `tenant` is the `x-active-tenant-id` sent, if any.
  */
 export type Sent = {
 	method: string;
@@ -199,140 +198,78 @@ function procedureStore() {
 	};
 }
 
-type LlmRow = {
-	id: string;
-	name: string;
-	kind: string;
-	base_url: string;
-	models: string[];
-	has_token: boolean;
-	secret_fpr: string | null;
-	secret_updated_at: string | null;
-	updated_at: string;
-	updated_by: string | null;
+type ServiceRow = {
+	service: string;
+	source: 'tenant' | 'standard_dependency' | 'unconfigured';
+	destination_url: string | null;
+	provider: string | null;
+	api_format: string | null;
+	model: string | null;
+	token_present: boolean;
+	settings: Record<string, unknown>;
 };
 
 /**
- * `/api/providers` LLM providers, stateful like routes::providers: writes show up on the next GET, a token is never
- * echoed (only `has_token`), DELETE answers 409 `provider_in_use` while a use is bound, and a use takes only its
- * kind (qualify → openai, gates → laya).
+ * `/api/services` tenant services (contract tenant-services v1): stateful like the handlers. Writes show up
+ * on the next GET, a token is never echoed (only `token_present`), the token is preserved on a blank/omitted
+ * write and cleared by `clear_token: true`; DELETE makes a model row unconfigured / restores strata's
+ * standard_dependency. The Test route returns the contract ServiceProbeOut shape.
  */
-function llmProviderStore() {
-	const body = fx('providers/llm_providers');
-	const providers: LlmRow[] = body.providers;
-	const uses: { use: string; provider_id: string | null; model: string | null }[] = body.uses;
-	let n = 0;
+function serviceStore() {
+	const body = fx('services/services') as { services: ServiceRow[] };
+	const services: ServiceRow[] = body.services;
 	const bad = (route: Route, status: number, code: string, message: string) =>
 		ok(route, { error: { code, message } }, status);
-	const apply = (
-		row: LlmRow,
-		b: { name: string; kind: string; base_url: string; models: string[]; token?: string },
-	) => {
-		row.name = b.name;
-		row.kind = b.kind;
-		row.base_url = b.base_url;
-		row.models = b.models;
-		if (b.token !== undefined) {
-			row.has_token = b.token !== '';
-			row.secret_fpr = row.has_token ? 'aaaaaaaa' : null;
-			row.secret_updated_at = row.has_token ? '2026-10-18T12:00:00Z' : null;
-		}
-		row.updated_at = '2026-10-18T12:00:00Z';
-		row.updated_by = E2E_ACTOR;
-		return row;
+	const reset = (row: ServiceRow) => {
+		row.source = row.service.startsWith('strata_') ? 'standard_dependency' : 'unconfigured';
+		row.destination_url = null;
+		row.provider = null;
+		row.api_format = null;
+		row.model = null;
+		row.token_present = false;
+		row.settings = {};
 	};
-	/** The server's rule: at least one model, at most 100. */
-	const invalidModels = (b: { models?: unknown }) =>
-		!Array.isArray(b.models) || b.models.length === 0 || b.models.length > 100;
 	return {
 		handle(route: Route, method: string, p: string) {
-			const [, , id, sub] = p.split('/').filter(Boolean); // ['api', 'providers', id, sub]
-			if (!id && method === 'GET') return ok(route, { ...body, providers, uses });
-			if (!id && method === 'POST') {
-				const b = route.request().postDataJSON();
-				if (invalidModels(b))
-					return bad(route, 400, 'invalid_models', 'models must name at least one model, at most 100.');
-				const row = apply(
-					{
-						id: `aaaaaaaa-0000-4000-8000-00000000f${String(++n).padStart(3, '0')}`,
-						models: [],
-						has_token: false,
-						secret_fpr: null,
-						secret_updated_at: null,
-					} as unknown as LlmRow,
-					b,
-				);
-				providers.push(row);
-				return ok(route, row, 201);
-			}
-			// POST /api/providers/test: unsaved form values. `provider_id` without a token lends the stored token, for
-			// the stored base_url only (422 token_required_for_new_base_url otherwise).
-			if (id === 'test' && !sub && method === 'POST') {
-				const b = route.request().postDataJSON();
-				if (!b.token && b.provider_id) {
-					const prov = providers.find((x) => x.id === b.provider_id);
-					if (!prov) return bad(route, 404, 'not_found', 'no such provider');
-					if (prov.has_token && prov.base_url !== b.base_url)
-						return bad(
-							route,
-							422,
-							'token_required_for_new_base_url',
-							'Changing base_url needs the token again; the stored token is never sent to a new host.',
-						);
-				}
+			const parts = p.split('/').filter(Boolean); // ['api', 'services', key, sub]
+			const key = parts[2];
+			const sub = parts[3];
+			if (!key && method === 'GET') return ok(route, { services });
+			const row = key ? services.find((s) => s.service === key) : undefined;
+			if (!row) return bad(route, 404, 'unknown_service', `no such service: ${key ?? ''}`);
+			if (!sub && method === 'GET') return ok(route, row);
+			if (sub === 'test' && method === 'POST') {
+				const b = route.request().postDataJSON() ?? {};
+				const destination =
+					typeof b.destination_url === 'string' && b.destination_url
+						? b.destination_url
+						: row.destination_url;
+				const unconfigured = row.source === 'unconfigured' && !destination;
 				return ok(route, {
-					...fx('providers/llm_provider_test'),
-					...(b.kind === 'openai' ? { models: ['local-llm', 'qwen3-27b'] } : {}),
+					...fx('services/service_probe'),
+					service: key,
+					source: 'draft',
+					destination_url: destination,
+					state: unconfigured ? 'unconfigured' : 'reachable',
+					http_status: unconfigured ? null : 200,
+					status_class: unconfigured ? null : '2xx',
 				});
 			}
-			// The deployment-wide default (0033): members read it, a super_admin writes it.
-			if (id === 'platform' && !sub && method === 'GET') return ok(route, body.platform_default);
-			if (id === 'platform' && !sub && method === 'PUT') {
-				const b = route.request().postDataJSON();
-				if (!b.base_url || !b.model)
-					return bad(route, 400, 'invalid_body', 'base_url and model are required');
-				const pd = { ...body.platform_default };
-				pd.base_url = b.base_url;
-				pd.model = b.model;
-				pd.configured = true;
-				if (b.token !== undefined) {
-					pd.has_token = b.token !== '';
-					pd.secret_fpr = pd.has_token ? 'bbbbbbbb' : null;
-					pd.secret_updated_at = pd.has_token ? '2026-10-18T12:00:00Z' : null;
-				}
-				pd.updated_at = '2026-10-18T12:00:00Z';
-				pd.updated_by = E2E_ACTOR;
-				body.platform_default = pd;
-				return ok(route, pd);
-			}
-			if (id === 'uses' && sub && method === 'PUT') {
-				const b = route.request().postDataJSON();
-				const want = sub === 'gates' ? 'laya' : 'openai';
-				const prov = providers.find((x) => x.id === b.provider_id);
-				if (b.provider_id && !prov) return bad(route, 404, 'not_found', 'no such provider');
-				if (prov && prov.kind !== want)
-					return bad(route, 400, 'invalid_body', `${sub} needs a ${want} provider`);
-				const row = { use: sub, provider_id: b.provider_id ?? null, model: b.model ?? null };
-				const i = uses.findIndex((u) => u.use === sub);
-				if (i >= 0) uses[i] = row;
-				else uses.push(row);
+			if (!sub && method === 'PUT') {
+				const b = route.request().postDataJSON() ?? {};
+				row.source = 'tenant';
+				if (b.destination_url !== undefined) row.destination_url = b.destination_url || null;
+				if (b.provider !== undefined) row.provider = b.provider || null;
+				if (b.api_format !== undefined) row.api_format = b.api_format || null;
+				if (b.model !== undefined) row.model = b.model || null;
+				if (b.settings !== undefined) row.settings = b.settings;
+				if (b.clear_token === true) row.token_present = false;
+				else if (typeof b.token === 'string' && b.token.trim() !== '') row.token_present = true;
 				return ok(route, row);
 			}
-			const row = providers.find((x) => x.id === decodeURIComponent(id ?? ''));
-			if (!row) return null;
-			if (sub === 'test' && method === 'POST') return ok(route, fx('providers/llm_provider_test'));
-			if (!sub && method === 'PUT') {
-				const b = route.request().postDataJSON();
-				if (invalidModels(b))
-					return bad(route, 400, 'invalid_models', 'models must name at least one model, at most 100.');
-				return ok(route, apply(row, b));
-			}
 			if (!sub && method === 'DELETE') {
-				const bound = uses.filter((u) => u.provider_id === row.id).map((u) => u.use);
-				if (bound.length)
-					return bad(route, 409, 'provider_in_use', `provider is bound to ${bound.join(', ')}`);
-				providers.splice(providers.indexOf(row), 1);
-				return route.fulfill({ status: 204 });
+				reset(row);
+				return ok(route, row);
 			}
 			return null;
 		},
@@ -399,7 +336,7 @@ export async function mockApi(
 	const ontologyRelations: { subject: string; predicate: string; object: string; cardinality: string }[] =
 		fx('ontology_relations').items;
 	const procedures = procedureStore();
-	const llm = llmProviderStore();
+	const serviceState = serviceStore();
 	await page.route(`${API}/**`, async (route) => {
 		const url = new URL(route.request().url());
 		const method = route.request().method();
@@ -525,11 +462,8 @@ export async function mockApi(
 		}
 		if (p === '/api/procedures' && method === 'POST') return mockCreateProcedure(route);
 		if (p === '/api/procedures' && method === 'GET') return ok(route, procedures.list());
-		if (
-			p === '/api/providers' ||
-			(p.startsWith('/api/providers/') && !p.startsWith('/api/providers/slots'))
-		) {
-			const handled = llm.handle(route, method, p);
+		if (p === '/api/services' || p.startsWith('/api/services/')) {
+			const handled = serviceState.handle(route, method, p);
 			if (handled) return handled;
 		}
 		if (method === 'GET' && FIXED[p]) return ok(route, fx(FIXED[p]!));
@@ -578,8 +512,6 @@ export async function mockApi(
 		if (a === 'demo' && b === 'scenarios' && c)
 			return ok(route, { applied: decodeURIComponent(c), changes: [] });
 		if (a === 'demo' && b === 'faults') return ok(route, { ok: true });
-		if (a === 'providers' && b === 'slots' && c && (method === 'PUT' || method === 'DELETE'))
-			return ok(route, fx('providers/providers'));
 		if (a === 'sources' && b === 'preview-columns') return ok(route, fx('source_preview'));
 		if (a === 'sources' && b === 'test' && !c) return ok(route, fx('source_test'));
 		if (a === 'sources' && b && c === 'test') return ok(route, fx('source_test'));
