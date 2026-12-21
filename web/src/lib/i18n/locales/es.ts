@@ -1276,7 +1276,6 @@ export const es: LocaleCatalog = {
 	'jobs.agents.no_streams': 'Su grupo aún no existe en ningún flujo.',
 	'jobs.agents.model_routes': 'Rutas de modelos',
 	'jobs.agents.no_model_routes': 'Ninguna. Este agente es determinista.',
-	'jobs.agents.edit_providers': 'Editar proveedores LLM',
 
 	// Analíticas
 	'jobs.analytics.title': 'Analíticas',
@@ -2146,10 +2145,9 @@ export const es: LocaleCatalog = {
 	'gates.provider.bound': 'Laya vinculado',
 	'gates.provider.model': 'modelo',
 	'gates.provider.default': 'predeterminado',
-	'gates.providers': 'Proveedores',
 	'gates.off_title': 'Las puertas están desactivadas',
-	'gates.off_before': 'Ningún proveedor de Laya está vinculado a ',
-	'gates.off_middle': ', por lo que se omite cada punto de puerta. Vincule uno en ',
+	'gates.off_before': 'El servicio ',
+	'gates.off_middle': ' no está configurado, por lo que se omite cada punto de puerta. Configúrelo en ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'Puntos de puerta',
 	'gates.flow.customer_message': 'Mensaje del cliente',

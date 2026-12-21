@@ -1,7 +1,7 @@
 /**
- * Research runs (plan 18): the Research menu entry and page, the research LLM uses and the external-LLM setting.
- * Shown (owner, 2026-10-25). Set `false` to hide them: the entry goes, the page redirects to the job dashboard, and
- * the provider settings show only the chat uses. The API, the researcher and their data are unchanged either way.
+ * Research runs (plan 18): the Research menu entry and page. Shown (owner, 2026-10-25). Set `false` to hide them:
+ * the entry goes and the page redirects to the job dashboard. The API, the researcher and their data are unchanged
+ * either way.
  */
 export const RESEARCH_ENABLED = true;
 

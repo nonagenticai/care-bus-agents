@@ -1235,7 +1235,6 @@ export const nl: LocaleCatalog = {
 	'jobs.agents.no_streams': 'Zijn groep bestaat nog op geen enkele stream.',
 	'jobs.agents.model_routes': 'Modelroutes',
 	'jobs.agents.no_model_routes': 'Geen. Deze agent is deterministisch.',
-	'jobs.agents.edit_providers': 'LLM-aanbieders bewerken',
 
 	// Analyses
 	'jobs.analytics.title': 'Analyses',
@@ -2080,10 +2079,9 @@ export const nl: LocaleCatalog = {
 	'gates.provider.bound': 'Laya gebonden',
 	'gates.provider.model': 'model',
 	'gates.provider.default': 'standaard',
-	'gates.providers': 'Aanbieders',
 	'gates.off_title': 'Poorten staan uit',
-	'gates.off_before': 'Er is geen Laya-aanbieder gebonden aan ',
-	'gates.off_middle': ', dus elk poortpunt wordt overgeslagen. Bind er een op ',
+	'gates.off_before': 'De dienst ',
+	'gates.off_middle': ' is niet geconfigureerd, dus elk poortpunt wordt overgeslagen. Configureer hem op ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'Poortpunten',
 	'gates.flow.customer_message': 'Klantbericht',

@@ -5,7 +5,7 @@ Assumes the live setup of 2026-11-27: tenant, job `website_chat`, the four conte
 spaces, the seven knowledge stores and their website sources already exist. This
 script completes the job and proves it with one live turn:
 
-  settings -> providers -> gates -> the faq procedure -> ontology ->
+  settings -> services -> gates -> the faq procedure -> ontology ->
   knowledge check -> channel secret -> first answer
 
 Routes are authenticated with a person token (tenant admin / super_admin) plus
@@ -27,10 +27,9 @@ Environment:
   CAREBUS_SKIP_GATES=1    never write gates
   CAREBUS_ACTION_TURNS=1  after the faq turn, drive website_ebook and website_handover
   CAREBUS_EBOOK_EMAIL     default george@nonagentic.ai (the ebook turn's address)
-  LAYA_TOKEN              normally UNSET: the gates provider stores no token and carebus-api mints
-                          the tenant's own laya licence (app=laya, bundle=care-bus) per evaluation.
-                          A value here stores that token on the provider and defeats the per-tenant
-                          licence — pass one only for a tenant's own BYO laya.
+  LAYA_TOKEN              required when decision_model has no tenant row: saved write-only on
+                          decision_model (contract v1 BYO; carebus-api no longer mints a platform
+                          laya licence). Unset and decision_model unconfigured fails the run.
   LAYA_BASE_URL / LAYA_MODEL   default https://api.nonagentic.ai/laya / jev-latest
 
 Exit codes: 0 done; 2 needs the second reviewer token; 4 a required assertion failed.
@@ -64,8 +63,8 @@ SKIP_GATES = os.environ.get("CAREBUS_SKIP_GATES") == "1"
 # Drive the two action procedures (website_ebook, website_handover) after the faq turn.
 ACTION_TURNS = os.environ.get("CAREBUS_ACTION_TURNS") == "1"
 EBOOK_EMAIL = os.environ.get("CAREBUS_EBOOK_EMAIL", "george@nonagentic.ai")
-# Empty = the gates provider stores NO token and carebus-api mints the tenant's own laya licence
-# (licences 080: app=laya, bundle=care-bus) on every evaluation. Never pass a shared token here.
+# decision_model is BYO and stores a tenant token (tenant-services contract v1); read from the
+# environment, never printed or stored anywhere else.
 LAYA_TOKEN = os.environ.get("LAYA_TOKEN", "")
 LAYA_BASE = os.environ.get("LAYA_BASE_URL", "https://api.nonagentic.ai/laya")
 LAYA_MODEL = os.environ.get("LAYA_MODEL", "jev-latest")
@@ -379,55 +378,60 @@ def step_settings() -> None:
     print(f"settings: wrote {sorted(changed)}")
 
 
-def step_providers() -> bool:
-    st, view = call("GET", "/api/providers")
-    view = must(st, view, "read providers")
-    default = view.get("platform_default") or {}
-    print(f"providers: platform default = {default.get('model') or '(unset)'} @ {default.get('base_url') or '(unset)'}")
-    if not default.get("model"):
-        raise Fail("providers: the platform default model is unset; qualify has no model", 4)
-    bound = {u.get("use"): u.get("provider_id") for u in view.get("uses", [])}
-    if SKIP_GATES:
-        print("gates: provider not bound (CAREBUS_SKIP_GATES); gates will be skipped")
-        return False
-    if bound.get("gates"):
-        print("providers: gates already bound")
-        return True
-    provider = next((p for p in view.get("providers", []) if p.get("kind") == "laya"), None)
-    if provider is not None and provider.get("has_token") and not LAYA_TOKEN:
-        # A stored token wins over the mint (gates/mod.rs: the binding's token when it has one), so a
-        # shared/static token here would silently defeat the per-tenant licence. A human decides.
+def service_rows() -> dict:
+    st, view = call("GET", "/api/services")
+    view = must(st, view, "read services")
+    return {s.get("service"): s for s in view.get("services", [])}
+
+
+def step_services() -> bool:
+    rows = service_rows()
+    small = rows.get("llm_small") or {}
+    source = small.get("source") or "missing"
+    print(
+        f"services: llm_small = {source} "
+        f"({small.get('provider') or '-'} / {small.get('model') or '-'} @ "
+        f"{small.get('destination_url') or '-'})"
+    )
+    if source != "tenant" or not small.get("model") or not small.get("destination_url"):
         raise Fail(
-            "providers: the laya provider stores a token; clear it (PUT /api/providers/{id} "
-            '{"token": ""}) to use the tenant\'s own laya licence, or pass LAYA_TOKEN deliberately',
+            "services: llm_small is not configured; save a tenant row at "
+            "PUT /api/services/llm_small (qualify has no model)",
             4,
         )
-    if provider is None:
-        if want({"name": "laya"}, "create the laya provider"):
-            return False
-        body = {"name": "laya", "kind": "laya", "base_url": LAYA_BASE, "models": [LAYA_MODEL]}
-        if LAYA_TOKEN:
-            body["token"] = LAYA_TOKEN
-        st, out = call("POST", "/api/providers", body=body)
-        must(st, out, "create the laya provider")
-        st, view = call("GET", "/api/providers")
-        view = must(st, view, "read providers")
-        provider = next((p for p in view.get("providers", []) if p.get("kind") == "laya"), None)
-        if provider is None:
-            raise Fail("providers: the laya provider vanished after creation")
-        print(
-            "providers: laya provider created "
-            + ("with the given token" if LAYA_TOKEN else "with NO token (per-tenant mint)")
-        )
-    if want({"use": "gates"}, "bind laya to gates"):
+    if SKIP_GATES:
+        print("gates: decision_model not configured (CAREBUS_SKIP_GATES); gates will be skipped")
         return False
-    st, out = call(
-        "PUT",
-        "/api/providers/uses/gates",
-        body={"provider_id": provider["id"], "model": LAYA_MODEL},
+    decision = rows.get("decision_model") or {}
+    if decision.get("source") == "tenant" and decision.get("token_present"):
+        print(
+            "services: decision_model already configured "
+            f"({decision.get('provider') or '-'} / {decision.get('api_format') or '-'} / "
+            f"{decision.get('model') or '-'})"
+        )
+        return True
+    if not LAYA_TOKEN:
+        raise Fail(
+            "services: decision_model needs a tenant token (BYO; the platform no longer mints one). "
+            "Pass LAYA_TOKEN to save it, or configure decision_model on the Services page",
+            4,
+        )
+    if want({"service": "decision_model"}, "configure decision_model"):
+        return False
+    body = {
+        "destination_url": LAYA_BASE,
+        "provider": "laya",
+        "api_format": "systemone_jev",
+        "model": LAYA_MODEL,
+        "token": LAYA_TOKEN,
+    }
+    st, out = call("PUT", "/api/services/decision_model", body=body)
+    out = must(st, out, "configure decision_model")
+    print(
+        "services: decision_model configured "
+        f"({out.get('provider') or '-'} / {out.get('api_format') or '-'} / "
+        f"{out.get('model') or '-'})"
     )
-    must(st, out, "bind laya to gates")
-    print(f"providers: gates bound to {provider['name']} / {LAYA_MODEL}")
     return True
 
 
@@ -781,7 +785,7 @@ def main() -> int:
         print("(dry run: nothing will be written)")
     must(*call("GET", f"/api/jobs/{JOB}/settings"), "reach the job")
     step_settings()
-    gates_bound = step_providers()
+    gates_bound = step_services()
     step_gates(gates_bound)
     step_spaces()
     published_now = step_procedure(PROCEDURE)

@@ -1289,7 +1289,6 @@ export const fr: LocaleCatalog = {
 	'jobs.agents.no_streams': 'Son groupe n’existe encore sur aucun flux.',
 	'jobs.agents.model_routes': 'Routage des modèles',
 	'jobs.agents.no_model_routes': 'Aucun. Cet agent est déterministe.',
-	'jobs.agents.edit_providers': 'Modifier les fournisseurs LLM',
 
 	// Analyses
 	'jobs.analytics.title': 'Analyses',
@@ -2159,10 +2158,9 @@ export const fr: LocaleCatalog = {
 	'gates.provider.bound': 'Laya associé',
 	'gates.provider.model': 'modèle',
 	'gates.provider.default': 'valeur par défaut',
-	'gates.providers': 'Fournisseurs',
 	'gates.off_title': 'Les portes sont désactivées',
-	'gates.off_before': 'Aucun fournisseur Laya n’est associé à ',
-	'gates.off_middle': ' ; chaque point de porte est donc ignoré. Associez-en un dans ',
+	'gates.off_before': 'Le service ',
+	'gates.off_middle': ' n’est pas configuré ; chaque point de porte est donc ignoré. Configurez-le dans ',
 	'gates.off_after': '.',
 	'gates.flow.points_aria': 'Points de porte',
 	'gates.flow.customer_message': 'Message du client',
