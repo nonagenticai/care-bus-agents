@@ -505,12 +505,14 @@ pub async fn refresh(s: &AppState, ctx: &JobCtx, id: Uuid) -> ApiResult<SourceRu
         .iter()
         .flat_map(|j| j.child_job_ids.iter().cloned())
         .collect();
+    // `buffered`, not `buffer_unordered`: lookups run concurrently but are collected in `child_job_ids` order,
+    // so the run's `document_ids` keep the parent's page order instead of racing on response time.
     let children: Vec<(String, ApiResult<Option<ingest::IngestJob>>)> = stream::iter(child_ids)
         .map(move |c| async move {
             let r = ingest::get_job(s, tenant, &c).await;
             (c, r)
         })
-        .buffer_unordered(PARALLEL_DELETES)
+        .buffered(PARALLEL_DELETES)
         .collect()
         .await;
     for (cid, r) in children {
