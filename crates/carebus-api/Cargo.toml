@@ -42,5 +42,5 @@ zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2
 libc = "0.2.191"
 rsa = { version = "0.10.0", features = ["std"] }
 http-body-util = "0.1.5"
-testcontainers-modules = { version = "0.15.0", features = ["postgres"] }
+testcontainers-modules = { version = "0.16.0", features = ["postgres"] }
 tower = { version = "0.5.3", features = ["util"] }
