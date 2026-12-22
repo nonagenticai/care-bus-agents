@@ -69,7 +69,7 @@ pub struct QuestionInput {
     fail: String,
     #[serde(default)]
     tools: Option<Vec<String>>,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::serde_default::yes")]
     enabled: bool,
     #[serde(default)]
     ordinal: i32,
@@ -79,10 +79,6 @@ pub struct QuestionInput {
     /// A regex (Rust `regex` syntax, at most [`MAX_PRECHECK_CHARS`]) that must match before laya is asked.
     #[serde(default)]
     precheck: Option<String>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn request_input() -> String {

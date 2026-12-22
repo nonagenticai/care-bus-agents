@@ -115,6 +115,18 @@ pub fn reject_secret_fields(v: &Value, allowed: &[&str]) -> ApiResult<()> {
     walk("", v, allowed)
 }
 
+/// 400 `invalid_body` unless `v` is a JSON object with no secret-shaped field.
+pub(crate) fn checked_object(v: &Value) -> ApiResult<&serde_json::Map<String, Value>> {
+    let Some(obj) = v.as_object() else {
+        return Err(ApiError::BadRequest(
+            "invalid_body",
+            "The request body must be a JSON object.".into(),
+        ));
+    };
+    reject_secret_fields(v, &[])?;
+    Ok(obj)
+}
+
 /// A `secret_ref` is a Secret name, `^[a-z0-9._-]+(/[a-z0-9._-]+)*$`.
 pub fn valid_secret_ref(r: &str) -> bool {
     !r.is_empty()

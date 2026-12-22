@@ -407,12 +407,7 @@ fn unwrap_nested_slots(slots: &mut Slots) {
         return;
     };
     for (name, value) in map {
-        match value {
-            Value::String(s) => slots.set(name, s),
-            Value::Number(n) => slots.set(name, n.to_string()),
-            Value::Bool(b) => slots.set(name, b.to_string()),
-            _ => {}
-        }
+        slots.set_json_scalar(name, value);
     }
     slots.set("fields", "");
     slots.set("title", "");

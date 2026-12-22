@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
 use chrono::Utc;
+use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sqlx::{PgConnection, PgPool};
@@ -25,6 +26,7 @@ use crate::provider_secret::{self, Secrets};
 use crate::state::AppState;
 use crate::strata_tokens::{StrataApp, StrataCred, StrataTokens};
 use crate::tenancy::{TenantCtx, begin_scoped};
+use crate::upstream::{self, Payload, Reply};
 
 pub const CATALOGUE_JSON: &str =
     include_str!("../../../docs/contracts/tenant-services/v1/catalogue.json");
@@ -1561,6 +1563,44 @@ pub async fn strata_target(
         st.cfg.service_actor,
     )
     .await
+}
+
+/// One strata request acting for `tenant` as `app`: resolve its target (unconfigured is `name`'s 503) and
+/// send `payload` with the resolved credentials. A tenant the static token is not pinned to is 409
+/// `strata_not_provisioned_for_tenant`, and nothing is sent.
+pub(crate) async fn strata_call(
+    s: &AppState,
+    tenant: Uuid,
+    app: StrataApp,
+    name: &'static str,
+    method: Method,
+    path: &str,
+    payload: Payload,
+) -> ApiResult<Reply> {
+    let (base, cred) = strata_target(s, tenant, app)
+        .await?
+        .ok_or(ApiError::Upstream(name))?;
+    upstream::call_with(
+        &s.http,
+        name,
+        Some(&base),
+        cred.auth(),
+        method,
+        path,
+        payload,
+    )
+    .await
+}
+
+/// 409 `strata_not_provisioned_for_tenant` when `app` is configured and its static token is not pinned to
+/// `tenant` (minted tokens: the mint's refusal, and a minted token is cached for the call that follows).
+/// Writes check it first, so the refusal is neither sent nor audited as a write attempt. Unconfigured passes:
+/// the call itself is then the 503.
+pub(crate) async fn provisioned_for(s: &AppState, tenant: Uuid, app: StrataApp) -> ApiResult<()> {
+    // Resolve through the invocation path: a tenant override URL without a tenant token is
+    // typed unconfigured, and the deployment credential is checked only for the deployment URL.
+    strata_target(s, tenant, app).await?;
+    Ok(())
 }
 
 /// Deployment-standard strata dependency defaults plus tenant-override resolution, for callers without an

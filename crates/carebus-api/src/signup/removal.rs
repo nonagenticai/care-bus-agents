@@ -42,7 +42,6 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::error::{ApiError, ApiResult};
-use crate::signup::Signup;
 use crate::signup::licences::registry_name;
 use crate::signup::outcome::{Outcome, upstream};
 use crate::signup::provisioning::{
@@ -50,6 +49,7 @@ use crate::signup::provisioning::{
 };
 use crate::signup::store::{self, Approval, COLUMNS};
 use crate::signup::upstream::UpstreamError;
+use crate::signup::{Signup, load_signup, signup_not_found};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -79,15 +79,6 @@ pub const TICK: Actor<'static> = Actor {
 /// The workspace slug a removal is confirmed with: its licences registry name (name as a slug + the id's last 8 hex).
 pub fn tenant_slug(name: &str, tenant: Uuid) -> String {
     registry_name(name, tenant)
-}
-
-fn not_found(id: &str) -> ApiError {
-    ApiError::Detailed(
-        axum::http::StatusCode::NOT_FOUND,
-        "signup_not_found",
-        format!("no signup {id:?}"),
-        json!({}),
-    )
 }
 
 /// The workspace's current name, read inside its own context; `None` when the row is gone.
@@ -122,17 +113,13 @@ pub async fn start(
     confirm: &str,
     actor: Actor<'_>,
 ) -> ApiResult<()> {
-    let mut tx = st.db.begin().await?;
-    let a = store::get(&mut tx, id)
-        .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
-    tx.commit().await?;
+    let a = load_signup(st, id).await?;
     let tenant = admissible(&a)?;
     // Everything again under the row lock, in the workspace's context (the audit row is its data).
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
     let a = store::lock(&mut tx, id)
         .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
+        .ok_or_else(|| signup_not_found(&id.to_string()))?;
     if admissible(&a)? != tenant {
         return Err(ApiError::Conflict(
             "signup_not_approved",
@@ -242,16 +229,12 @@ fn admissible(a: &Approval) -> ApiResult<Uuid> {
 /// The super_admin Retry of a removal that is `pending`, `blocked` or `failed`: its failed and blocked steps go back
 /// to `pending` and the run starts now. 409 `signup_not_removed` | `removal_done` | `removal_in_progress`.
 pub async fn retry(st: &AppState, sg: &Signup, id: Uuid, actor: Actor<'_>) -> ApiResult<()> {
-    let mut tx = st.db.begin().await?;
-    let a = store::get(&mut tx, id)
-        .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
-    tx.commit().await?;
+    let a = load_signup(st, id).await?;
     let tenant = retryable(&a)?;
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
     let a = store::lock(&mut tx, id)
         .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
+        .ok_or_else(|| signup_not_found(&id.to_string()))?;
     retryable(&a)?;
     let leased: bool = sqlx::query_scalar(
         "SELECT removal_lease_until IS NOT NULL AND removal_lease_until > now() FROM signup_approvals WHERE id = $1",
