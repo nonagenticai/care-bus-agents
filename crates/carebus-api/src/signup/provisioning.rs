@@ -352,9 +352,7 @@ pub async fn reject(
 /// Undo what an aborted approve of the REJECTED signup `a` founded, record it in `reject_repair`, and schedule a
 /// retry when a part failed. Returns the record (`{}` when there was nothing to undo).
 pub async fn repair(st: &AppState, sg: &Signup, a: &Approval) -> ApiResult<Value> {
-    let mut tx = st.db.begin().await?;
-    let rows = store::steps(&mut tx, a.id).await?;
-    tx.commit().await?;
+    let rows = store::steps_for(st, a.id).await?;
     let planned = planned_tenant(&rows);
     let minted = identity(&rows);
     let mut out = serde_json::Map::new();

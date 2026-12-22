@@ -202,13 +202,14 @@ pub fn provider_scope(tenant: uuid::Uuid, provider: uuid::Uuid) -> String {
 mod tests {
     use super::*;
 
-    /// Test keys are built at runtime from a byte range, so no key literal is ever committed.
-    fn b64(bytes: impl IntoIterator<Item = u8>) -> String {
-        STANDARD.encode(bytes.into_iter().collect::<Vec<u8>>())
-    }
+    use crate::test_support::test_b64;
 
     fn keys_json() -> String {
-        format!(r#"{{"k1":"{}","k2":"{}"}}"#, b64(0u8..32), b64(32u8..64))
+        format!(
+            r#"{{"k1":"{}","k2":"{}"}}"#,
+            test_b64(0u8..32),
+            test_b64(32u8..64)
+        )
     }
 
     fn keyring() -> Keyring {
@@ -281,9 +282,12 @@ mod tests {
                 .contains(KEYS_VAR)
         );
         assert!(
-            Keyring::parse(Some(&format!(r#"{{"k1":"{}"}}"#, b64(0u8..16))), Some("k1"))
-                .unwrap_err()
-                .contains("exactly 32 bytes")
+            Keyring::parse(
+                Some(&format!(r#"{{"k1":"{}"}}"#, test_b64(0u8..16))),
+                Some("k1")
+            )
+            .unwrap_err()
+            .contains("exactly 32 bytes")
         );
         assert!(
             Keyring::parse(Some(&keys_json()), Some("nope"))
@@ -292,14 +296,14 @@ mod tests {
         );
         assert!(
             Keyring::parse(
-                Some(&format!(r#"{{"bad kid!":"{}"}}"#, b64(0u8..32))),
+                Some(&format!(r#"{{"bad kid!":"{}"}}"#, test_b64(0u8..32))),
                 Some("bad kid!")
             )
             .unwrap_err()
             .contains("kid must match")
         );
         let k = keyring();
-        assert!(!format!("{k:?}").contains(&b64(0u8..32)));
+        assert!(!format!("{k:?}").contains(&test_b64(0u8..32)));
         assert!(format!("{k:?}").contains("k1"));
     }
 }
