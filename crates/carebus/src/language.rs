@@ -98,9 +98,10 @@ mod tests {
         assert!(!is_supported("PL") && !is_supported("xx"));
         assert_eq!(codes(), ["ar", "de", "en", "es", "fr", "he", "nl", "pl"]);
         assert_eq!(name(Some("de-DE")), "German");
-        assert_eq!(native_name("nl"), Some("Nederlands"));
-        assert_eq!(native_name("he"), Some("עברית"));
-        assert_eq!(native_name("xx"), None);
+        assert_eq!(
+            ["nl", "he", "xx"].map(native_name),
+            [Some("Nederlands"), Some("עברית"), None]
+        );
     }
 
     #[test]
