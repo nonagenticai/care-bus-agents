@@ -17,17 +17,7 @@ pub fn require(key: Option<&SourceKey>) -> ApiResult<&SourceKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::Engine;
-    use base64::engine::general_purpose::STANDARD;
-
-    /// Test keys are built at runtime from a byte range, so no key literal is ever committed.
-    fn b64(bytes: impl IntoIterator<Item = u8>) -> String {
-        STANDARD.encode(bytes.into_iter().collect::<Vec<u8>>())
-    }
-
-    fn key() -> String {
-        b64(0u8..32)
-    }
+    use carebus::test_support::test_key;
 
     #[tokio::test]
     async fn require_is_503_not_configured_without_a_key() {
@@ -39,7 +29,7 @@ mod tests {
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(v["error"]["code"], "not_configured");
-        let k = SourceKey::from_base64(&key()).unwrap();
+        let k = SourceKey::from_base64(&test_key()).unwrap();
         assert!(require(Some(&k)).is_ok());
     }
 }

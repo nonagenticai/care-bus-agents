@@ -5,6 +5,9 @@ use serde::Serialize;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::error::ApiResult;
+use crate::state::AppState;
+
 #[derive(Debug, Clone, Serialize, sqlx::FromRow)]
 pub struct Approval {
     pub id: Uuid,
@@ -313,6 +316,14 @@ pub async fn steps(conn: &mut PgConnection, id: Uuid) -> Result<Vec<StepRow>, sq
     .bind(id)
     .fetch_all(conn)
     .await
+}
+
+/// The journal of `id`, read in a short transaction of its own.
+pub(crate) async fn steps_for(st: &AppState, id: Uuid) -> ApiResult<Vec<StepRow>> {
+    let mut tx = st.db.begin().await?;
+    let rows = steps(&mut tx, id).await?;
+    tx.commit().await?;
+    Ok(rows)
 }
 
 pub async fn steps_many(

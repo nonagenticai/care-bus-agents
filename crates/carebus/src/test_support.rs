@@ -1,5 +1,7 @@
 //! Test-only fixtures shared by the carebus crates' tests.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde_json::Value;
 
 use crate::interaction::StartData;
@@ -24,4 +26,15 @@ pub fn demo_start_data() -> StartData {
         orders,
         payments,
     }
+}
+
+/// Standard base64 of a byte range. Test keys are built at runtime from a byte range, so no key
+/// literal is ever committed.
+pub fn test_b64(bytes: impl IntoIterator<Item = u8>) -> String {
+    STANDARD.encode(bytes.into_iter().collect::<Vec<u8>>())
+}
+
+/// The test source key: standard base64 of bytes 0..32.
+pub fn test_key() -> String {
+    test_b64(0u8..32)
 }
