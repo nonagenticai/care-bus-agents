@@ -24,6 +24,7 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
+use crate::lock;
 
 pub const DEFAULT_APP_KEY: &str = "care-bus";
 pub const DEFAULT_CACHE_TTL_SECS: u64 = 300;
@@ -165,10 +166,6 @@ pub fn is_valid(l: &ActiveLicence, tenant: Uuid, app_key: &str, now: DateTime<Ut
         && unexpired
         && l.app.as_ref().is_some_and(|a| a.key == app_key)
         && same_tenant
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 #[derive(Deserialize)]

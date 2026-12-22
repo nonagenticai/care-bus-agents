@@ -37,6 +37,8 @@ pub mod scope;
 pub mod scopes;
 pub mod spaces;
 pub mod supervisor;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod tools;
 pub mod toolschema;
 pub mod worker;

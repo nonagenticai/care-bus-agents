@@ -5,12 +5,12 @@ use axum::{Json, Router, routing::get};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 
 use crate::error::{ApiError, ApiQuery, ApiResult};
 use crate::page::{Page, Paged};
 use crate::state::AppState;
-use crate::tenancy::Member;
+use crate::tenancy::{JobCtx, Member, TenantCtx};
 
 /// Writes one audit row on a scoped connection (`TenantCtx::begin` / `JobCtx::begin`): `tenant_id` and `job_id`
 /// come from the column defaults, i.e. the transaction's GUCs (job empty = a tenant-level action).
@@ -38,6 +38,58 @@ pub async fn record(
     .bind(details)
     .execute(conn)
     .await?;
+    Ok(())
+}
+
+/// One audit row in the job's scope (`JobCtx::begin`), in its own transaction.
+pub async fn record_job(
+    db: &PgPool,
+    ctx: &JobCtx,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    ok: bool,
+    details: Value,
+) -> ApiResult<()> {
+    let mut tx = ctx.begin(db).await?;
+    record(
+        &mut tx,
+        &ctx.t.caller.actor,
+        ctx.t.caller.actor_type(),
+        action,
+        resource_type,
+        resource_id,
+        ok,
+        details,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// One audit row in the request's tenant (`TenantCtx::begin`; job GUC empty), in its own transaction.
+pub async fn record_tenant(
+    db: &PgPool,
+    ctx: &TenantCtx,
+    action: &str,
+    resource_type: &str,
+    resource_id: &str,
+    ok: bool,
+    details: Value,
+) -> ApiResult<()> {
+    let mut tx = ctx.begin(db).await?;
+    record(
+        &mut tx,
+        &ctx.caller.actor,
+        ctx.caller.actor_type(),
+        action,
+        resource_type,
+        resource_id,
+        ok,
+        details,
+    )
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

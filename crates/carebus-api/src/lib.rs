@@ -43,6 +43,11 @@ use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method};
 use tower_http::cors::CorsLayer;
 
+/// Locks `m`, recovering the inner guard when the mutex is poisoned.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 pub fn router(state: state::AppState) -> Router {
     let cors = cors_layer(&state.cfg.cors_origins);
     let app = routes::all()
