@@ -33,3 +33,28 @@ pub(super) fn upstream(code: &'static str, e: &UpstreamError) -> Outcome {
         Some(_) => Outcome::Fail(code, msg),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upstream_failures_classify_by_status() {
+        let retry = |s: Option<u16>| {
+            matches!(
+                upstream("x", &UpstreamError::new(s, "m")),
+                Outcome::Retry(..)
+            )
+        };
+        // Transport failures and transient statuses retry.
+        assert!(retry(None));
+        assert!(retry(Some(502)));
+        assert!(retry(Some(503)));
+        assert!(retry(Some(429)));
+        assert!(retry(Some(408)));
+        // Other statuses are refusals.
+        assert!(!retry(Some(400)));
+        assert!(!retry(Some(403)));
+        assert!(!retry(Some(409)));
+    }
+}

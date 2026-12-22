@@ -218,17 +218,7 @@ async fn approve_claimed(
 ) -> ApiResult<Decision> {
     let id = a.id;
     let mut tx = st.db.begin().await?;
-    for (i, step) in STEPS.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO signup_provisioning_steps (signup_id, step, ord, status, attempts, data, next_attempt_at) \
-             VALUES ($1, $2, $3, 'pending', 0, '{}', now()) ON CONFLICT DO NOTHING",
-        )
-        .bind(id)
-        .bind(*step)
-        .bind(i16::try_from(i + 1).unwrap_or(i16::MAX))
-        .execute(&mut *tx)
-        .await?;
-    }
+    store::seed_steps(&mut tx, store::StepJournal::Provisioning, id, &STEPS).await?;
     let gating: Vec<String> = STEPS[..GATING].iter().map(|s| s.to_string()).collect();
     sqlx::query(
         "UPDATE signup_provisioning_steps \
@@ -1533,22 +1523,6 @@ mod tests {
         assert_eq!(backoff_secs(2), 120.0);
         assert_eq!(backoff_secs(4), 480.0);
         assert_eq!(backoff_secs(20), 6.0 * 3600.0);
-    }
-
-    #[test]
-    fn upstream_failures_classify_by_status() {
-        let retry = |s: Option<u16>| {
-            matches!(
-                upstream("x", &UpstreamError::new(s, "m")),
-                Outcome::Retry(..)
-            )
-        };
-        assert!(retry(None));
-        assert!(retry(Some(503)));
-        assert!(retry(Some(429)));
-        assert!(retry(Some(408)));
-        assert!(!retry(Some(400)));
-        assert!(!retry(Some(403)));
     }
 
     #[test]

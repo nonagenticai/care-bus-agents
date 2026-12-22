@@ -174,16 +174,7 @@ pub async fn start(
     .bind(actor.id)
     .execute(&mut *tx)
     .await?;
-    for (i, step) in STEPS.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO signup_removal_steps (signup_id, step, ord) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(id)
-        .bind(*step)
-        .bind(i16::try_from(i + 1).unwrap_or(i16::MAX))
-        .execute(&mut *tx)
-        .await?;
-    }
+    store::seed_steps(&mut tx, store::StepJournal::Removal, id, &STEPS).await?;
     audit::record(
         &mut tx,
         actor.id,
@@ -937,20 +928,5 @@ mod tests {
     fn the_slug_is_the_licences_registry_name() {
         let id = Uuid::parse_str("03533460-c986-4000-8000-0000deadbeef").unwrap();
         assert_eq!(tenant_slug("Globex Clinics", id), "globex-clinics-deadbeef");
-    }
-
-    #[test]
-    fn upstream_failures_classify_by_status() {
-        let retry = |s: Option<u16>| {
-            matches!(
-                upstream("x", &UpstreamError::new(s, "m")),
-                Outcome::Retry(..)
-            )
-        };
-        assert!(retry(None));
-        assert!(retry(Some(502)));
-        assert!(retry(Some(429)));
-        assert!(!retry(Some(403)));
-        assert!(!retry(Some(409)));
     }
 }

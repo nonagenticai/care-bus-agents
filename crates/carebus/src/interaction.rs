@@ -423,8 +423,8 @@ fn language_code(text: &str) -> Option<&'static str> {
             crate::language::LANGUAGES
                 .iter()
                 .copied()
-                .find(|(code, name)| *code == word.as_str() || name.to_ascii_lowercase() == word)
-                .map(|(code, _)| code)
+                .find(|(code, name, _)| *code == word.as_str() || name.to_ascii_lowercase() == word)
+                .map(|(code, _, _)| code)
         })
 }
 

@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use carebus::mcp_http::HttpMcp;
+use carebus::optional_var_trimmed as env;
 use carebus_api::config::{parse_provider_keyring, parse_source_key, parse_strata_tenant};
 use carebus_api::mcp_tasks::TaskPoller;
 use carebus_api::research::llm::OpenAiLlm;
@@ -32,10 +33,6 @@ use carebus_api::services::StrataTargetConfig;
 use carebus_api::strata_tokens::{BundleTokenConfig, StrataTokens};
 use sqlx::postgres::PgPoolOptions;
 use tokio::sync::watch;
-
-fn env(k: &str) -> Option<String> {
-    std::env::var(k).ok().filter(|v| !v.trim().is_empty())
-}
 
 fn num<T: std::str::FromStr>(k: &str, default: T) -> Result<T> {
     match env(k) {

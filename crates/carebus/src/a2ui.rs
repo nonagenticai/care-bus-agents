@@ -17,24 +17,11 @@ pub const BASIC_CATALOG: &str = "https://a2ui.org/specification/v1_0/catalogs/ba
 /// One surface per conversation flow. Stable across the phases: `updateComponents` targets it.
 const SURFACE_ID: &str = "common-practice";
 
-/// `(code, native name)`, in the order the picker lists them.
-const EDITIONS: [(&str, &str); 8] = [
-    ("en", "English"),
-    ("nl", "Nederlands"),
-    ("de", "Deutsch"),
-    ("fr", "Français"),
-    ("es", "Español"),
-    ("pl", "Polski"),
-    ("ar", "العربية"),
-    ("he", "עברית"),
-];
+/// The picker's language order; the native labels come from [`crate::language::LANGUAGES`].
+const EDITION_ORDER: [&str; 8] = ["en", "nl", "de", "fr", "es", "pl", "ar", "he"];
 
 fn native_name(code: &str) -> &str {
-    EDITIONS
-        .iter()
-        .find(|(c, _)| *c == code)
-        .map(|(_, name)| *name)
-        .unwrap_or(code)
+    crate::language::native_name(code).unwrap_or(code)
 }
 
 fn direction(language: &str) -> &'static str {
@@ -120,8 +107,9 @@ fn picker(language: &str) -> Vec<Value> {
         json!({"id": "title", "component": "Text", "text": "Common Practice", "variant": "body"}),
         json!({"id": "blurb", "component": "Text", "text": "Choose the edition you'd like — free EPUB.", "variant": "caption"}),
     ];
-    let mut edition_ids = Vec::with_capacity(EDITIONS.len());
-    for (code, name) in EDITIONS {
+    let mut edition_ids = Vec::with_capacity(EDITION_ORDER.len());
+    for code in EDITION_ORDER {
+        let name = native_name(code);
         let id = format!("ed-{code}");
         let label = format!("ed-{code}-label");
         edition_ids.push(Value::from(id.clone()));
@@ -385,14 +373,25 @@ mod tests {
             .iter()
             .filter(|c| c.get("component").and_then(Value::as_str) == Some("Button"))
             .collect();
-        assert_eq!(buttons.len(), EDITIONS.len());
-        for (button, (code, _)) in buttons.iter().zip(EDITIONS) {
+        assert_eq!(buttons.len(), EDITION_ORDER.len());
+        assert_eq!(
+            EDITION_ORDER,
+            ["en", "nl", "de", "fr", "es", "pl", "ar", "he"]
+        );
+        for (button, code) in buttons.iter().zip(EDITION_ORDER) {
             assert_eq!(
                 button["action"]["event"]["name"], "select_edition",
                 "button for {code}"
             );
             assert_eq!(button["action"]["event"]["context"]["language"], code);
             assert_eq!(button["variant"], "borderless");
+            let label_id = format!("ed-{code}-label");
+            let label = comps
+                .iter()
+                .find(|c| c.get("id").and_then(Value::as_str) == Some(label_id.as_str()))
+                .expect("edition label");
+            let native = crate::language::native_name(code).expect("canonical language");
+            assert_eq!(label["text"], format!("{native} ({code})"));
         }
         let create = messages[0]["createSurface"].as_object().unwrap();
         assert_eq!(create["catalogId"], BASIC_CATALOG);
