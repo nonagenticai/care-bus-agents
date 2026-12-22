@@ -617,8 +617,7 @@
 				{#each FILTERS as [f, nameKey] (f)}
 					<button
 						type="button"
-						class="tab"
-						class:on={filter === f}
+						class={['tab', { on: filter === f }]}
 						aria-pressed={filter === f}
 						onclick={() => show(f)}
 					>
@@ -669,9 +668,9 @@
 						</thead>
 						<tbody>
 							{#each rows as s (s.id)}
-								{@const st = rowState(s)}
-								{@const sum = stepSummary(s.steps)}
-								<tr data-testid="signup-row" data-id={s.id} class:sel={selectedId === s.id}>
+								{const st = $derived(rowState(s))}
+								{const sum = $derived(stepSummary(s.steps))}
+								<tr data-testid="signup-row" data-id={s.id} class={{ sel: selectedId === s.id }}>
 									<td class="nowrap">{when(s.created_at)}</td>
 									<td>
 										<button class="linkish" type="button" onclick={() => select(s.id)} dir="auto">
@@ -801,8 +800,8 @@
 			retry={() => selectedId && void readDetail(selectedId)}
 		/>
 	{:else}
-		{@const s = detail}
-		{@const st = rowState(s)}
+		{const s = $derived(detail)}
+		{const st = $derived(rowState(s))}
 		<div class="stack" data-testid="signup-detail" data-id={s.id}>
 			{#if modeNote}<Callout kind="info" title={t('admin.onboarding.already_decided')}>
 					{modeNote}

@@ -10,7 +10,10 @@
 	const entity = $derived(data.entity);
 </script>
 
-<div class="onto-node {entity.scope}" class:selected class:hidden={entity.hidden} data-entity={entity.name}>
+<div
+	class={['onto-node ', entity.scope, { selected: selected, hidden: entity.hidden }]}
+	data-entity={entity.name}
+>
 	<Handle id="left-in" type="target" position={Position.Left} isConnectable={false} />
 	<Handle id="left-out" type="source" position={Position.Left} isConnectable={false} />
 	<div class="onto-head">

@@ -2,6 +2,7 @@
 	import { ICON } from '../icons';
 	import { formatTime, initials, type LineStatus } from '../looks';
 	import { t, type ChatKey } from '../messages';
+	import { fromAction } from 'svelte/attachments';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
@@ -32,7 +33,7 @@
 				aria-live="polite"
 				aria-relevant="additions"
 				tabindex="0"
-				use:stick={lines.length + (typing ? 0.5 : 0)}
+				{@attach fromAction(stick, () => lines.length + (typing ? 0.5 : 0))}
 			>
 				<div class="sk-intro">
 					<div class="sk-intro-hash" aria-hidden="true">#</div>
@@ -43,15 +44,14 @@
 					{#if m.role === 'system'}
 						<div class="sk-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
-						{@const you = m.role === 'customer'}
+						{const you = $derived(m.role === 'customer')}
 						<div
-							class="sk-line"
-							class:failed={m.status === 'failed' || m.status === 'unknown'}
+							class={['sk-line', { failed: m.status === 'failed' || m.status === 'unknown' }]}
 							data-testid="chat-message"
 							data-role={m.role}
 							data-status={m.status}
 						>
-							<div class="sk-ava" class:you aria-hidden="true">
+							<div class={['sk-ava', { you: you }]} aria-hidden="true">
 								{initials(you ? customerName : agentName)}
 							</div>
 							<div class="sk-line-body">

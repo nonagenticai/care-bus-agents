@@ -316,7 +316,7 @@
 				<p class="muted">{t('jobs_content.research.limits_hint')}</p>
 				<div class="form-grid">
 					{#each BUDGET_KEYS as k (k)}
-						{@const rule = BUDGET_RULES[k]}
+						{const rule = $derived(BUDGET_RULES[k])}
 						<label class="field">
 							<span class="label">{t(rule.labelKey)}</span>
 							<input

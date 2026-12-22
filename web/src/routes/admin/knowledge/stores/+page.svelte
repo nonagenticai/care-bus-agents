@@ -167,8 +167,7 @@
 			{#each storeTree(stores.value.data.items) as { node, depth }}
 				<button
 					type="button"
-					class="kn-node"
-					class:on={sel?.id === node.id}
+					class={['kn-node', { on: sel?.id === node.id }]}
 					style="--d:{depth}"
 					onclick={() => pick(node)}
 				>

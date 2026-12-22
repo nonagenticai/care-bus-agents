@@ -93,7 +93,7 @@
 {:else if release.value.state === 'empty'}
 	<div class="empty">{t('jobs_content.release.empty')}</div>
 {:else}
-	{@const r = release.value.data!}
+	{const r = $derived(release.value.data!)}
 	<Card title={t('jobs_content.release.current')} sub={r.release_id}>
 		<KeyValues
 			pairs={[

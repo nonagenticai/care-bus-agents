@@ -198,7 +198,7 @@
 {:else if !detail}
 	<p class="muted">{t('common.loading')}</p>
 {:else}
-	{@const m = detail.matter}
+	{const m = $derived(detail.matter)}
 	<section
 		class="lm-detail"
 		aria-label={t('jobs_content.matters.detail.section_aria', { matter: matterLabel(m) })}
@@ -272,7 +272,7 @@
 			</thead>
 			<tbody>
 				{#each detail.members as x (x.user_sub)}
-					{@const last = isLastLead(detail.members, x.user_sub)}
+					{const last = $derived(isLastLead(detail.members, x.user_sub))}
 					<tr>
 						<td>
 							<span dir="auto">{x.display_name ?? x.user_sub}</span>

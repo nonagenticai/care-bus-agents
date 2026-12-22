@@ -287,7 +287,7 @@
 						</div>{/if}
 				{/each}
 				{#each chat.outbox.items as p (p.id)}
-					<div class="bub user pending" class:failed={p.status === 'failed'}>
+					<div class={['bub user pending', { failed: p.status === 'failed' }]}>
 						<span class="txt" dir="auto">{p.text}</span>
 						<span class="qtag">
 							{t(OUTBOX_STATUS[p.status])}
@@ -442,7 +442,9 @@
 						</div>
 						<div>
 							<dt>{t('console.activity.outcome')}</dt>
-							<dd class:bad={act.bad} dir="auto">{act.outcome ?? t('console.activity.no_resolution')}</dd>
+							<dd class={{ bad: act.bad }} dir="auto">
+								{act.outcome ?? t('console.activity.no_resolution')}
+							</dd>
 						</div>
 						<div>
 							<dt>{act.endedAt !== null ? t('console.activity.took') : t('console.activity.elapsed')}</dt>
@@ -467,8 +469,7 @@
 			<div class="buses">
 				{#each lanes as lane (lane.id)}
 					<section
-						class="panel bus"
-						class:dead={lane.id === 'dead'}
+						class={['panel bus', { dead: lane.id === 'dead' }]}
 						style="--c:var({lane.cls})"
 						aria-label={lane.title}
 						data-pane="activity"
@@ -494,15 +495,20 @@
 									{t('console.bus.no_events', { caseId: caseFilter })}
 								</div>{/if}
 							{#each shown(lane.id) as e (busKey(e))}
-								{@const dir = direction(e.envelope.topic)}
-								{@const ack = store.ackOf(e)}
-								{@const ev = eventOf(e.envelope.topic)}
+								{const dir = $derived(direction(e.envelope.topic))}
+								{const ack = $derived(store.ackOf(e))}
+								{const ev = $derived(eventOf(e.envelope.topic))}
 								<button
 									type="button"
-									class="msg fresh {dir}"
-									class:bad={isBad(e)}
-									class:rel={hoverCid !== null && hoverCid === e.envelope.correlation_id}
-									class:sel={store.selected !== null && busKey(store.selected) === busKey(e)}
+									class={[
+										'msg fresh ',
+										dir,
+										{
+											bad: isBad(e),
+											rel: hoverCid !== null && hoverCid === e.envelope.correlation_id,
+											sel: store.selected !== null && busKey(store.selected) === busKey(e),
+										},
+									]}
 									onclick={() => {
 										store.selected = e;
 										view = 'details';
@@ -530,8 +536,7 @@
 									{#if summary(e)}<span class="sum">{summary(e)}</span>{/if}
 									<span class="meta">
 										<span class="skey">{e.stream}</span><span>{e.entry_id}</span>{#if ack}<span
-												class="ack"
-												class:done={ack === 'acked'}
+												class={['ack', { done: ack === 'acked' }]}
 												title={ack === 'acked'
 													? t('console.bus.ack_acked_title', { group: e.consumer_group ?? '' })
 													: t('console.bus.ack_pending_title', {

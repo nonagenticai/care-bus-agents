@@ -29,7 +29,7 @@
 	);
 </script>
 
-<div class="ans" class:fired data-testid="answer-{q.key}">
+<div class={['ans', { fired: fired }]} data-testid="answer-{q.key}">
 	<div class="head">
 		<span class="mono key">{q.key}</span>
 		<Chip text={q.type} variant="accent" />

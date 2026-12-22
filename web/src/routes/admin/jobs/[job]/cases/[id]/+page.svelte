@@ -84,7 +84,7 @@
 {:else if detail.value.state === 'unavailable'}
 	<Unavailable reason={detail.value.reason} retry={() => detail.refresh()} />
 {:else if c}
-	<div class="case-page" class:focus>
+	<div class={['case-page', { focus: focus }]}>
 		<header class="case-head">
 			<div class="ident">
 				<a class="back" href={back}>{t('jobs.cases.back')}</a>
@@ -159,7 +159,7 @@
 			</div>
 		{/if}
 
-		<div class="bus" class:with-detail={!!selected}>
+		<div class={['bus', { 'with-detail': !!selected }]}>
 			<Card cls="flush trace-card">
 				<header class="trace-head">
 					<div>
@@ -181,14 +181,13 @@
 						{#each rows as r (key(r.ev))}
 							<button
 								type="button"
-								class="seq-row"
-								class:on={key(r.ev) === openKey}
+								class={['seq-row', { on: key(r.ev) === openKey }]}
 								aria-pressed={key(r.ev) === openKey}
 								onclick={() => (openKey = openKey === key(r.ev) ? '' : key(r.ev))}
 							>
 								<span class="t">+{fmt.ms(r.t_ms)}</span>
 								{#each ['customer', 'worker', 'tool'] as lane}
-									<span class="lane" class:has-ev={r.lane === lane}>
+									<span class={['lane', { 'has-ev': r.lane === lane }]}>
 										{#if r.lane === lane}
 											<span class="lane-tag">{laneLabel(lane)}</span>
 											<span

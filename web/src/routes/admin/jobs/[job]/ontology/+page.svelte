@@ -307,8 +307,7 @@
 			<span class="flabel">{t('ontology.filter.industry')}</span>
 			<button
 				type="button"
-				class="chip"
-				class:accent={filter.industry === 'all'}
+				class={['chip', { accent: filter.industry === 'all' }]}
 				aria-pressed={filter.industry === 'all'}
 				onclick={() => pickIndustry('all')}
 			>
@@ -317,8 +316,7 @@
 			{#each industries as ind}
 				<button
 					type="button"
-					class="chip"
-					class:accent={filter.industry === ind}
+					class={['chip', { accent: filter.industry === ind }]}
 					aria-pressed={filter.industry === ind}
 					onclick={() => pickIndustry(ind)}
 				>
@@ -330,8 +328,7 @@
 			<span class="flabel">{t('ontology.filter.department')}</span>
 			<button
 				type="button"
-				class="chip"
-				class:accent={filter.department === 'all'}
+				class={['chip', { accent: filter.department === 'all' }]}
 				aria-pressed={filter.department === 'all'}
 				onclick={() => (filter.department = 'all')}
 			>
@@ -340,8 +337,7 @@
 			{#each departments as d}
 				<button
 					type="button"
-					class="chip"
-					class:accent={filter.department === d}
+					class={['chip', { accent: filter.department === d }]}
 					aria-pressed={filter.department === d}
 					onclick={() => (filter.department = d)}
 				>
@@ -410,7 +406,7 @@
 					</thead>
 					<tbody>
 						{#each graph.edges as e (e.id)}
-							{@const r = e.data!.relation}
+							{const r = $derived(e.data!.relation)}
 							<tr>
 								<td data-label={t('ontology.col.subject')} dir="auto">{labelOf(r.subject)}</td>
 								<td class="mono" data-label={t('ontology.col.predicate')} dir="auto">

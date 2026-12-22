@@ -150,8 +150,7 @@
 {#if open}
 	<div class="scrim" role="presentation" bind:this={scrim} onclick={requestClose}></div>
 	<div
-		class="drawer"
-		class:wide
+		class={['drawer', { wide: wide }]}
 		role="dialog"
 		aria-modal="true"
 		aria-labelledby={titleId}

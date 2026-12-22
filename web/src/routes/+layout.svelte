@@ -232,7 +232,7 @@
 				{#each items as [href, label, icon]}
 					<a
 						{href}
-						class:on={isOn(href)}
+						class={{ on: isOn(href) }}
 						aria-current={isOn(href) ? 'page' : undefined}
 						onclick={() => (navOpen = false)}
 					>
@@ -299,7 +299,7 @@
 		</div>
 	</main>
 {:else}
-	<div class="shell" class:nav-collapsed={collapsed && !narrow}>
+	<div class={['shell', { 'nav-collapsed': collapsed && !narrow }]}>
 		{#if !narrow}
 			<aside class="side" id="main-navigation" aria-label={t('shell.main_navigation')}>
 				<div class="brand">

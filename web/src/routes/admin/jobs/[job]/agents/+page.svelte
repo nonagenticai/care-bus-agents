@@ -63,7 +63,7 @@
 	<div class="empty">{t('jobs.agents.empty')}</div>
 {:else}
 	{#each GROUPS as [kind, labelKey]}
-		{@const list = agents.value.data.items.filter((a) => a.kind === kind)}
+		{const list = $derived(agents.value.data.items.filter((a) => a.kind === kind))}
 		{#if list.length}
 			<Card title="{t(labelKey)} · {list.length}">
 				<div class="grid g3">
@@ -97,9 +97,9 @@
 							{/if}
 							<span class="muted">
 								{tp('jobs.agents.consumers', a.consumers)} ·
-								<b class:warn-num={a.status === 'warn'}>{a.pending}</b>
+								<b class={{ 'warn-num': a.status === 'warn' }}>{a.pending}</b>
 								{t('jobs.agents.pending_word')} · {t('jobs.agents.lag_word')}
-								<b class:warn-num={a.status === 'warn'}>{a.lag}</b>
+								<b class={{ 'warn-num': a.status === 'warn' }}>{a.lag}</b>
 							</span>
 						</button>
 					{/each}

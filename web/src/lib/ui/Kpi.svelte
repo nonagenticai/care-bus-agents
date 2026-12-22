@@ -26,7 +26,7 @@
 		{#if unavailable}
 			<span class="vs" dir="auto">{t('ui.kpi.unavailable', { reason: unavailable })}</span>
 		{:else if delta != null}
-			<span class="delta" class:good={isGood} class:bad={!isGood}>
+			<span class={['delta', { good: isGood, bad: !isGood }]}>
 				{delta >= 0 ? '▲' : '▼'}
 				{Math.abs(delta * 100).toFixed(1)}%
 			</span>
