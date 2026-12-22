@@ -19,6 +19,7 @@ use crate::audit;
 use crate::auth::{Caller, CallerKind};
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::{Page, Paged};
+use crate::routes::url_encode::encode_component;
 use crate::secrets;
 use crate::state::AppState;
 use crate::strata::{self, Gone};
@@ -168,19 +169,6 @@ async fn stores(Member(ctx): Member, State(s): State<AppState>) -> ApiResult<Res
 struct DocsQuery {
     limit: Option<i64>,
     before: Option<String>,
-}
-
-/// Percent-encode everything but RFC 3986 unreserved characters (the cursor is opaque to us).
-fn encode_component(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    for b in v.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 /// Our `limit`/`before` onto strata_rag's `limit`/`cursor`; its `{items, next}` back as our `Paged`.
