@@ -33,8 +33,7 @@
 			id="{uid}-tab-{id}"
 			aria-controls={children ? `${uid}-panel` : undefined}
 			tabindex={id === active ? 0 : -1}
-			class="tab"
-			class:on={id === active}
+			class={['tab', { on: id === active }]}
 			aria-selected={id === active}
 			onclick={() => (active = id)}
 			onkeydown={(e) => key(e, i)}

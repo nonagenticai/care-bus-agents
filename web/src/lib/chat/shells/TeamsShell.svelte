@@ -2,6 +2,7 @@
 	import { ICON } from '../icons';
 	import { formatTime, initials, type LineStatus } from '../looks';
 	import { t, type ChatKey } from '../messages';
+	import { fromAction } from 'svelte/attachments';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
@@ -37,17 +38,15 @@
 				aria-live="polite"
 				aria-relevant="additions"
 				tabindex="0"
-				use:stick={lines.length + (typing ? 0.5 : 0)}
+				{@attach fromAction(stick, () => lines.length + (typing ? 0.5 : 0))}
 			>
 				{#each lines as m (m.key)}
 					{#if m.role === 'system'}
 						<div class="tm-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
-						{@const you = m.role === 'customer'}
+						{const you = $derived(m.role === 'customer')}
 						<div
-							class="tm-msg"
-							class:you
-							class:failed={m.status === 'failed' || m.status === 'unknown'}
+							class={['tm-msg', { you: you, failed: m.status === 'failed' || m.status === 'unknown' }]}
 							data-testid="chat-message"
 							data-role={m.role}
 							data-status={m.status}

@@ -608,7 +608,7 @@
 				</thead>
 				<tbody>
 					{#each runPages as r (r.id)}
-						<tr class:on={detail.head?.id === r.id}>
+						<tr class={{ on: detail.head?.id === r.id }}>
 							<td data-label="">
 								<input
 									type="checkbox"
@@ -651,7 +651,7 @@
 </Card>
 
 {#if detail.s !== 'idle' && detail.head}
-	{@const r = detail.head}
+	{const r = $derived(detail.head)}
 	<Card
 		title={t('knowledge.eval.run_title', { when: when(r.started_at) })}
 		sub={tp('knowledge.eval.run_detail_sub', countOf(r), {
@@ -718,7 +718,7 @@
 			{:else if detail.s === 'err'}
 				<Unavailable reason={detail.err} retry={() => open(r)} />
 			{:else if detail.full && detail.full.status === 'completed'}
-				{@const full = detail.full}
+				{const full = $derived(detail.full)}
 				<div class="tbl-wrap">
 					<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.per_question_table')}>
 						<thead>
@@ -736,8 +736,8 @@
 										</span>
 									</td>
 									{#each r.modes as m (m)}
-										{@const c = row.cells[m]}
-										<td class="r mono" class:miss={c?.rank == null} data-label={m}>
+										{const c = $derived(row.cells[m])}
+										<td class={['r mono', { miss: c?.rank == null }]} data-label={m}>
 											{rankLabel(c?.rank)}{#if c?.leaf_hit != null}<span class="cell-sub">
 													{c.leaf_hit ? t('knowledge.eval.leaf_hit') : t('knowledge.eval.leaf_miss')}
 												</span>{/if}
@@ -825,7 +825,7 @@
 											</td>
 										{:else}
 											{#each comparison.modes as m (m)}
-												{@const c = row.cells[m]}
+												{const c = $derived(row.cells[m])}
 												<td
 													class="r mono {c?.change ?? ''}"
 													data-label={t('knowledge.eval.mode_arrow', { mode: m })}

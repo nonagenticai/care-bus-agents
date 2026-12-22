@@ -55,8 +55,8 @@
 {:else if settings.value.state === 'unavailable'}
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else if settings.value.state === 'ok'}
-	{@const v = settings.value.data}
-	{@const tenantLanguage = v.tenant?.language ?? null}
+	{const v = $derived(settings.value.data)}
+	{const tenantLanguage = $derived(v.tenant?.language ?? null)}
 	<Card cls="flush">
 		<div class="tbl-wrap">
 			<table class="tbl stack-phone" data-testid="job-settings">

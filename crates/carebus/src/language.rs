@@ -9,21 +9,21 @@
 /// The answer language when nothing is set.
 pub const DEFAULT: &str = "en";
 
-/// The supported languages: the code and its English name.
-pub const LANGUAGES: [(&str, &str); 8] = [
-    ("ar", "Arabic"),
-    ("de", "German"),
-    ("en", "English"),
-    ("es", "Spanish"),
-    ("fr", "French"),
-    ("he", "Hebrew"),
-    ("nl", "Dutch"),
-    ("pl", "Polish"),
+/// The supported languages: the code, its English name and its native name.
+pub const LANGUAGES: [(&str, &str, &str); 8] = [
+    ("ar", "Arabic", "العربية"),
+    ("de", "German", "Deutsch"),
+    ("en", "English", "English"),
+    ("es", "Spanish", "Español"),
+    ("fr", "French", "Français"),
+    ("he", "Hebrew", "עברית"),
+    ("nl", "Dutch", "Nederlands"),
+    ("pl", "Polish", "Polski"),
 ];
 
 /// The supported language codes, in the order they are offered.
 pub fn codes() -> [&'static str; 8] {
-    LANGUAGES.map(|(code, _)| code)
+    LANGUAGES.map(|(code, _, _)| code)
 }
 
 /// A lenient read: trimmed, lowercased, its primary subtag matched against [`LANGUAGES`]; an unknown or
@@ -36,8 +36,8 @@ pub fn normalise(value: Option<&str>) -> &'static str {
     let primary = tag.split(['-', '_']).next().unwrap_or("");
     LANGUAGES
         .iter()
-        .find(|(code, _)| *code == primary)
-        .map(|(code, _)| *code)
+        .find(|(code, _, _)| *code == primary)
+        .map(|(code, _, _)| *code)
         .unwrap_or(DEFAULT)
 }
 
@@ -46,14 +46,22 @@ pub fn name(value: Option<&str>) -> &'static str {
     let code = normalise(value);
     LANGUAGES
         .iter()
-        .find(|(candidate, _)| *candidate == code)
-        .map(|(_, name)| *name)
+        .find(|(candidate, _, _)| *candidate == code)
+        .map(|(_, name, _)| *name)
         .unwrap_or("English")
+}
+
+/// The native name of a stored language code, if it is one of [`LANGUAGES`].
+pub fn native_name(code: &str) -> Option<&'static str> {
+    LANGUAGES
+        .iter()
+        .find(|(candidate, _, _)| *candidate == code)
+        .map(|(_, _, native)| *native)
 }
 
 /// Whether a value is a stored language code: exactly one of [`LANGUAGES`], lowercase.
 pub fn is_supported(code: &str) -> bool {
-    LANGUAGES.iter().any(|(candidate, _)| *candidate == code)
+    LANGUAGES.iter().any(|(candidate, _, _)| *candidate == code)
 }
 
 /// The directive appended to a `faq.ask`'s instructions (strata_rag prepends them to its fixed rules).
@@ -90,6 +98,9 @@ mod tests {
         assert!(!is_supported("PL") && !is_supported("xx"));
         assert_eq!(codes(), ["ar", "de", "en", "es", "fr", "he", "nl", "pl"]);
         assert_eq!(name(Some("de-DE")), "German");
+        assert_eq!(native_name("nl"), Some("Nederlands"));
+        assert_eq!(native_name("he"), Some("עברית"));
+        assert_eq!(native_name("xx"), None);
     }
 
     #[test]

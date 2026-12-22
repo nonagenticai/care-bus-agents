@@ -229,7 +229,7 @@
 			<legend class="label">{t('common.type')}</legend>
 			<div class="types">
 				{#each SOURCE_TYPES as [type, labelKey, hintKey]}
-					<label class="type" class:on={draft.type === type}>
+					<label class={['type', { on: draft.type === type }]}>
 						<input type="radio" name="source-type" value={type} bind:group={draft.type} />
 						<span>{t(labelKey)}</span><span class="cell-sub">{t(hintKey)}</span>
 					</label>
@@ -242,7 +242,7 @@
 				<legend class="label">{t('knowledge.source.pages')}</legend>
 				<div class="types">
 					{#each WEBSITE_MODES as [m, labelKey, hintKey]}
-						<label class="type" class:on={draft.mode === m}>
+						<label class={['type', { on: draft.mode === m }]}>
 							<input type="radio" name="website-mode" value={m} bind:group={draft.mode} />
 							<span>{t(labelKey)}</span><span class="cell-sub">{t(hintKey)}</span>
 						</label>
@@ -479,7 +479,7 @@
 			</Callout>
 		{/if}
 		{#if sample}
-			<div class="callout test-result" class:ok={sample.ok} class:err={!sample.ok} role="status">
+			<div class={['callout test-result', { ok: sample.ok, err: !sample.ok }]} role="status">
 				<strong>
 					{sample.ok ? t('knowledge.source.connection_works') : t('knowledge.source.connection_failed')}
 				</strong>

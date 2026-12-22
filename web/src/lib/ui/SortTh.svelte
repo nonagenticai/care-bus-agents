@@ -21,7 +21,7 @@
 </script>
 
 <th class={cls} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : 'none'}>
-	<button type="button" class="sort-btn" class:on={dir !== null} onclick={() => onSort(key)}>
+	<button type="button" class={['sort-btn', { on: dir !== null }]} onclick={() => onSort(key)}>
 		{label}<span class="sort-arrow" aria-hidden="true">
 			{dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}
 		</span>

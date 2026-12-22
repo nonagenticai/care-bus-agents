@@ -141,8 +141,8 @@
 		{:else if streams.value.state === 'empty'}
 			<div class="empty">{t('jobs.buses.empty_streams')}</div>
 		{:else}
-			{@const items = streams.value.data.items}
-			{@const groups = items.flatMap((s) => s.groups)}
+			{const items = $derived(streams.value.data.items)}
+			{const groups = $derived(items.flatMap((s) => s.groups))}
 			<div class="kpis">
 				<Kpi label={t('jobs.buses.kpi.streams')} value={fmt.n(items.length)} />
 				<Kpi label={t('jobs.buses.kpi.groups')} value={fmt.n(groups.length)} />
@@ -169,7 +169,7 @@
 						</thead>
 						<tbody>
 							{#each items as s}
-								{@const h = streamHealth(s)}
+								{const h = $derived(streamHealth(s))}
 								<tr onclick={() => openStream(s)}>
 									<td data-label={t('jobs.buses.col.stream')}>
 										<button
@@ -231,8 +231,8 @@
 					</thead>
 					<tbody>
 						{#each dead.value.data.items as d}
-							{@const p = deadLetter(d)}
-							{@const replayWhy = replayBlocked(admin, !!p)}
+							{const p = $derived(deadLetter(d))}
+							{const replayWhy = $derived(replayBlocked(admin, !!p))}
 							<tr>
 								<td data-label={t('jobs.buses.col.case')}>
 									<span class="cell-title mono">{d.envelope.correlation_id}</span><span class="cell-sub">
@@ -298,7 +298,7 @@
 </Tabs>
 <Drawer bind:open title={sel ? streamLabel(sel.key) : ''} wide>
 	{#if sel}
-		{@const stream = sel}
+		{const stream = $derived(sel)}
 		<KeyValues
 			pairs={[
 				[t('jobs.buses.key'), stream.key],
@@ -331,7 +331,7 @@
 					</thead>
 					<tbody>
 						{#each stream.groups as g}
-							{@const claimWhy = claimBlocked(admin, g.pending)}
+							{const claimWhy = $derived(claimBlocked(admin, g.pending))}
 							<tr>
 								<td data-label={t('jobs.buses.col.group')}>
 									<span class="cell-title">{agentName(g.name)}</span><span class="cell-sub mono">
@@ -374,7 +374,7 @@
 		{:else}
 			<ul class="list-plain entries">
 				{#each entries as e (e.entry_id)}
-					{@const l = entryLine(e)}
+					{const l = $derived(entryLine(e))}
 					<li>
 						<details>
 							<summary>

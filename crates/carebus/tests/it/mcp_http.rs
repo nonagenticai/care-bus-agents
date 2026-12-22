@@ -300,8 +300,10 @@ async fn mcp_server(log: McpLog) -> String {
                 let reply = match m.as_str() {
                     // A server before 2026-07-28: no server/discover, so the client falls back to initialize.
                     "server/discover" => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
+                    // A legacy server negotiates the newest version that has `initialize`:
+                    // 2026-07-28 has no sessions and opens no standalone GET stream.
                     "initialize" => json!({"jsonrpc": "2.0", "id": id, "result": {
-                        "protocolVersion": req["params"]["protocolVersion"],
+                        "protocolVersion": "2025-11-25",
                         "capabilities": {"tools": {}},
                         "serverInfo": {"name": "stub", "version": "0"}}}),
                     "tools/call" if req["params"]["name"] == "nope" => json!({
@@ -1010,8 +1012,10 @@ impl RotatingMcp {
                     let reply = match m.as_str() {
                         // A server before 2026-07-28: no server/discover, so the client falls back to initialize.
                         "server/discover" => json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "Method not found"}}),
+                        // A legacy server negotiates the newest version that has `initialize`:
+                        // 2026-07-28 has no sessions and opens no standalone GET stream.
                         "initialize" => json!({"jsonrpc": "2.0", "id": id, "result": {
-                            "protocolVersion": req["params"]["protocolVersion"],
+                            "protocolVersion": "2025-11-25",
                             "capabilities": {"tools": {}},
                             "serverInfo": {"name": "rotating", "version": "0"}}}),
                         "tools/call" => json!({"jsonrpc": "2.0", "id": id, "result": {

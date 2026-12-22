@@ -57,7 +57,7 @@
 {:else if overview.value.state === 'unavailable'}
 	<Unavailable reason={overview.value.reason} retry={() => overview.refresh()} />
 {:else if overview.value.state === 'ok'}
-	{@const o = overview.value.data}
+	{const o = $derived(overview.value.data)}
 	<div class="kpis">
 		{#each overviewKpis(o, t) as k}
 			<Kpi

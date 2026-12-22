@@ -381,7 +381,7 @@
 								</thead>
 								<tbody>
 									{#each grouped[step.point] as q (q.key)}
-										<tr class:off={!q.enabled}>
+										<tr class={{ off: !q.enabled }}>
 											<td class="mono" data-label={t('common.key')}>
 												<button type="button" class="table-action" onclick={() => edit(q)}>{q.key}</button>
 											</td>
@@ -489,7 +489,7 @@
 				<span dir="auto">{pgError}</span>
 			</Callout>{/if}
 		{#if pgResult}
-			{@const r = pgResult.r}
+			{const r = $derived(pgResult.r)}
 			<div class="result" data-testid="pg-result">
 				<p class="summary">
 					<Status word={OUTCOME_WORD[r.outcome] ?? 'idle'} label={outcomeLabel(r.outcome)} />

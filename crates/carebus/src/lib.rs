@@ -68,6 +68,11 @@ pub fn optional_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// An optional setting where whitespace alone counts as unset; the returned value is untrimmed.
+pub fn optional_var_trimmed(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
 /// The process environment lookup shared by the clients' `from_env` adapters.
 pub(crate) fn env_lookup(k: &str) -> Option<String> {
     std::env::var(k).ok()

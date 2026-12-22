@@ -200,7 +200,7 @@
 				</thead>
 				<tbody>
 					{#each rows as c (c.case_id)}
-						{@const proc = caseProcedure(c, labels.procedure)}
+						{const proc = $derived(caseProcedure(c, labels.procedure))}
 						<tr onclick={() => openCase(c.case_id)}>
 							<td data-label={t('jobs.cases.col.case')}>
 								<button

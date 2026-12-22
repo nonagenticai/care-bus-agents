@@ -345,3 +345,61 @@ pub async fn steps_many(
     .await?;
     Ok(rows.into_iter().map(|r| (r.signup_id, r.step)).collect())
 }
+
+/// The step journal a signup workflow seeds: provisioning steps carry their run state, removal steps only
+/// their order.
+#[derive(Clone, Copy)]
+pub(crate) enum StepJournal {
+    Provisioning,
+    Removal,
+}
+
+impl StepJournal {
+    fn seed_sql(self) -> &'static str {
+        match self {
+            Self::Provisioning => {
+                "INSERT INTO signup_provisioning_steps (signup_id, step, ord, status, attempts, data, next_attempt_at) \
+                 VALUES ($1, $2, $3, 'pending', 0, '{}', now()) ON CONFLICT DO NOTHING"
+            }
+            Self::Removal => {
+                "INSERT INTO signup_removal_steps (signup_id, step, ord) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
+            }
+        }
+    }
+}
+
+/// Seed `steps` in `journal` for `signup_id` with 1-based `ord`; an existing row is left untouched.
+pub(crate) async fn seed_steps(
+    conn: &mut PgConnection,
+    journal: StepJournal,
+    signup_id: Uuid,
+    steps: &[&str],
+) -> Result<(), sqlx::Error> {
+    for (i, step) in steps.iter().enumerate() {
+        sqlx::query(journal.seed_sql())
+            .bind(signup_id)
+            .bind(*step)
+            .bind(i16::try_from(i + 1).unwrap_or(i16::MAX))
+            .execute(&mut *conn)
+            .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn step_seed_sql_names_each_table_and_keeps_conflicts() {
+        assert_eq!(
+            StepJournal::Provisioning.seed_sql(),
+            "INSERT INTO signup_provisioning_steps (signup_id, step, ord, status, attempts, data, next_attempt_at) \
+             VALUES ($1, $2, $3, 'pending', 0, '{}', now()) ON CONFLICT DO NOTHING"
+        );
+        assert_eq!(
+            StepJournal::Removal.seed_sql(),
+            "INSERT INTO signup_removal_steps (signup_id, step, ord) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING"
+        );
+    }
+}

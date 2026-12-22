@@ -27,13 +27,11 @@
 	{#each GROUPS as g (g.kind)}
 		<div class="group {g.cls}">
 			<span class="label">{t(g.label)}</span>
-			<div class:workers={g.kind === 'worker'}>
+			<div class={{ workers: g.kind === 'worker' }}>
 				{#each cards.filter((c) => c.kind === g.kind) as a (a.id)}
 					<button
 						type="button"
-						class="agent"
-						class:small={g.kind === 'worker'}
-						class:sel={selected === a.id}
+						class={['agent', { small: g.kind === 'worker', sel: selected === a.id }]}
 						data-s={a.status}
 						data-agent={a.id}
 						title={a.line}

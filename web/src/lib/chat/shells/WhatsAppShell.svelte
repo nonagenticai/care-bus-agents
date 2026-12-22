@@ -2,6 +2,7 @@
 	import { ICON } from '../icons';
 	import { formatTime, initials } from '../looks';
 	import { t, type ChatKey } from '../messages';
+	import { fromAction } from 'svelte/attachments';
 	import { enterSends, stick, type ShellProps } from './types';
 
 	let {
@@ -45,7 +46,7 @@
 				aria-live="polite"
 				aria-relevant="additions"
 				tabindex="0"
-				use:stick={lines.length + (typing ? 0.5 : 0)}
+				{@attach fromAction(stick, () => lines.length + (typing ? 0.5 : 0))}
 			>
 				<div class="wa-banner">
 					<svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.lock} /></svg>
@@ -55,11 +56,9 @@
 					{#if m.role === 'system'}
 						<div class="wa-sys" data-testid="chat-message" data-role="system" dir="auto">{m.text}</div>
 					{:else}
-						{@const you = m.role === 'customer'}
+						{const you = $derived(m.role === 'customer')}
 						<div
-							class="wa-line"
-							class:you
-							class:failed={m.status === 'failed' || m.status === 'unknown'}
+							class={['wa-line', { you: you, failed: m.status === 'failed' || m.status === 'unknown' }]}
 							data-testid="chat-message"
 							data-role={m.role}
 							data-status={m.status}

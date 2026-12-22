@@ -16,6 +16,7 @@ pub mod mcp_credentials;
 pub mod mcp_tasks;
 pub mod metering;
 pub mod netguard;
+mod oauth;
 pub mod page;
 pub mod provider_keyring;
 pub mod provider_secret;

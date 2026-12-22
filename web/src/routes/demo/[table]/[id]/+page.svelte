@@ -72,7 +72,7 @@
 {:else if rec.value.state === 'unavailable'}
 	<Unavailable reason={rec.value.reason} retry={() => rec.refresh()} />
 {:else if rec.value.state === 'ok' && draft}
-	{@const editable = rec.value.data.meta.editable}
+	{const editable = $derived(rec.value.data.meta.editable)}
 	<div class="grid g2">
 		<Card title={editable.length ? 'Edit' : 'Read-only table'}>
 			{#if editable.length === 0}
