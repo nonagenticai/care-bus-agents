@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { t } from '$lib/i18n/locale.svelte';
+	import TextButton from '$lib/ui/TextButton.svelte';
 
 	let {
 		saving,
@@ -24,5 +25,5 @@
 	<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
 		{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
 	</button>
-	<button type="button" class="btn" onclick={() => oncancel()}><span>{t('common.cancel')}</span></button>
+	<TextButton label={t('common.cancel')} onclick={oncancel} />
 </div>

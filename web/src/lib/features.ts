@@ -20,7 +20,18 @@ export function guardFeature(enabled: boolean, job: string): void {
 	if (!enabled) redirect(307, jobPath(job));
 }
 
-/** SvelteKit page load that redirects to the job dashboard while `enabled` is false (see `guardFeature`). */
-export function guardedJobLoad(enabled: boolean) {
-	return ({ params }: { params: { job: string } }) => guardFeature(enabled, params.job);
+/** Job pages gated by a feature flag: the sub-path under `/admin/jobs/{job}` paired with its shown flag. */
+const FEATURE_PAGES: readonly [string, boolean][] = [
+	['/matters', MATTERS_ENABLED],
+	['/research', RESEARCH_ENABLED],
+];
+
+/**
+ * Guard for the `[job]` layout load. One check covers every feature-gated job page instead of a `+page.ts` load
+ * module per route; a disabled page redirects to the job dashboard before it renders.
+ */
+export function guardJobFeaturePage(pathname: string, job: string): void {
+	for (const [route, enabled] of FEATURE_PAGES) {
+		if (pathname === jobPath(job, route)) guardFeature(enabled, job);
+	}
 }

@@ -22,6 +22,7 @@
 
 <script lang="ts">
 	import { t, tp } from '$lib/i18n/locale.svelte';
+	import TextButton from '$lib/ui/TextButton.svelte';
 
 	let { value, cap = JSON_CAP }: { value: unknown; cap?: number } = $props();
 	let showAll = $state(false);
@@ -60,15 +61,7 @@
 					total: text.length.toLocaleString('en'),
 				})}
 			</span>
-			<button
-				class="btn sm"
-				type="button"
-				onclick={() => {
-					showAll = true;
-				}}
-			>
-				{t('ui.json.show_all')}
-			</button>
+			<TextButton cls="btn sm" label={t('ui.json.show_all')} onclick={() => (showAll = true)} />
 		</div>
 	{/if}
 </div>
