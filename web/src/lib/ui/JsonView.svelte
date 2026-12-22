@@ -60,7 +60,13 @@
 					total: text.length.toLocaleString('en'),
 				})}
 			</span>
-			<button class="btn sm" type="button" onclick={() => (showAll = true)}>
+			<button
+				class="btn sm"
+				type="button"
+				onclick={() => {
+					showAll = true;
+				}}
+			>
 				{t('ui.json.show_all')}
 			</button>
 		</div>

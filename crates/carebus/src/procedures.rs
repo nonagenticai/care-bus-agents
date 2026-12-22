@@ -73,7 +73,7 @@ impl HttpProcedures {
     }
 
     pub fn scope(&self) -> Option<&Scope> {
-        self.api.scope()
+        self.api.scope.as_ref()
     }
 }
 
@@ -81,7 +81,8 @@ impl ProcedureSource for HttpProcedures {
     async fn plan(&self, space: &ContextSpace) -> Result<Plan> {
         let scope = self
             .api
-            .scope()
+            .scope
+            .as_ref()
             .context("procedures client is not scoped")?;
         let key = space.key.as_str();
         if let Some((at, plan)) = self.cache.lock().await.get(key)

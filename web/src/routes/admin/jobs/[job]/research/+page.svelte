@@ -3,6 +3,7 @@
 	// one in a drawer. Any member of the tenant may start and cancel runs (routes::research `JobMember`). A legal run
 	// is filed under one of the caller's open matters and searches only that matter's stores; the server lists only
 	// the runs the caller may see (a matter's runs are its members' only).
+	import Loading from '$lib/ui/Loading.svelte';
 	import { api } from '$lib/app.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
@@ -366,7 +367,7 @@
 		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted pad-12">{t('common.loading')}</p>
+		<Loading cls="muted pad-12" />
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadRuns} />
 	{:else if rows.length === 0}

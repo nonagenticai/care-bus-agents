@@ -2,6 +2,7 @@
 	// Legal matters (plan 18 compliance): the ethical wall around legal research. Lists the matters the caller may
 	// see (members; a tenant_admin sees every matter of the job), creates one (the creator becomes its lead), and
 	// opens one in a drawer with its members and stores (routes::legal_matters).
+	import Loading from '$lib/ui/Loading.svelte';
 	import { api } from '$lib/app.svelte';
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
@@ -176,7 +177,7 @@
 		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted pad-12">{t('common.loading')}</p>
+		<Loading cls="muted pad-12" />
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadMatters} />
 	{:else if rows.length === 0}

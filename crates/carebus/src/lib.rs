@@ -146,10 +146,6 @@ mod api {
                 scope: Some(s.clone()),
             }
         }
-
-        pub(crate) fn scope(&self) -> Option<&Scope> {
-            self.scope.as_ref()
-        }
     }
 
     /// Send `req` and read its JSON body as `T`; `what` names the lookup in the error context.
