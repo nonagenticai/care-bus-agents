@@ -146,17 +146,21 @@ def unescape (text : List Char) : List Char :=
   let s2 := replaceAll ['\\', 'n'] ['\n'] (s1.length + 1) s1
   replaceAll ['\\', 'r'] ['\n'] (s2.length + 1) s2
 
-/-- The Rust `bound`: the highest per-document `number` when the sources carry
-one, else the source count when there are sources, else the deduped cited count. -/
+/-- Any marker number `str::parse::<usize>()` can produce on the 64-bit targets. -/
+def maxMarkerBound : Nat := 2 ^ 64 - 1
+
+/-- The Rust `bound`: the highest positive per-document `number` when the sources carry one;
+else an unbounded marker bound when the list is present but unnumbered (a filtered `sources[]`
+is not numbered 1..n by position); else the deduped cited count for an empty list. -/
 def maxOpt : List Nat → Option Nat
   | [] => none
   | n :: ns => some (ns.foldl max n)
 
 def sourcesBound (numbers : List (Option Nat)) (citedCount : Nat) : Nat :=
-  let present := numbers.filterMap id
+  let present := (numbers.filterMap id).filter (fun n => decide (n > 0))
   match maxOpt present with
   | some n => n
-  | none => if numbers.isEmpty then citedCount else numbers.length
+  | none => if numbers.isEmpty then citedCount else maxMarkerBound
 
 /-- The reply a visitor reads: the fallback, or the model answer with its markers
 removed. The exact fallback text is not part of the proof; the branch is. -/

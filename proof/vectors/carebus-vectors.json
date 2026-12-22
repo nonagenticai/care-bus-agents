@@ -90,6 +90,23 @@
       "sources": [],
       "kind": "answer",
       "expected": "Care Bus is open source.\n\nhttps://example.test"
+    },
+    {
+      "answer": "See [3].",
+      "citations": ["a"],
+      "sources": [{ "number": null, "chunk_id": "a", "source": "https://example.test/p3" }],
+      "kind": "answer",
+      "expected": "See."
+    },
+    {
+      "answer": "Alpha [2] and omega [5].",
+      "citations": ["a", "e"],
+      "sources": [
+        { "number": null, "chunk_id": "a", "source": "https://example.test/p2" },
+        { "number": null, "chunk_id": "e", "source": "https://example.test/p5" }
+      ],
+      "kind": "answer",
+      "expected": "Alpha and omega."
     }
   ]
 }
