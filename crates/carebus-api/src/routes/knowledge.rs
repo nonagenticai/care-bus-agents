@@ -19,8 +19,8 @@ use crate::audit;
 use crate::auth::{Caller, CallerKind};
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::{Page, Paged};
-use crate::routes::url_encode::encode_component;
 use crate::secrets;
+use crate::signup::upstream::encode;
 use crate::state::AppState;
 use crate::strata::{self, Gone};
 use crate::tenancy::{Member, TenantAdmin, TenantCtx};
@@ -188,7 +188,7 @@ async fn documents(
     let mut path = format!("/api/stores/{id}/documents?limit={}", page.limit());
     if let Some(c) = &page.before {
         path.push_str("&cursor=");
-        path.push_str(&encode_component(c));
+        path.push_str(&encode(c));
     }
     match proxy(&s, ctx.tenant, Method::GET, &path, None).await? {
         Outcome::Ok(Value::Object(mut o)) => {
@@ -419,7 +419,7 @@ async fn walled_document(
             let mut path = format!("/api/stores/{st}/documents?limit={DOCS_PAGE}");
             if let Some(c) = &cursor {
                 path.push_str("&cursor=");
-                path.push_str(&encode_component(c));
+                path.push_str(&encode(c));
             }
             let Reply { status, body } =
                 strata::call(s, ctx.tenant, Method::GET, &path, None).await?;
