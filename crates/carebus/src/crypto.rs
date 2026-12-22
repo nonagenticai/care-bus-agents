@@ -101,20 +101,11 @@ impl SourceKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Test keys are built at runtime from a byte range, so no key literal is ever committed.
-    fn b64(bytes: impl IntoIterator<Item = u8>) -> String {
-        use base64::Engine;
-        STANDARD.encode(bytes.into_iter().collect::<Vec<u8>>())
-    }
-
-    fn key() -> String {
-        b64(0u8..32)
-    }
+    use crate::test_support::{test_b64, test_key};
 
     #[test]
     fn round_trip_with_a_fresh_nonce_each_time() {
-        let k = SourceKey::from_base64(&key()).unwrap();
+        let k = SourceKey::from_base64(&test_key()).unwrap();
         let a = k.seal(b"source-1", br#"{"secret":"hunter2"}"#);
         let b = k.seal(b"source-1", br#"{"secret":"hunter2"}"#);
         assert_eq!(a.nonce.len(), 12);
@@ -129,13 +120,13 @@ mod tests {
 
     #[test]
     fn wrong_source_wrong_key_or_tampering_is_unreadable() {
-        let k = SourceKey::from_base64(&key()).unwrap();
+        let k = SourceKey::from_base64(&test_key()).unwrap();
         let s = k.seal(b"source-1", b"x");
         assert_eq!(
             k.open(b"source-2", &s.nonce, &s.ciphertext),
             Err(Unreadable)
         );
-        let other = SourceKey::from_base64(&b64(32u8..64)).unwrap();
+        let other = SourceKey::from_base64(&test_b64(32u8..64)).unwrap();
         assert_eq!(
             other.open(b"source-1", &s.nonce, &s.ciphertext),
             Err(Unreadable)
@@ -156,10 +147,10 @@ mod tests {
             KeyError::NotBase64
         );
         assert_eq!(
-            SourceKey::from_base64(&b64(0u8..16)).unwrap_err(),
+            SourceKey::from_base64(&test_b64(0u8..16)).unwrap_err(),
             KeyError::WrongLength(16)
         );
-        let k = SourceKey::from_base64(&key()).unwrap();
+        let k = SourceKey::from_base64(&test_key()).unwrap();
         assert_eq!(format!("{k:?}"), "SourceKey(..)");
     }
 }

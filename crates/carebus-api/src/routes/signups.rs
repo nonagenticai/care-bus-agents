@@ -401,9 +401,7 @@ async fn after_approval(
     name: &str,
     via: &str,
 ) -> ApiResult<Vec<StepRow>> {
-    let mut tx = st.db.begin().await?;
-    let steps = store::steps(&mut tx, a.id).await?;
-    tx.commit().await?;
+    let steps = store::steps_for(st, a.id).await?;
     let not_ok: Vec<(String, String, Option<String>)> = steps
         .iter()
         .filter(|r| r.status != "ok" && r.status != "skipped")
