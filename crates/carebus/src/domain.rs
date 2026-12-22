@@ -175,12 +175,7 @@ impl<'de> Deserialize<'de> for Slots {
         let raw = BTreeMap::<String, Value>::deserialize(d)?;
         let mut out = Slots::default();
         for (k, v) in raw {
-            match v {
-                Value::String(s) => out.set(k, s),
-                Value::Number(n) => out.set(k, n.to_string()),
-                Value::Bool(b) => out.set(k, b.to_string()),
-                _ => {}
-            }
+            out.set_json_scalar(k, v);
         }
         Ok(out)
     }
@@ -198,6 +193,17 @@ impl Slots {
             self.0.remove(&name);
         } else {
             self.0.insert(name, value);
+        }
+    }
+
+    /// Set `name` from a JSON value: strings as written, numbers and booleans as their `to_string()`
+    /// form; `null`, arrays and objects are dropped.
+    pub(crate) fn set_json_scalar(&mut self, name: impl Into<String>, value: Value) {
+        match value {
+            Value::String(s) => self.set(name, s),
+            Value::Number(n) => self.set(name, n.to_string()),
+            Value::Bool(b) => self.set(name, b.to_string()),
+            _ => {}
         }
     }
 
@@ -260,6 +266,14 @@ impl QualifiedRequest {
     pub fn topic(&self, event: &str) -> String {
         let space = self.context_space.rsplit(':').next().unwrap_or_default();
         format!("{}.{space}.{event}", self.area)
+    }
+
+    /// Insert the `request` context entry: the slots with `customer_id` injected.
+    pub fn insert_request_context(&self, ctx: &mut Map<String, Value>) -> serde_json::Result<()> {
+        let mut request = serde_json::to_value(&self.slots)?;
+        request["customer_id"] = Value::String(self.customer_id.clone());
+        ctx.insert("request".into(), request);
+        Ok(())
     }
 }
 

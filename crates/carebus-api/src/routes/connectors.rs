@@ -21,6 +21,7 @@ use crate::{
     error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad},
     page::{Paged, search_tokens},
     refine::{self, Layer, ObjectKind, RowKind},
+    routes::{load_effective, load_effective_committed},
     secrets,
     state::AppState,
     tenancy::{JobAdmin, JobMember},
@@ -80,17 +81,6 @@ pub fn routes() -> Router<AppState> {
         .route("/connectors/{id}/test", post(test))
 }
 
-async fn load(conn: &mut PgConnection, id: &str) -> ApiResult<Value> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "{} WHERE c.id = $1",
-        select(Layer::Effective)
-    )))
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| ApiError::NotFound(format!("connector {id}")))
-}
-
 #[derive(Deserialize)]
 struct ConnectorListQ {
     layer: Option<Layer>,
@@ -129,7 +119,9 @@ async fn one(
     ApiPath(p): ApiPath<IdPath>,
 ) -> ApiResult<Json<Value>> {
     let mut tx = ctx.begin(&s.db).await?;
-    Ok(Json(load(&mut tx, &p.id).await?))
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective(&mut tx, sql, &p.id, "connector").await?;
+    Ok(Json(row))
 }
 
 async fn validate(conn: &mut PgConnection, raw: Value) -> ApiResult<ConnectorInput> {
@@ -306,7 +298,8 @@ async fn create(
         json!({"refinement": refinement.as_str()}),
     )
     .await?;
-    let row = load(&mut tx, &i.id).await?;
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective(&mut tx, sql, &i.id, "connector").await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -351,8 +344,8 @@ async fn update(
         json!({"refinement": refinement.as_str()}),
     )
     .await?;
-    let row = load(&mut tx, &id).await?;
-    tx.commit().await?;
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective_committed(tx, sql, &id, "connector").await?;
     Ok(Json(row))
 }
 
@@ -363,9 +356,10 @@ async fn test(
     State(s): State<AppState>,
     ApiPath(IdPath { id }): ApiPath<IdPath>,
 ) -> ApiResult<Json<Value>> {
-    let row = {
+    let row: Value = {
         let mut tx = ctx.begin(&s.db).await?;
-        load(&mut tx, &id).await?
+        let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+        load_effective(&mut tx, sql, &id, "connector").await?
     };
     let base = row["base_url"]
         .as_str()

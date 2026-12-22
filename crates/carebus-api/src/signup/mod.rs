@@ -25,13 +25,16 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use axum::http::StatusCode;
+use serde_json::json;
 use uuid::Uuid;
 
 use crate::auth::{SUPER_ADMIN, ServiceClaims};
-use crate::error::ApiError;
+use crate::error::{ApiError, ApiResult};
 use crate::signup::config::SignupConfig;
 use crate::signup::keycloak_admin::KeycloakAdmin;
 use crate::signup::licences::LicencesAdmin;
+use crate::signup::store::Approval;
 use crate::state::AppState;
 
 /// The languages a signup can carry (contract C6; the `signup_approvals.locale` CHECK).
@@ -188,6 +191,26 @@ fn invalid(msg: String) -> ApiError {
 
 fn too_long(field: &str, max: usize) -> ApiError {
     invalid(format!("{field} must be at most {max} characters"))
+}
+
+/// The 404 for a signup id the caller named that does not exist.
+pub fn signup_not_found(id: &str) -> ApiError {
+    ApiError::Detailed(
+        StatusCode::NOT_FOUND,
+        "signup_not_found",
+        format!("no signup {id:?}"),
+        json!({}),
+    )
+}
+
+/// The signup row by id, or the 404 `signup_not_found` when it does not exist.
+pub(crate) async fn load_signup(st: &AppState, id: Uuid) -> ApiResult<Approval> {
+    let mut tx = st.db.begin().await?;
+    let a = store::get(&mut tx, id)
+        .await?
+        .ok_or_else(|| signup_not_found(&id.to_string()))?;
+    tx.commit().await?;
+    Ok(a)
 }
 
 /// A requester-typed one-line field: [`single_line`], then 1 to `max` characters (the raw input is

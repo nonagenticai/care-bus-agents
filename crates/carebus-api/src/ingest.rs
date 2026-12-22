@@ -231,15 +231,11 @@ async fn call(
     path: &str,
     payload: Payload,
 ) -> ApiResult<Reply> {
-    let (base, cred) =
-        crate::services::strata_target(s, tenant, crate::strata_tokens::StrataApp::Ingest)
-            .await?
-            .ok_or(ApiError::Upstream(NAME))?;
-    upstream::call_with(
-        &s.http,
+    crate::services::strata_call(
+        s,
+        tenant,
+        crate::strata_tokens::StrataApp::Ingest,
         NAME,
-        Some(&base),
-        cred.auth(),
         method,
         path,
         payload,
@@ -251,10 +247,7 @@ async fn call(
 /// `tenant` (minted tokens: the mint's refusal); writes check it first, so the refusal is neither sent nor audited.
 /// Unconfigured passes (the call is then the 503).
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    // Resolve through the invocation path: a tenant override URL without a tenant token is
-    // typed unconfigured, and the deployment credential is checked only for the deployment URL.
-    crate::services::strata_target(s, tenant, crate::strata_tokens::StrataApp::Ingest).await?;
-    Ok(())
+    crate::services::provisioned_for(s, tenant, crate::strata_tokens::StrataApp::Ingest).await
 }
 
 fn refusal(status: StatusCode, body: &Value, what: &str) -> ApiError {

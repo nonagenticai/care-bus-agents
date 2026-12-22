@@ -5,7 +5,6 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
@@ -13,6 +12,7 @@ use crate::{
     error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, invalid_body},
     page::Paged,
     refine::{self, Layer, LayerQ, ObjectKind, RowKind},
+    routes::load_effective_committed,
     secrets,
     state::AppState,
     tenancy::{JobAdmin, JobMember},
@@ -72,17 +72,6 @@ async fn list(
     .fetch_all(&mut *tx)
     .await?;
     Ok(Json(Paged { items, next: None }))
-}
-
-async fn load(conn: &mut PgConnection, key: &str) -> ApiResult<Value> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "{} WHERE s.key = $1",
-        select(Layer::Effective)
-    )))
-    .bind(key)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| ApiError::NotFound(format!("knowledge store {key}")))
 }
 
 /// `^[a-z][a-z0-9-]{0,62}$` (a store key, a parent key, a context-space area).
@@ -232,7 +221,7 @@ async fn put_store(
         json!({"refinement": refinement.as_str(), "bound": i.strata_store_id.is_some()}),
     )
     .await?;
-    let row = load(&mut tx, &key).await?;
-    tx.commit().await?;
+    let sql = format!("{} WHERE s.key = $1", select(Layer::Effective));
+    let row = load_effective_committed(tx, sql, &key, "knowledge store").await?;
     Ok((status, Json(row)))
 }
