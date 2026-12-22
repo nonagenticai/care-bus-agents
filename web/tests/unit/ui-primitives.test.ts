@@ -1,8 +1,11 @@
 // Render coverage for the extracted shared UI primitives and chat-shell components: their markup, classes,
 // accessible names, i18n text and callbacks stay pinned while the duplication cleanup reuses them.
-import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BusEvent } from '../../src/lib/api/types';
+import type { Api } from '../../src/lib/api/client';
+import type { BusEvent, Source } from '../../src/lib/api/types';
+import { app } from '../../src/lib/app.svelte';
+import { session } from '../../src/lib/auth/session.svelte';
 import type { ChatLine } from '../../src/lib/chat/looks';
 import ChatShell from '../../src/lib/chat/shells/ChatShell.svelte';
 import MessageText from '../../src/lib/chat/shells/MessageText.svelte';
@@ -16,9 +19,14 @@ import LoadMoreButton from '../../src/lib/ui/LoadMoreButton.svelte';
 import Loading from '../../src/lib/ui/Loading.svelte';
 import PageHead from '../../src/lib/ui/PageHead.svelte';
 import TextButton from '../../src/lib/ui/TextButton.svelte';
+import KnowledgePage from '../../src/routes/admin/jobs/[job]/knowledge/+page.svelte';
 import FormFooter from '../../src/routes/admin/jobs/[job]/refinements/FormFooter.svelte';
+import { meAs } from './me';
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	app.api = null;
+});
 
 function busEvent(topic: string, payload: unknown, procedure?: string): BusEvent {
 	return {
@@ -212,6 +220,47 @@ describe('shared UI primitives', () => {
 		const defaults = screen.getByRole('button', { name: 'Keep' });
 		expect(defaults.className).toBe('btn');
 		expect(defaults.getAttribute('type')).toBe('button');
+	});
+});
+
+describe('knowledge sources clear-search TextButton', () => {
+	it('renders the clear-search button as a TextButton and clears the filter', async () => {
+		session.set({ sub: 'u1', name: 'A' }, meAs('tenant_user'));
+		const source: Source = {
+			id: 'src-1',
+			name: 'Refunds FAQ',
+			type: 'website',
+			config: {},
+			mapping: [],
+			target_store_id: 'store-1',
+			schedule: null,
+			enabled: true,
+			has_credentials: false,
+			created_at: '2026-12-22T09:00:00Z',
+			updated_at: '2026-12-22T09:00:00Z',
+			updated_by: 'u1',
+			last_run: null,
+		};
+		const sources = vi.fn(async (opts: { q?: string } = {}) => ({
+			items: opts.q ? [] : [source],
+			next: null,
+		}));
+		app.api = {
+			sources,
+			stores: vi.fn(async () => ({ items: [], next: null })),
+			entities: vi.fn(async () => ({ items: [], next: null })),
+		} as unknown as Api;
+		render(KnowledgePage);
+		expect(await screen.findByRole('button', { name: 'Refunds FAQ' })).toBeTruthy();
+		await fireEvent.input(screen.getByLabelText('Search sources'), { target: { value: 'missing' } });
+		const clear = await screen.findByRole('button', { name: 'Clear search' }, { timeout: 2000 });
+		expect(clear.className).toBe('btn');
+		expect(clear.getAttribute('type')).toBe('button');
+		expect(screen.getByText('No sources match this filter.')).toBeTruthy();
+		expect(sources).toHaveBeenCalledWith(expect.objectContaining({ q: 'missing' }));
+		await fireEvent.click(clear);
+		await waitFor(() => expect(sources.mock.calls.at(-1)?.[0]?.q).toBeUndefined());
+		expect(await screen.findByRole('button', { name: 'Refunds FAQ' })).toBeTruthy();
 	});
 });
 
