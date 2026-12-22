@@ -2,7 +2,9 @@
 //!
 //! Two stored forms exist and both must open, because the rows written before migration 0031 are
 //! sealed with the legacy `CAREBUS_SOURCE_KEY` envelope into `secret_enc` and there is deliberately
-//! no backfill:
+//! no backfill. Migration 0045 drops the legacy provider tables but keeps
+//! `tenant_service_endpoint.secret_enc` and this reader: rows backfilled by 0044 may carry only the
+//! legacy envelope and SQL cannot re-seal it, while every new write uses the v2 form:
 //!
 //! * `v2:<kid>:…` under `PROVIDER_SECRET_KEYS` (crate::provider_keyring), bound to
 //!   `<tenant>:llm_key:<secret_id>` — what every write uses once the keyring is configured, and what

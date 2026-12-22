@@ -107,7 +107,7 @@ them. A required variable that is unset or empty stops the process, naming it.
 | `CAREBUS_MODEL` | unset | model id for the standalone REPL; required with `VLLM_LICENSE_TOKEN` (no default) |
 | `SERVICE_ACTOR_ID` | unset | care-bus' Keycloak service-account sub, sent as `X-Actor-Id` when no person is behind a call; malformed stops startup |
 | `STRATA_RAG_URL`, `STRATA_INGEST_URL` | unset | knowledge and ingest endpoints; setting either also requires `STRATA_TOKENS_TENANT_ID` (or bundle tokens) |
-| `CAREBUS_SOURCE_KEY` | unset | 32-byte base64 AES-256-GCM key for source credentials; unset = they can be neither stored nor used |
+| `CAREBUS_SOURCE_KEY` | unset | 32-byte base64 AES-256-GCM key for source credentials and retained legacy provider-secret envelopes (`tenant_service_endpoint.secret_enc`); unset = they can be neither stored nor used |
 | `LICENSE_GATE_2_ENABLED` | `false` | the optional tenant licence gate (see [Licensing](#licensing)) |
 | `LICENSE_APP_KEY` | `care-bus` | the app key a licence must carry |
 | `LICENSE_CACHE_TTL_SEC` | `300` | how long a positive licence verdict is reused |
