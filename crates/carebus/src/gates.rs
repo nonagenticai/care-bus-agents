@@ -47,6 +47,15 @@ pub struct Verdict {
     pub error: Option<String>,
 }
 
+/// Whether a gate outcome stops the guarded step: failed closed, or fired with `handoff`/`block`.
+pub fn stops(outcome: &str, action: Option<&str>) -> bool {
+    match outcome {
+        "failed_closed" => true,
+        "fired" => matches!(action, Some("handoff" | "block")),
+        _ => false,
+    }
+}
+
 impl Verdict {
     /// The caller could not reach carebus-api: treated as closed (tool and response gates are safety gates).
     pub fn failed_closed(error: impl Into<String>) -> Self {
@@ -61,11 +70,7 @@ impl Verdict {
 
     /// Fired with `handoff`/`block`, or failed closed: the guarded step must not happen.
     pub fn stops(&self) -> bool {
-        match self.outcome.as_str() {
-            "failed_closed" => true,
-            "fired" => matches!(self.action.as_deref(), Some("handoff" | "block")),
-            _ => false,
-        }
+        stops(&self.outcome, self.action.as_deref())
     }
 
     /// The text the customer reads instead: the question's message, else the English handoff/block from

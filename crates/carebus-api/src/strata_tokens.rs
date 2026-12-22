@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::config::Config;
 use crate::error::{ApiError, ApiResult};
+use crate::lock;
 use crate::signup::config::ClientCredentials;
 use crate::signup::upstream::ServiceToken;
 use crate::upstream::Auth;
@@ -416,10 +417,6 @@ impl StrataTokens {
             .and_then(|i| Uuid::parse_str(i.trim()).ok());
         Ok((minted.token, id, until))
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// licences' `detail.error` (or `detail` / `error` as a plain code), when it is a short machine code.

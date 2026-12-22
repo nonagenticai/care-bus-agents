@@ -42,13 +42,14 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::error::{ApiError, ApiResult};
+use crate::signup::Signup;
 use crate::signup::licences::registry_name;
+use crate::signup::outcome::{Outcome, upstream};
 use crate::signup::provisioning::{
     MAX_ATTEMPTS, REJECTED_PREFIX, STAMP_ATTR, TICK_ACTOR, backoff_secs, founded_tenant, identity,
 };
 use crate::signup::store::{self, Approval, COLUMNS};
 use crate::signup::upstream::UpstreamError;
-use crate::signup::{Signup, upstream_outcome};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -79,18 +80,6 @@ pub const TICK: Actor<'static> = Actor {
 pub fn tenant_slug(name: &str, tenant: Uuid) -> String {
     registry_name(name, tenant)
 }
-
-enum Outcome {
-    Ok(Value),
-    /// Nothing to do, and that is not a failure.
-    Skip(&'static str, String, Value),
-    Retry(&'static str, String),
-    Fail(&'static str, String),
-    /// A guard refused: nothing was touched by this step; an operator looks before Retry.
-    Block(&'static str, String),
-}
-
-upstream_outcome!();
 
 fn not_found(id: &str) -> ApiError {
     ApiError::Detailed(

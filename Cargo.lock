@@ -463,6 +463,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.23.1",
+ "carebus",
  "futures-util",
  "hex",
  "redis",

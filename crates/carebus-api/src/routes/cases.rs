@@ -6,7 +6,8 @@ use serde_json::{Map, Value, json};
 use crate::{
     error::{ApiError, ApiPath, ApiQuery, ApiResult},
     page::{
-        Page, Paged, descending, offset_next, search_tokens, sort_expr, sort_offset, ts_cursor,
+        Page, Paged, descending, invalid_cursor, offset_next, search_tokens, sort_expr,
+        sort_offset, ts_cursor,
     },
     redis_admin as ra,
     state::AppState,
@@ -95,10 +96,6 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/cases", get(list))
         .route("/cases/{id}", get(one))
-}
-
-fn invalid_cursor() -> ApiError {
-    ApiError::BadRequest("invalid_cursor", "The before cursor is not valid.".into())
 }
 
 async fn list(

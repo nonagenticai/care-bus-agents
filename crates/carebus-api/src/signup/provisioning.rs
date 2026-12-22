@@ -55,9 +55,10 @@ use crate::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::signup::keycloak_admin::{ActionsEmail, INVITE_ACTIONS};
 use crate::signup::licences::{LicencesAdmin, TenantOwner};
+use crate::signup::outcome::{Outcome, upstream};
 use crate::signup::store::{self, Approval, StepRow};
 use crate::signup::upstream::UpstreamError;
-use crate::signup::{DEFAULT_LOCALE, Signup, default_tenant_name, upstream_outcome};
+use crate::signup::{DEFAULT_LOCALE, Signup, default_tenant_name};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -92,22 +93,6 @@ pub fn backoff_secs(attempts: i32) -> f64 {
     let exp = (attempts.max(1) - 1).min(30);
     (BACKOFF_BASE_SECS * 2f64.powi(exp)).min(BACKOFF_CAP_SECS)
 }
-
-enum Outcome {
-    Ok(Value),
-    /// Nothing to do, and that is not a failure (recorded `skipped` with its code; the chain goes on).
-    Skip(&'static str, String),
-    Retry(&'static str, String),
-    Fail(&'static str, String),
-}
-
-impl Outcome {
-    fn landed(&self) -> bool {
-        matches!(self, Outcome::Ok(_) | Outcome::Skip(..))
-    }
-}
-
-upstream_outcome!();
 
 /// A database error as an upstream-shaped error (the login licence path reports one error type).
 fn db(e: sqlx::Error) -> UpstreamError {
@@ -637,7 +622,7 @@ async fn record_in(
         Option<f64>,
     ) = match out {
         Outcome::Ok(d) => ("ok", None, None, d.clone(), None),
-        Outcome::Skip(c, m) => ("skipped", Some(*c), Some(m.clone()), json!({}), None),
+        Outcome::Skip(c, m, _) => ("skipped", Some(*c), Some(m.clone()), json!({}), None),
         Outcome::Retry(c, m) if attempts < MAX_ATTEMPTS => (
             "pending",
             Some(*c),
@@ -645,7 +630,7 @@ async fn record_in(
             json!({}),
             Some(backoff_secs(attempts)),
         ),
-        Outcome::Retry(c, m) | Outcome::Fail(c, m) => {
+        Outcome::Retry(c, m) | Outcome::Fail(c, m) | Outcome::Block(c, m) => {
             ("failed", Some(*c), Some(m.clone()), json!({}), None)
         }
     };
@@ -750,7 +735,7 @@ async fn run_chain(
             Err(e) => Outcome::Retry("internal", e.to_string().chars().take(400).collect()),
         };
         record(st, a.id, step, attempts, &out).await?;
-        if let Outcome::Retry(c, m) | Outcome::Fail(c, m) = out {
+        if let Outcome::Retry(c, m) | Outcome::Fail(c, m) | Outcome::Block(c, m) = out {
             return Ok(Some((c, m)));
         }
     }
@@ -1101,6 +1086,7 @@ async fn adopt_base_release(
                 "job {} has no base release to start the workspace on; it starts empty",
                 sg.cfg.job_key
             ),
+            json!({}),
         ),
         "no_job" => Outcome::Fail(
             "job_missing",

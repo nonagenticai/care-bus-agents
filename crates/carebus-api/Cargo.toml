@@ -39,6 +39,7 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 zip = { version = "9.7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
+carebus = { path = "../carebus", features = ["test-support"] }
 libc = "0.2.191"
 rsa = { version = "0.10.0", features = ["std"] }
 http-body-util = "0.1.5"

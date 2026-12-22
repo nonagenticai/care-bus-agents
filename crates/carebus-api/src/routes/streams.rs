@@ -15,7 +15,7 @@ use crate::{
     page::{Page, Paged},
     redis_admin as ra,
     state::AppState,
-    tenancy::{JobAdmin, JobCtx, JobMember},
+    tenancy::{JobAdmin, JobMember},
 };
 
 const DEAD: &str = "bus:dead";
@@ -46,31 +46,6 @@ struct GroupPath {
 #[derive(Deserialize)]
 struct EntryPath {
     entry_id: String,
-}
-
-/// One audit row in the job's scope.
-async fn audited(
-    s: &AppState,
-    ctx: &JobCtx,
-    action: &str,
-    resource_type: &str,
-    resource_id: &str,
-    details: Value,
-) -> ApiResult<()> {
-    let mut tx = ctx.begin(&s.db).await?;
-    audit::record(
-        &mut tx,
-        &ctx.t.caller.actor,
-        ctx.t.caller.actor_type(),
-        action,
-        resource_type,
-        resource_id,
-        true,
-        details,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
 }
 
 async fn checked(bus: &Bus, key: &str) -> ApiResult<()> {
@@ -149,12 +124,13 @@ async fn claim(
         }
         Err(e) => return Err(e.into()),
     };
-    audited(
-        &s,
+    audit::record_job(
+        &s.db,
         &ctx,
         "claim",
         "stream",
         &format!("{key}#{group}"),
+        true,
         json!({"claimed": n}),
     )
     .await?;
@@ -238,12 +214,13 @@ async fn dead_replay(
         }
     };
     let stream = ra::strip(&bus, &origin).to_string();
-    audited(
-        &s,
+    audit::record_job(
+        &s.db,
         &ctx,
         "replay",
         "dead_letter",
         &id,
+        true,
         json!({"stream": stream, "new_entry_id": new_id}),
     )
     .await?;
@@ -259,6 +236,6 @@ async fn dead_delete(
     if !ra::valid_stream_id(&id) || ra::delete(&bus, DEAD, &id).await? != 1 {
         return Err(ApiError::NotFound(format!("dead letter {id}")));
     }
-    audited(&s, &ctx, "discard", "dead_letter", &id, json!({})).await?;
+    audit::record_job(&s.db, &ctx, "discard", "dead_letter", &id, true, json!({})).await?;
     Ok(Json(json!({"deleted": id})))
 }
