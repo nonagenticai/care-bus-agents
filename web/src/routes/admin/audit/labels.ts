@@ -1,10 +1,7 @@
 import type { AuditRow } from '$lib/api/types';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { english, type StringKey, type Translate } from '$lib/i18n/messages';
 
-/** A translator: `t` from the locale, or the English catalog for tests and non-UI callers. */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 /** Known actor types: the API value and the catalog key of its label. */
 export const ACTOR_TYPES: [string, StringKey][] = [

@@ -25,11 +25,15 @@ export async function load<T>(fn: () => Promise<T>, isEmpty?: (d: T) => boolean)
 }
 
 /**
- * Latest-wins guard for async loaders: take a ticket before the await, drop the result if a newer ticket exists.
+ * Latest-wins guard for async loaders and generation counters: take a ticket with `next()` (or capture the current
+ * generation with `now()`) before the await, then drop the result if `stale()` says a newer ticket exists.
  * One mechanism for every list refresh and detail drawer.
  */
 export class Latest {
 	private n = 0;
+	now(): number {
+		return this.n;
+	}
 	next(): number {
 		return ++this.n;
 	}

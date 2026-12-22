@@ -1,6 +1,7 @@
 // web/tests/unit/console.test.ts
 import { describe, expect, it } from 'vitest';
-import { ConsoleStore, Epoch, direction, laneOf } from '../../src/lib/console/console.svelte';
+import { ConsoleStore, direction, laneOf } from '../../src/lib/console/console.svelte';
+import { Latest } from '../../src/lib/load.svelte';
 import type { BusEvent, CaseRow, ChatEvent } from '../../src/lib/api/types';
 import {
 	agentCards,
@@ -297,12 +298,12 @@ describe('ConsoleStore', () => {
 	});
 });
 
-describe('Epoch', () => {
-	it('marks work captured before a bump as stale, and later work as current', () => {
-		const e = new Epoch();
+describe('Latest', () => {
+	it('marks work captured before a newer ticket as stale, and later work as current', () => {
+		const e = new Latest();
 		const g = e.now();
 		expect(e.stale(g)).toBe(false);
-		e.bump();
+		e.next();
 		expect(e.stale(g)).toBe(true);
 		expect(e.stale(e.now())).toBe(false);
 	});

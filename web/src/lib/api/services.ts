@@ -7,12 +7,11 @@
 // The types mirror the contract's DTO JSON shapes; SERVICE_DEFINITIONS mirrors catalogue.json and is
 // held to it by tests/unit/services.test.ts. The fixtures in src/lib/api/fixtures/services/ are
 // checked against SERVICE_SHAPES.
-import { tIn } from '$lib/i18n/messages';
-import type { StringKey } from '$lib/i18n/messages';
+import { english } from '$lib/i18n/messages';
+import type { StringKey, Translate } from '$lib/i18n/messages';
 import { keyMap } from './shapes';
 
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 /** Catalogue order (catalogue.json `services[].key`). */
 export const SERVICE_KEYS = [

@@ -15,6 +15,12 @@ export type { AdminKey, LocaleCatalog, Message, PluralKey, StringKey };
 export type AdminLanguage = Language;
 export const ADMIN_LANGUAGES = LANGUAGES;
 
+/**
+ * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
+ * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
+ */
+export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
+
 /** The primary subtag of `value` when we write it; unknown values read as English. */
 export function adminLanguage(value: string | null | undefined): AdminLanguage {
 	return languageCode(value);
@@ -63,6 +69,9 @@ export function tIn(
 	// than an object. Typed callsites cannot get here.
 	return typeof value === 'string' ? fill(value, vars) : fill(value.other ?? '', vars);
 }
+
+/** The English catalog translator, for callers that do not pass the locale's `t`. */
+export const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** The form of the plural family `key` that `count` selects, in `language`, placeholders filled. */
 export function tpIn(

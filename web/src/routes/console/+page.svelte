@@ -10,7 +10,8 @@
 	import { session } from '$lib/auth/session.svelte';
 	import { t, tp } from '$lib/i18n/locale.svelte';
 	import type { AgentView } from '$lib/api/types';
-	import { Epoch, MAX_PER_LANE, busKey, direction, type Lane } from '$lib/console/console.svelte';
+	import { MAX_PER_LANE, busKey, direction, type Lane } from '$lib/console/console.svelte';
+	import { Latest } from '$lib/load.svelte';
 	import {
 		activity,
 		agentCards,
@@ -54,7 +55,7 @@
 	let listEls: Partial<Record<Lane, HTMLElement>> = {};
 	let agentsTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Dropped agent loads after the page is gone. */
-	const epoch = new Epoch();
+	const epoch = new Latest();
 
 	/** The conversation named in the URL (`?conversation=`), which wins over the one stored for this tab. */
 	function urlConversation(): string | null {
@@ -224,7 +225,7 @@
 	}
 
 	onDestroy(() => {
-		epoch.bump();
+		epoch.next();
 		chat.destroy();
 		if (agentsTimer) clearTimeout(agentsTimer);
 		clearInterval(nowTimer);
