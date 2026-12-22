@@ -136,6 +136,7 @@ pub struct FakeMcp {
     failing: Arc<Mutex<HashMap<String, String>>>,
     dropped: Arc<Mutex<HashMap<String, Vec<String>>>>,
     progress: Arc<Mutex<HashMap<String, Vec<String>>>>,
+    answers: Arc<Mutex<HashMap<String, Value>>>,
 }
 
 impl FakeMcp {
@@ -147,7 +148,13 @@ impl FakeMcp {
             failing: Arc::default(),
             dropped: Arc::default(),
             progress: Arc::default(),
+            answers: Arc::default(),
         }
+    }
+
+    /// The next call to `mcp_tool` answers `result` instead of the demo tools' reply.
+    pub fn result_next(&self, mcp_tool: &str, result: Value) {
+        self.answers.lock().unwrap().insert(mcp_tool.into(), result);
     }
 
     /// The next call to `mcp_tool` sends these progress frames, in this order, before answering —
@@ -212,6 +219,9 @@ impl McpClient for FakeMcp {
         let failure = self.failing.lock().unwrap().get(name).cloned();
         if let Some(m) = failure {
             return Err(ToolError::fatal(m));
+        }
+        if let Some(result) = self.answers.lock().unwrap().remove(name) {
+            return Ok(result);
         }
         let (tool, method) = split_mcp_name(name)
             .ok_or_else(|| ToolError::fatal(format!("unknown MCP tool {name}")))?;

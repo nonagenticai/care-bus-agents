@@ -1395,13 +1395,17 @@ fn with_source_urls(text: &str, max: usize, urls: &HashMap<usize, String>) -> St
 
 /// The number → absolute URL map a visitor's citation is resolved through.
 ///
-/// `number` is strata's own prompt number, so it is authoritative only when the sources all carry
-/// one; with a mix of numbered and unnumbered sources a positional number would name the wrong
-/// document, so only the numbered entries are mapped and the rest fall back to marker removal.
-/// A duplicate number is ambiguous and gets no entry, and only an absolute http(s) `source` is a
+/// `number` is strata's own prompt number, so it is authoritative when any source carries a
+/// numeric one; with a mix of numbered and unnumbered sources a positional number would name the
+/// wrong document, so only the numbered entries are mapped and the rest fall back to marker
+/// removal. A null or missing `number` is not a numbering (an older `documents` payload could
+/// carry `number: null`), so a list with no numeric number is numbered 1..n by position. A
+/// duplicate number is ambiguous and gets no entry, and only an absolute http(s) `source` is a
 /// link — a file's name is not.
 fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String> {
-    let positional = !sources.iter().any(|s| s.get("number").is_some());
+    let positional = !sources
+        .iter()
+        .any(|s| s.get("number").and_then(Value::as_u64).is_some());
     let mut out: HashMap<usize, String> = HashMap::new();
     let mut seen: Vec<usize> = Vec::new();
     for (index, source) in sources.iter().enumerate() {
@@ -1535,8 +1539,8 @@ pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
             }
             // faq_ask returns `{answer, citations, sources, timings_ms}`. Only an answer
             // that cites at least one source is grounded; anything else escalates. The stored
-            // answer keeps its markers and ids (the audit trail); the visitor's text carries the
-            // article URL where the source has one, and no marker otherwise.
+            // answer keeps its markers and ids (the audit trail); the visitor's text carries each
+            // citation's source URL where the source has one, and no marker otherwise.
             "faq" => {
                 let faq = f.get("faq");
                 let cited = faq
@@ -1963,6 +1967,26 @@ mod tests {
         assert_eq!(
             compose_reply(&r),
             "Throughput (https://nonagentic.ai/blog/x) and margin."
+        );
+    }
+
+    #[test]
+    fn faq_reply_treats_a_null_source_number_as_unnumbered() {
+        // `detail(doc, "number")` from an older documents payload emitted `number: null`; a null
+        // is no number, so the lone source falls back to its position instead of leaving the
+        // marker unresolved.
+        let r = faq_resolution(
+            "Throughput [1].",
+            &["a"],
+            serde_json::json!([{
+                "number": null,
+                "chunk_id": "a",
+                "source": "https://nonagentic.ai/blog/x"
+            }]),
+        );
+        assert_eq!(
+            compose_reply(&r),
+            "Throughput (https://nonagentic.ai/blog/x)."
         );
     }
 

@@ -315,11 +315,179 @@ async fn faq_answer_reaches_the_customer() {
         .expect("channel open");
     task.abort();
     assert_eq!(got_case, case);
-    // The marker the faq_ask answer cites is not part of what the customer reads: the reply channel has no
-    // source list to follow `[1]` to (see compose_reply's without_citation_markers).
+    // The demo source carries no URL, so the marker has no target to resolve to and the visitor
+    // reads the sentence without it (compose_reply's with_source_urls then without_citation_markers).
     assert_eq!(text, "Every product has a 2-year warranty from delivery.");
     let resolved = resolutions(&h.bus, &case).await;
     assert_eq!(resolved[0].topic, "faq.general.request.resolved");
+}
+
+/// A grounded faq_ask tool result as the MCP server hands it over.
+fn faq_tool_result(
+    answer: &str,
+    citations: &[&str],
+    sources: serde_json::Value,
+) -> serde_json::Value {
+    serde_json::json!({
+        "answer": answer,
+        "citations": citations,
+        "sources": sources,
+        "timings_ms": {},
+    })
+}
+
+/// Run one FAQ turn through the whole pipeline: `faq_ask` answers `result`, the interaction
+/// composes the visitor's reply, and the reply text and the stored resolution are returned.
+async fn faq_turn(test: &str, result: serde_json::Value) -> (String, Resolution) {
+    let h = harness(test).await;
+    h.mcp.result_next("faq_ask", result);
+    let agent = Arc::new(crate::common::interaction(h.bus.clone()));
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+    let replies = agent.clone();
+    let task = tokio::spawn(async move {
+        replies
+            .run_replies("i-1", move |reply| {
+                let _ = tx.send((reply.case_id, reply.text));
+            })
+            .await
+            .unwrap()
+    });
+    let mut draft = None;
+    let Turn::Published(case) = agent
+        .handle(&mut draft, "What is your warranty policy?")
+        .await
+        .unwrap()
+    else {
+        panic!("should qualify as faq")
+    };
+    let (got_case, text) = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+        .await
+        .expect("reply within 10s")
+        .expect("channel open");
+    task.abort();
+    assert_eq!(got_case, case);
+    (text, resolution(&h.bus, &case).await)
+}
+
+/// @verify=carebus-faq-cite-1
+#[tokio::test]
+async fn faq_reply_carries_one_resolving_citation() {
+    let url = "https://nonagentic.ai/blog/conveyor-as-a-game-of-life";
+    let (text, resolved) = faq_turn(
+        "faq-cite-1",
+        faq_tool_result(
+            "Conveyor is a game of life [1].",
+            &["kb-conveyor"],
+            serde_json::json!([{
+                "number": 1,
+                "chunk_id": "kb-conveyor",
+                "document_id": "doc-conveyor",
+                "source": url,
+                "title": "Conveyor as a game of life",
+            }]),
+        ),
+    )
+    .await;
+    assert_eq!(resolved.outcome, Outcome::Completed);
+    assert!(
+        text.contains(url),
+        "the citation resolves to the source URL: {text}"
+    );
+    assert!(
+        !text.contains("[1]"),
+        "no bare marker without a target survives: {text}"
+    );
+    assert!(text.contains("Conveyor is a game of life"), "{text}");
+}
+
+/// @verify=carebus-faq-cite-2
+#[tokio::test]
+async fn faq_reply_maps_markers_by_number() {
+    let urls: Vec<String> = (1..=5)
+        .map(|n| format!("https://example.test/source-{n}"))
+        .collect();
+    // Deliberately out of prompt order: position must never stand in for a given number.
+    let order = [5usize, 3, 1, 4, 2];
+    let sources: Vec<serde_json::Value> = order
+        .iter()
+        .map(|&n| {
+            serde_json::json!({
+                "number": n,
+                "chunk_id": format!("kb-{n}"),
+                "document_id": format!("doc-{n}"),
+                "source": urls[n - 1].clone(),
+            })
+        })
+        .collect();
+    let (text, _resolved) = faq_turn(
+        "faq-cite-2",
+        faq_tool_result(
+            "Alpha [1] and omega [5].",
+            &["kb-1", "kb-5"],
+            serde_json::Value::Array(sources),
+        ),
+    )
+    .await;
+    assert_eq!(
+        text,
+        format!("Alpha ({}) and omega ({}).", urls[0], urls[4]),
+        "each marker resolves to the source whose prompt number it names"
+    );
+}
+
+/// @verify=carebus-faq-cite-3
+#[tokio::test]
+async fn faq_fallback_has_no_citations() {
+    let (text, resolved) = faq_turn(
+        "faq-cite-3",
+        faq_tool_result(
+            "I do not know; the sources do not cover this.",
+            &[],
+            serde_json::json!([]),
+        ),
+    )
+    .await;
+    assert_eq!(resolved.outcome, Outcome::Completed);
+    assert_eq!(text, carebus::messages::EN.faq_fallback);
+    assert!(
+        !text.contains("http"),
+        "no citation list on the fallback: {text}"
+    );
+}
+
+/// @verify=carebus-faq-cite-4
+#[tokio::test]
+async fn stored_answer_keeps_markers() {
+    let answer = "Conveyor is a game of life [1].";
+    let citations = ["kb-conveyor"];
+    let url = "https://nonagentic.ai/blog/conveyor-as-a-game-of-life";
+    let sources = serde_json::json!([{
+        "number": 1,
+        "chunk_id": "kb-conveyor",
+        "document_id": "doc-conveyor",
+        "source": url,
+        "title": "Conveyor as a game of life",
+    }]);
+    let (text, resolved) = faq_turn(
+        "faq-cite-4",
+        faq_tool_result(answer, &citations, sources.clone()),
+    )
+    .await;
+    assert!(
+        text.contains(url),
+        "the rendered reply resolves the citation: {text}"
+    );
+    assert_eq!(
+        resolved.facts["faq"]["answer"],
+        serde_json::json!(answer),
+        "the stored resolution keeps the original answer text with its marker"
+    );
+    assert_eq!(
+        resolved.facts["faq"]["citations"],
+        serde_json::json!(citations),
+        "the stored resolution keeps the citation ids"
+    );
+    assert_eq!(resolved.facts["faq"]["sources"], sources);
 }
 
 #[tokio::test]
