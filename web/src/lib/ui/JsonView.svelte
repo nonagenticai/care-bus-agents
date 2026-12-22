@@ -49,7 +49,7 @@
 		<span role="status">
 			{copied === 'copied' ? t('common.copied') : copied === 'failed' ? t('ui.json.copy_failed') : ''}
 		</span>
-		<button class="btn sm" type="button" onclick={copy}>{t('common.copy')}</button>
+		<TextButton cls="btn sm" label={t('common.copy')} onclick={copy} />
 	</div>
 	<pre class="code json" dir="auto">{#each tokens as tok}{#if tok.c}<span class={tok.c}>{tok.t}</span
 				>{:else}{tok.t}{/if}{/each}{#if truncated}…{/if}</pre>

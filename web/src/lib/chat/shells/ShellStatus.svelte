@@ -11,4 +11,6 @@
 	const status = $derived(typing ? t(lang, 'shell_typing', { agent: agentName }) : '');
 </script>
 
-<div class={cls} role="status">{status}</div>
+<div class={cls} role="status">
+	{#if status}{status}{/if}
+</div>
