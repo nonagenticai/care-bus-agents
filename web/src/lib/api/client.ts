@@ -81,38 +81,48 @@ const layerQ = (layer?: 'effective' | 'base' | 'tenant') =>
 export const DEFAULT_JOB = 'customer_care_agent';
 export const ACTIVE_TENANT_HEADER = 'x-active-tenant-id';
 
-export function createClient(o: Opts) {
-	const f = o.fetch ?? fetch;
-	const job = o.job ?? (() => DEFAULT_JOB);
-	const activeTenant = o.activeTenant ?? (() => null);
-	/** A job-scoped route: carebus-api nests these under `/api/jobs/{job}`. */
-	const J = (path: string) => `/api/jobs/${seg(job())}${path}`;
-	/** `X-Active-Tenant-Id` when a tenant is chosen, else nothing. */
-	function scopeHeaders(): Record<string, string> {
-		const t = activeTenant();
-		return t ? { [ACTIVE_TENANT_HEADER]: t } : {};
-	}
+/** Options for the shared request loop used by `createClient` and `createGatesApi`. */
+export type RequestOpts = {
+	baseUrl: string;
+	token: Token;
+	fetch: typeof fetch;
+	activeTenant?: (() => string | null) | undefined;
+	/** Keep the whole `error` envelope as `ApiError.details` (gates leaves it `{}`). */
+	errorDetails?: boolean;
+	/** Send FormData/Blob bodies as-is (gates sends JSON only). */
+	formBody?: boolean;
+};
+
+/**
+ * The request machinery shared by client and gates calls: one forced-token retry on 401, 204 and empty-body
+ * handling, JSON parse, a non-JSON 2xx error, and the `{error:{code,message}}` envelope as ApiError.
+ */
+export function createRequest(o: RequestOpts) {
 	async function send(method: string, path: string, body: unknown, force: boolean): Promise<Response> {
 		const token = await (force ? o.token({ force: true }) : o.token());
-		const form = typeof FormData !== 'undefined' && body instanceof FormData;
+		const form = !!o.formBody && typeof FormData !== 'undefined' && body instanceof FormData;
 		// A Blob goes out as-is under its own type (a CSV import); FormData sets its own boundary.
-		const blob = typeof Blob !== 'undefined' && body instanceof Blob;
-		const headers: Record<string, string> = { Accept: 'application/json', ...scopeHeaders() };
+		const blob = !!o.formBody && typeof Blob !== 'undefined' && body instanceof Blob;
+		const t = o.activeTenant?.();
+		const headers: Record<string, string> = {
+			Accept: 'application/json',
+			...(t ? { [ACTIVE_TENANT_HEADER]: t } : {}),
+		};
 		if (token) headers.Authorization = `Bearer ${token}`;
 		if (blob) headers['Content-Type'] = (body as Blob).type || 'application/octet-stream';
 		else if (body !== undefined && !form) headers['Content-Type'] = 'application/json';
+		const raw = form || blob;
 		try {
-			return await f(`${o.baseUrl}${path}`, {
+			return await o.fetch(`${o.baseUrl}${path}`, {
 				method,
 				headers,
-				body:
-					body === undefined ? undefined : form || blob ? (body as FormData | Blob) : JSON.stringify(body),
+				body: body === undefined ? undefined : raw ? (body as FormData | Blob) : JSON.stringify(body),
 			});
 		} catch (e) {
 			throw new ApiError(0, 'unavailable', `carebus-api is unreachable (${(e as Error).message})`);
 		}
 	}
-	async function req<R>(method: string, path: string, body?: unknown): Promise<R> {
+	return async function req<R>(method: string, path: string, body?: unknown): Promise<R> {
 		let res = await send(method, path, body, false);
 		// D3: the server rejected a token keycloak-js still considers valid. Refresh it for real, retry once.
 		if (res.status === 401) res = await send(method, path, body, true);
@@ -138,11 +148,32 @@ export function createClient(o: Opts) {
 				res.status,
 				err?.code ?? `http_${res.status}`,
 				err?.message ?? res.statusText,
-				err && typeof err === 'object' ? err : {},
+				o.errorDetails && err && typeof err === 'object' ? err : {},
 			);
 		}
 		return (text === '' ? undefined : data) as R;
+	};
+}
+
+export function createClient(o: Opts) {
+	const f = o.fetch ?? fetch;
+	const job = o.job ?? (() => DEFAULT_JOB);
+	const activeTenant = o.activeTenant ?? (() => null);
+	/** A job-scoped route: carebus-api nests these under `/api/jobs/{job}`. */
+	const J = (path: string) => `/api/jobs/${seg(job())}${path}`;
+	/** `X-Active-Tenant-Id` when a tenant is chosen, else nothing. */
+	function scopeHeaders(): Record<string, string> {
+		const t = activeTenant();
+		return t ? { [ACTIVE_TENANT_HEADER]: t } : {};
 	}
+	const req = createRequest({
+		baseUrl: o.baseUrl,
+		token: o.token,
+		fetch: f,
+		activeTenant,
+		errorDetails: true,
+		formBody: true,
+	});
 	function guardSecretRef(ref: string | null) {
 		if (ref !== null && looksLikeSecret(ref)) {
 			throw new ApiError(
