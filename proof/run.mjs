@@ -65,7 +65,7 @@ const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
 // Every vector becomes a theorem; deleting one weakens the proof silently. The counts are
 // therefore asserted before the prover is called, not merely recorded — a corpus that shrinks
 // fails the Job in seconds. Raising a floor is a deliberate act; lowering one is a finding.
-const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 8 };
+const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 12 };
 
 /** The corpus counts the floors govern; throws when any falls below its floor. */
 function assertVectorFloors(vectors) {

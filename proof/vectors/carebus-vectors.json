@@ -107,6 +107,23 @@
       ],
       "kind": "answer",
       "expected": "Alpha and omega."
+    },
+    {
+      "answer": "See [1].",
+      "citations": ["a"],
+      "sources": [{ "number": 0, "chunk_id": "a", "source": "https://example.test/p0" }],
+      "kind": "answer",
+      "expected": "See."
+    },
+    {
+      "answer": "Throughput [1] and margin [2].",
+      "citations": ["a", "b"],
+      "sources": [
+        { "number": 1, "chunk_id": "a" },
+        { "number": null, "chunk_id": "b" }
+      ],
+      "kind": "answer",
+      "expected": "Throughput and margin."
     }
   ]
 }
