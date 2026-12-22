@@ -77,11 +77,7 @@ impl BundleTokenConfig {
     /// `None` while `CAREBUS_STRATA_BUNDLE_TOKENS` is not `true`. On, every part is required (startup fails naming
     /// the missing variables, never a value).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<Self>> {
-        let trimmed = |k: &str| {
-            get(k)
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        };
+        let trimmed = crate::config::trimmed_lookup(get);
         if trimmed("CAREBUS_STRATA_BUNDLE_TOKENS").as_deref() != Some("true") {
             return Ok(None);
         }

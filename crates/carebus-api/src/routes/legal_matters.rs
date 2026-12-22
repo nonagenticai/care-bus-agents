@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, invalid_body},
     page::Paged,
     routes::research::{canonical_store, check_stores},
     state::AppState,
@@ -131,10 +131,6 @@ struct StoreView {
     added_at: DateTime<Utc>,
 }
 
-fn bad(msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest("invalid_body", msg.into())
-}
-
 fn not_found(id: Uuid) -> ApiError {
     ApiError::NotFound(format!("legal matter {id}"))
 }
@@ -144,7 +140,9 @@ fn clean_name(n: &str) -> ApiResult<String> {
     let n = n.trim();
     let c = n.chars().count();
     if c == 0 || c > NAME_MAX {
-        return Err(bad(format!("name must be 1 to {NAME_MAX} characters.")));
+        return Err(invalid_body(format!(
+            "name must be 1 to {NAME_MAX} characters."
+        )));
     }
     Ok(n.to_string())
 }
@@ -155,7 +153,7 @@ fn clean_reference(r: Option<&str>) -> ApiResult<Option<String>> {
         return Ok(None);
     };
     if r.chars().count() > REFERENCE_MAX {
-        return Err(bad(format!(
+        return Err(invalid_body(format!(
             "reference must be at most {REFERENCE_MAX} characters."
         )));
     }
@@ -460,7 +458,7 @@ async fn set_member(
     ApiJson(i): ApiJson<MemberInput>,
 ) -> ApiResult<Json<Value>> {
     if !ROLES.contains(&i.role.as_str()) {
-        return Err(bad("role must be lead or member."));
+        return Err(invalid_body("role must be lead or member."));
     }
     let mut tx = ctx.begin(&s.db).await?;
     let m = load(&mut tx, &ctx.t.caller.sub, id).await?;

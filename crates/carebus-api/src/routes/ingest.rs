@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::audit;
-use crate::error::{ApiError, ApiPath, ApiQuery, ApiResult};
+use crate::error::{ApiError, ApiPath, ApiQuery, ApiResult, allowlist};
 use crate::ingest::{self, IngestJob, JobDelete};
 use crate::page::Paged;
 use crate::state::AppState;
@@ -65,18 +65,17 @@ async fn list(
     if let Some(st) = &q.status
         && !ingest::JOB_STATUSES.contains(&st.as_str())
     {
-        return Err(ApiError::BadRequest(
+        return Err(allowlist(
             "invalid_status",
-            format!("status must be one of {}.", ingest::JOB_STATUSES.join(", ")),
+            "status",
+            &ingest::JOB_STATUSES,
+            ".",
         ));
     }
     if let Some(sort) = &q.sort
         && !JOB_SORTS.contains(&sort.as_str())
     {
-        return Err(ApiError::BadRequest(
-            "invalid_sort",
-            format!("sort must be one of {}.", JOB_SORTS.join(", ")),
-        ));
+        return Err(allowlist("invalid_sort", "sort", &JOB_SORTS, "."));
     }
     if let Some(dir) = &q.dir
         && !["asc", "desc"].contains(&dir.as_str())

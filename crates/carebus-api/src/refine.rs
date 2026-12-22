@@ -302,13 +302,7 @@ pub fn setting_hash(value: &str) -> String {
 /// `SELECT 1 FROM jobs WHERE id = $1 FOR SHARE`: a refinement never records a `base_hash` from a base that a release
 /// apply (which locks the job `FOR UPDATE`) is swapping.
 pub async fn lock_job_shared(tx: &mut PgConnection, job_id: Uuid) -> ApiResult<()> {
-    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM jobs WHERE id = $1 FOR SHARE")
-        .bind(job_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    found
-        .map(|_| ())
-        .ok_or_else(|| ApiError::NotFound("job".into()))
+    crate::tenancy::lock_job(tx, job_id, false).await
 }
 
 /// The base value of a job setting (`None` when the base does not set it).

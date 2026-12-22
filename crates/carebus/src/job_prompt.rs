@@ -90,7 +90,7 @@ impl JobPromptClient {
     /// The process environment. `Ok(None)` when carebus-api is not configured: a local run with
     /// `CAREBUS_GATES=off` still serves MCP tools, only without a persona.
     pub fn from_env() -> Result<Option<Self>> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Option<Self>> {

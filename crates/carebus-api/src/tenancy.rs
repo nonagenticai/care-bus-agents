@@ -9,7 +9,7 @@
 use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
 use serde_json::json;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit;
@@ -277,6 +277,27 @@ async fn job_ctx(parts: &mut Parts, st: &AppState, t: TenantCtx) -> ApiResult<Jo
     };
     parts.extensions.insert(j.clone());
     Ok(j)
+}
+
+/// Lock the job row: `FOR SHARE` for refinements (a refinement never records a `base_hash` from a base a release
+/// apply, which locks `FOR UPDATE`, is swapping), `FOR UPDATE` for writes that update the job row; 404 when absent.
+pub(crate) async fn lock_job(
+    conn: &mut PgConnection,
+    job_id: Uuid,
+    for_update: bool,
+) -> ApiResult<()> {
+    let sql = if for_update {
+        "SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT 1 FROM jobs WHERE id = $1 FOR SHARE"
+    };
+    let found: Option<i32> = sqlx::query_scalar(sql)
+        .bind(job_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| ApiError::NotFound("job".into()))
 }
 
 impl FromRequestParts<AppState> for JobCtx {

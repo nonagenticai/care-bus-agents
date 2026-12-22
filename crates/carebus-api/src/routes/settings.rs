@@ -21,7 +21,7 @@ use crate::{
     refine::{self, JOB_SETTINGS, ObjectKind},
     secrets,
     state::AppState,
-    tenancy::{JobAdmin, JobMember},
+    tenancy::{JobAdmin, JobMember, lock_job},
 };
 
 #[derive(Deserialize)]
@@ -90,16 +90,6 @@ fn setting_key(k: &str) -> ApiResult<()> {
     }
 }
 
-async fn lock_job(conn: &mut PgConnection, job_id: Uuid) -> ApiResult<()> {
-    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE")
-        .bind(job_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    found
-        .map(|_| ())
-        .ok_or_else(|| ApiError::NotFound("job".into()))
-}
-
 async fn write(
     JobAdmin(ctx): JobAdmin,
     State(s): State<AppState>,
@@ -149,7 +139,7 @@ async fn write(
     }
     let mut tx = ctx.begin(&s.db).await?;
     // FOR UPDATE, not the refinements' FOR SHARE: this write updates the job row itself.
-    lock_job(&mut tx, ctx.job_id).await?;
+    lock_job(&mut tx, ctx.job_id, true).await?;
     for (k, value) in &values {
         refine::set_setting(&mut tx, k, value.as_deref()).await?;
         refine::resolve_conflicts(
@@ -184,7 +174,7 @@ async fn revert(
 ) -> ApiResult<StatusCode> {
     setting_key(&key)?;
     let mut tx = ctx.begin(&s.db).await?;
-    lock_job(&mut tx, ctx.job_id).await?;
+    lock_job(&mut tx, ctx.job_id, true).await?;
     refine::revert(
         &mut tx,
         ObjectKind::JobSetting,

@@ -11,16 +11,13 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::crypto::{self, Sealed, SourceKey};
+pub use crate::error::bad;
 use crate::error::{ApiError, ApiResult};
 use crate::netguard;
 use crate::secrets;
 use crate::state::AppState;
 use crate::strata;
 use crate::tenancy::JobCtx;
-
-pub fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
-}
 
 /// One `source` audit row as the request's caller, in its own transaction scoped to the job.
 pub async fn audit_source(

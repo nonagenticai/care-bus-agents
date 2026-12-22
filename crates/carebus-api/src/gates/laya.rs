@@ -2,6 +2,7 @@
 //! `{model, state, questions:{key:{type,instructions,criteria}}}` → `{model, answers:{key:…}, usage}`.
 //! 422 = validation (`{detail:[{loc,msg,type}]}`), 503 = backend down. Errors never carry the URL, the token or an
 //! upstream body.
+use std::future::Future;
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -24,6 +25,18 @@ const MAX_BODY: usize = 1 << 20;
 
 pub fn systemone_url(base_url: &str) -> String {
     crate::services::join_endpoint(base_url, "/v1/systemone")
+}
+
+/// Run `call` within `timeout`; an elapsed deadline is `LayaError::Timeout` in milliseconds.
+pub(crate) async fn with_timeout<T>(
+    timeout: Duration,
+    call: impl Future<Output = Result<T, LayaError>>,
+) -> Result<T, LayaError> {
+    let ms = timeout.as_millis() as u64;
+    match tokio::time::timeout(timeout, call).await {
+        Ok(r) => r,
+        Err(_) => Err(LayaError::Timeout(ms)),
+    }
 }
 
 /// One call with every question of a gate point. Returns the `answers` object.
@@ -74,10 +87,7 @@ pub async fn systemone(
         }
     };
     // The client timeout covers the request; this one also bounds a slow body.
-    match tokio::time::timeout(timeout, call).await {
-        Ok(r) => r,
-        Err(_) => Err(LayaError::Timeout(ms)),
-    }
+    with_timeout(timeout, call).await
 }
 
 #[cfg(test)]
