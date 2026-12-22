@@ -1293,8 +1293,11 @@ fn contains_url(haystack: &str, url: &str) -> bool {
 /// the only useful form of a citation there; the case facts keep the markers and their citation
 /// ids untouched (the audit trail). A number the sources do not map to an absolute URL — a file
 /// source, an ambiguous number — is dropped, and a marker whose every part resolves to nothing
-/// disappears exactly as [`strip_once`] removes it. A bracket outside `1..=max`, or one that is
-/// not a comma list of numbers (`[2026]`, `[x]`, `[+1]`), is prose and stays.
+/// disappears exactly as [`strip_once`] removes it. With a finite bound `max`, a bracket outside
+/// `1..=max`, or one that is not a comma list of numbers (`[2026]`, `[x]`, `[+1]`), is prose and
+/// stays; the unnumbered-source branch of `compose_reply` passes `usize::MAX` (the Lean model's
+/// `maxMarkerBound`), so there every bracket naming a positive number — `[2026]` included — is a
+/// marker and is replaced or removed (`[x]` and `[+1]` still stay, as they do for any bound).
 ///
 /// The URLs take the marker's place as ` (url1 url2)` — the space BEFORE the marker goes, the one
 /// after it stays (matching strata_rag's rewrite) — and a URL already in the text, or already
@@ -1413,8 +1416,10 @@ fn source_prompt_number(source: &Value) -> Option<usize> {
 /// unnumbered source is never mapped: when the source list is non-empty and contains ANY source
 /// without a positive numeric `number` (null, 0, negative, string or absent), the caller strips
 /// with an unbounded bound so no bare marker survives — even the positive numeric entries still
-/// map their URLs. A duplicate number is ambiguous and gets no entry, and only an absolute
-/// http(s) `source` is a link — a file's name is not.
+/// map their URLs. A duplicate number is ambiguous and gets no entry — detected across every
+/// source carrying that positive numeric number, whether or not its `source` is a usable http(s)
+/// URL (a file source and a link source with the same number do not let the link win). Only an
+/// absolute http(s) `source` is a link — a file's name is not.
 fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String> {
     let mut out: HashMap<usize, String> = HashMap::new();
     let mut seen: Vec<usize> = Vec::new();
@@ -1422,6 +1427,13 @@ fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String
         let Some(number) = source_prompt_number(source) else {
             continue;
         };
+        // Ambiguity is a property of the number alone: detect a duplicate before the URL checks,
+        // so a source with a non-http(s) `source` still makes the number ambiguous.
+        if seen.contains(&number) {
+            out.remove(&number);
+            continue;
+        }
+        seen.push(number);
         if !(1..=max).contains(&number) {
             continue;
         }
@@ -1434,11 +1446,6 @@ fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String
         {
             continue;
         }
-        if seen.contains(&number) {
-            out.remove(&number);
-            continue;
-        }
-        seen.push(number);
         out.insert(number, url.to_string());
     }
     out
@@ -2072,6 +2079,30 @@ mod tests {
             ]),
         );
         assert_eq!(compose_reply(&r), "Throughput.");
+    }
+
+    #[test]
+    fn faq_reply_treats_a_duplicate_number_as_ambiguous_even_with_a_non_http_source() {
+        // Duplicate detection covers every source carrying the number, not only those with a
+        // usable http(s) URL: a file source and a link with the same number are ambiguous in
+        // either order, so the link is not substituted and the marker is stripped.
+        let sources_in_orders = [
+            serde_json::json!([
+                {"number": 1, "chunk_id": "a", "source": "a.pdf"},
+                {"number": 1, "chunk_id": "b", "source": "https://example.test/wrong"}
+            ]),
+            serde_json::json!([
+                {"number": 1, "chunk_id": "b", "source": "https://example.test/wrong"},
+                {"number": 1, "chunk_id": "a", "source": "a.pdf"}
+            ]),
+        ];
+        for sources in sources_in_orders {
+            let r = faq_resolution("Throughput [1].", &["a"], sources);
+            let reply = compose_reply(&r);
+            assert_eq!(reply, "Throughput.");
+            assert!(!reply.contains("https://"), "no URL substituted: {reply}");
+            assert!(!reply.contains("[1]"), "no bare marker: {reply}");
+        }
     }
 
     #[test]
