@@ -1393,29 +1393,29 @@ fn with_source_urls(text: &str, max: usize, urls: &HashMap<usize, String>) -> St
     }
 }
 
+/// The source's prompt number, when it carries a positive numeric `number`.
+fn source_prompt_number(source: &Value) -> Option<usize> {
+    source
+        .get("number")
+        .and_then(Value::as_u64)
+        .filter(|n| *n > 0)
+        .map(|n| n as usize)
+}
+
 /// The number → absolute URL map a visitor's citation is resolved through.
 ///
-/// `number` is strata's own prompt number, so it is authoritative when any source carries a
-/// numeric one; with a mix of numbered and unnumbered sources a positional number would name the
-/// wrong document, so only the numbered entries are mapped and the rest fall back to marker
-/// removal. A null or missing `number` is not a numbering (an older `documents` payload could
-/// carry `number: null`), so a list with no numeric number is numbered 1..n by position. A
-/// duplicate number is ambiguous and gets no entry, and only an absolute http(s) `source` is a
-/// link — a file's name is not.
+/// `number` is strata's own prompt number, so only a source that carries a positive numeric one
+/// is mapped. Position in `sources` is never used as a number: a filtered `sources[]` (the
+/// `documents` branch emits only cited documents) drops uncited documents, so its positions are
+/// not prompt numbers and a positional map would attribute a marker to the wrong article. An
+/// unnumbered source is left to marker removal instead. A duplicate number is ambiguous and gets
+/// no entry, and only an absolute http(s) `source` is a link — a file's name is not.
 fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String> {
-    let positional = !sources
-        .iter()
-        .any(|s| s.get("number").and_then(Value::as_u64).is_some());
     let mut out: HashMap<usize, String> = HashMap::new();
     let mut seen: Vec<usize> = Vec::new();
-    for (index, source) in sources.iter().enumerate() {
-        let number = if positional {
-            index + 1
-        } else {
-            match source.get("number").and_then(Value::as_u64) {
-                Some(n) => n as usize,
-                None => continue,
-            }
+    for source in sources.iter() {
+        let Some(number) = source_prompt_number(source) else {
+            continue;
         };
         if !(1..=max).contains(&number) {
             continue;
@@ -1553,15 +1553,25 @@ pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
                 // The sources' own numbering bounds what can be a citation. `cited` is a DEDUPED
                 // count, not that bound: an answer citing [1] and [5] over five sources has two
                 // citations, and bounding by the count left `[5]` in the visitor's text (measured
-                // live 2026-11-27). Per-document sources carry their prompt `number`; chunk
-                // sources are numbered 1..n by position.
+                // live 2026-11-27). Per-document sources carry their prompt `number`; a list with
+                // no positive numeric number is NOT numbered 1..n by position: a filtered
+                // `sources[]` emits only cited documents, so position is not the prompt number and
+                // `sources.len()` is the cited count, not the prompt count.
+                //
+                // Policy for a present but unnumbered source list: map no URLs (see
+                // `source_urls_by_number`) and strip with an unbounded marker bound. Every numeric
+                // marker in a cited answer is then treated as a citation rather than prose, so the
+                // visitor never reads a bare `[n]` with no target (e.g. a null-number source for
+                // prompt doc #3 with "See [3]."). An empty source list keeps the deduped count.
                 let bound = sources
                     .iter()
-                    .filter_map(|v| v.get("number").and_then(serde_json::Value::as_u64))
+                    .filter_map(source_prompt_number)
                     .max()
-                    .map(|n| n as usize)
-                    .or((!sources.is_empty()).then_some(sources.len()))
-                    .unwrap_or(cited);
+                    .unwrap_or(if sources.is_empty() {
+                        cited
+                    } else {
+                        usize::MAX
+                    });
                 let urls = source_urls_by_number(sources, bound);
                 let answer = faq
                     .and_then(|x| x["answer"].as_str())
@@ -1953,9 +1963,10 @@ mod tests {
     }
 
     #[test]
-    fn faq_reply_numbers_unnumbered_sources_by_position() {
-        // Older strata hands chunk sources without a prompt number; they are numbered 1..n by
-        // position, the same rule the citation bound already uses.
+    fn faq_reply_does_not_number_unnumbered_sources_by_position() {
+        // A source list without a prompt number is not numbered 1..n by position: a filtered
+        // list emits only cited documents, so a positional URL would name the wrong article.
+        // No URL is mapped and the markers are still stripped.
         let r = faq_resolution(
             "Throughput [1] and margin [2].",
             &["a", "b"],
@@ -1964,19 +1975,17 @@ mod tests {
                 {"chunk_id": "b", "source": "annual-report-2025.pdf"}
             ]),
         );
-        assert_eq!(
-            compose_reply(&r),
-            "Throughput (https://nonagentic.ai/blog/x) and margin."
-        );
+        assert_eq!(compose_reply(&r), "Throughput and margin.");
     }
 
     #[test]
     fn faq_reply_treats_a_null_source_number_as_unnumbered() {
         // `detail(doc, "number")` from an older documents payload emitted `number: null`; a null
-        // is no number, so the lone source falls back to its position instead of leaving the
-        // marker unresolved.
+        // is no prompt number. A filtered `sources[]` may hold prompt doc #3 alone, so a
+        // position-1 URL would be the wrong article, and `[3]` fell outside the old length bound
+        // and reached the visitor bare.
         let r = faq_resolution(
-            "Throughput [1].",
+            "See [3].",
             &["a"],
             serde_json::json!([{
                 "number": null,
@@ -1984,10 +1993,30 @@ mod tests {
                 "source": "https://nonagentic.ai/blog/x"
             }]),
         );
-        assert_eq!(
-            compose_reply(&r),
-            "Throughput (https://nonagentic.ai/blog/x)."
+        let reply = compose_reply(&r);
+        assert_eq!(reply, "See.");
+        assert!(!reply.contains("https://"), "no positional URL: {reply}");
+        assert!(!reply.contains("[3]"), "no bare marker: {reply}");
+    }
+
+    #[test]
+    fn faq_reply_strips_markers_for_filtered_null_number_sources() {
+        // A filtered `documents` sources[] carries only the cited documents: two null-number
+        // entries may stand for prompt documents #2 and #5. Position must not map either URL, and
+        // neither marker may survive bare (the old sources.len() bound left `[5]`).
+        let r = faq_resolution(
+            "Alpha [2] and omega [5].",
+            &["a", "e"],
+            serde_json::json!([
+                {"number": null, "chunk_id": "a", "source": "https://example.test/p2"},
+                {"number": null, "chunk_id": "e", "source": "https://example.test/p5"}
+            ]),
         );
+        let reply = compose_reply(&r);
+        assert_eq!(reply, "Alpha and omega.");
+        assert!(!reply.contains("https://"), "no positional URL: {reply}");
+        assert!(!reply.contains("[2]"), "no bare marker: {reply}");
+        assert!(!reply.contains("[5]"), "no bare marker: {reply}");
     }
 
     #[test]
