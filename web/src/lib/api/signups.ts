@@ -4,15 +4,10 @@
 // directly (tests/unit/signups.test.ts).
 import { LANGUAGES, type Language } from '$lib/languages';
 import { languageNameOf } from '$lib/i18n/locale.svelte';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { english, type StringKey, type Translate } from '$lib/i18n/messages';
 import { ApiError } from './client';
 
-/**
- * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
- * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
- */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 /** signup/mod.rs `SIGNUP_LOCALES`: the languages the set-password email ships in (one product language list). */
 export const SIGNUP_LOCALES = LANGUAGES;
