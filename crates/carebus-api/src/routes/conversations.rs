@@ -20,7 +20,7 @@ use crate::{
     error::{ApiError, ApiJson, ApiPath, ApiResult},
     routes::settings,
     state::AppState,
-    tenancy::{HumanMember, JobCtx, JobMember, begin_scoped},
+    tenancy::{HumanMember, JobCtx, JobMember, begin_scoped, job_id_by_key},
 };
 
 /// Relative paths; nested under `/api/jobs/{job}` by `routes::all`.
@@ -383,11 +383,12 @@ pub const SWEEP_LIMIT: usize = 50;
 /// The internal id of `scope`'s job, read under the scope's tenant GUC.
 async fn job_id(s: &AppState, scope: &Scope) -> anyhow::Result<Uuid> {
     let mut tx = begin_scoped(&s.db, scope.tenant, None).await?;
-    let id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
-        .bind(&scope.job)
-        .fetch_optional(&mut *tx)
-        .await?;
-    id.ok_or_else(|| anyhow::anyhow!("scope {scope}: the tenant has no such job"))
+    job_id_by_key(&mut tx, &scope.job)
+        .await
+        .map_err(|err| match err {
+            ApiError::NotFound(_) => anyhow::anyhow!("scope {scope}: the tenant has no such job"),
+            other => anyhow::Error::new(other),
+        })
 }
 
 /// The job's effective console customer for a scope outside a request (the Telegram channel).

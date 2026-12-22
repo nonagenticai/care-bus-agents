@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::crypto::{SourceKey, Unreadable};
 use crate::error::{ApiError, ApiResult};
-use crate::mcp_credentials::{CARE_BUS_BUNDLE, CredentialTokens, tenant_credentials_from};
+use crate::mcp_credentials::{CARE_BUS_BUNDLE, tenant_credentials_from};
 use crate::strata_tokens::{StrataApp, StrataTokens};
 use crate::tenancy::begin_scoped;
 
@@ -314,15 +314,14 @@ pub fn credentials(bindings: Arc<Bindings>) -> TenantCredentials {
     tenant_credentials_from(move |tenant: Uuid, fresh: bool| {
         let bindings = bindings.clone();
         async move {
-            bindings
-                .credentials(tenant, fresh)
-                .await
-                .map(|c| CredentialTokens {
-                    licence_token: c.licence_token,
-                    strata_token: c.strata_token,
-                    until: c.until,
-                    binding_token: Some(c.binding_token),
-                })
+            bindings.credentials(tenant, fresh).await.map(|c| {
+                (
+                    c.licence_token,
+                    c.strata_token,
+                    c.until,
+                    Some(c.binding_token),
+                )
+            })
         }
     })
 }
