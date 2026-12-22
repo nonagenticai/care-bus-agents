@@ -61,29 +61,21 @@ pub async fn mint(tokens: &StrataTokens, tenant: Uuid, fresh: bool) -> ApiResult
     })
 }
 
-/// One tenant's fetched tokens before they become [`McpCredentials`].
-pub(crate) struct CredentialTokens {
-    pub licence_token: String,
-    pub strata_token: String,
-    pub until: Instant,
-    /// `X-MCP-Binding` token for a binding caller; `None` for the builtin care-bus caller.
-    pub binding_token: Option<String>,
-}
-
-/// Wraps a per-tenant async fetch as a [`TenantCredentials`] source: the fetched tokens become
-/// [`McpCredentials`] (with the binding when present); a fetch error carries its API error code prefix.
+/// Wraps a per-tenant async fetch as a [`TenantCredentials`] source: the fetched
+/// `(licence_token, strata_token, until, binding_token)` become [`McpCredentials`] (with the binding when
+/// present); a fetch error carries its API error code prefix.
 pub(crate) fn tenant_credentials_from<F, Fut>(fetch: F) -> TenantCredentials
 where
     F: Fn(Uuid, bool) -> Fut + Send + Sync + 'static,
-    Fut: Future<Output = ApiResult<CredentialTokens>> + Send + 'static,
+    Fut: Future<Output = ApiResult<(String, String, Instant, Option<String>)>> + Send + 'static,
 {
     TenantCredentials::new(FnSource(move |tenant: Uuid, fresh: bool| {
         let fut = fetch(tenant, fresh);
         async move {
             match fut.await {
-                Ok(t) => {
-                    McpCredentials::new(&t.licence_token, &t.strata_token, t.until).and_then(|m| {
-                        match &t.binding_token {
+                Ok((licence_token, strata_token, until, binding_token)) => {
+                    McpCredentials::new(&licence_token, &strata_token, until).and_then(|m| {
+                        match &binding_token {
                             Some(b) => m.with_binding(b),
                             None => Ok(m),
                         }
@@ -102,12 +94,7 @@ pub fn credentials(tokens: Arc<StrataTokens>) -> TenantCredentials {
         async move {
             mint(&tokens, tenant, fresh)
                 .await
-                .map(|m| CredentialTokens {
-                    licence_token: m.licence_token,
-                    strata_token: m.strata_token,
-                    until: m.until,
-                    binding_token: None,
-                })
+                .map(|m| (m.licence_token, m.strata_token, m.until, None))
         }
     })
 }
