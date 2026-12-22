@@ -15,7 +15,9 @@ export const RESEARCH_ENABLED = true;
  */
 export const MATTERS_ENABLED = false;
 
-/** Redirects a disabled feature page (e.g. matters) to the job dashboard with 307; a no-op once `enabled`. */
+/** Redirects a disabled feature page (e.g. matters) to the job dashboard via SvelteKit's `redirect(307, ...)`; a
+ * no-op once `enabled`. The app sets `ssr = false` (src/routes/+layout.ts), so this runs client-side during
+ * navigation — a client redirect, not a server HTTP 307. */
 export function guardFeature(enabled: boolean, job: string): void {
 	if (!enabled) redirect(307, jobPath(job));
 }
@@ -27,9 +29,11 @@ const FEATURE_PAGES: readonly [string, boolean][] = [
 ];
 
 /**
- * Path segments as SvelteKit routes on them: percent-decoded per segment (so `%5F`/`%5f` is `_`), with trailing,
- * leading and repeated empty segments dropped (a trailing slash still routes to the page). Malformed encoding cannot
- * match a route, so it returns null instead of throwing.
+ * Percent-decoded path segments, decoding each segment once (so `%5F`/`%5f` is `_`), with every empty segment
+ * dropped. Dropping empties collapses leading, trailing and internal repeated slashes — deliberately looser than
+ * SvelteKit routing, which allows only a trailing slash and matches no route for `//matters`. That
+ * over-normalisation is bounded: it can only redirect a URL whose route does not exist (it 404s anyway), never
+ * skip a real page. Malformed encoding cannot match a route, so it returns null instead of throwing.
  */
 function decodedSegments(pathname: string): string[] | null {
 	try {
@@ -45,8 +49,9 @@ function decodedSegments(pathname: string): string[] | null {
 /**
  * Guard for the `[job]` layout load. One check covers every feature-gated job page instead of a `+page.ts` load
  * module per route; a disabled page redirects to the job dashboard before it renders. Compare the decoded,
- * normalised segments: SvelteKit matches URLs on the decoded pathname with optional trailing slash, so a raw
- * `pathname === jobPath(job, route)` would miss `/admin/jobs/customer%5Fcare_agent/matters/` and render the page.
+ * normalised segments: SvelteKit matches routes on the once-decoded pathname with optional trailing slash, so a
+ * raw `pathname === jobPath(job, route)` would miss `/admin/jobs/customer%5Fcare_agent/matters/` and render the
+ * page.
  */
 export function guardJobFeaturePage(pathname: string, job: string): void {
 	const actual = decodedSegments(pathname);
