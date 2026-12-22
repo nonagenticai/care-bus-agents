@@ -630,10 +630,7 @@ async fn decision_chat(
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect())
     };
-    match tokio::time::timeout(timeout, call).await {
-        Ok(r) => r,
-        Err(_) => Err(LayaError::Timeout(ms)),
-    }
+    laya::with_timeout(timeout, call).await
 }
 
 /// Map the shared chat adapter's typed failure onto the gate error (which carries the formatted text).

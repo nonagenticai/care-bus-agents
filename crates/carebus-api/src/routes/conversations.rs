@@ -250,9 +250,9 @@ async fn start_data_for(cv: &Conv, customer: Option<&str>) -> StartData {
     }
 }
 
-async fn exists(bus: &Bus, id: &str) -> ApiResult<()> {
-    let e: bool = bus.conn().exists(chat::conv_key(bus, id)).await?;
-    if e {
+pub(crate) async fn exists(bus: &Bus, id: &str) -> ApiResult<()> {
+    let alive: bool = bus.conn().exists(chat::conv_key(bus, id)).await?;
+    if alive {
         Ok(())
     } else {
         Err(ApiError::NotFound(format!("conversation {id}")))

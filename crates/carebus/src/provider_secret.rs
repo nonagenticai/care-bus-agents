@@ -14,8 +14,6 @@
 //! reader cannot open is a credential the service can store and not use, and it would surface as a
 //! failing turn rather than as a failing deploy.
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use uuid::Uuid;
 
 use crate::crypto::{SourceKey, Unreadable};
@@ -102,26 +100,22 @@ fn aad(id: Uuid) -> Vec<u8> {
 
 /// `secret_enc`: standard base64 of nonce (12 bytes) followed by the AES-256-GCM ciphertext, bound to `id`.
 pub fn seal_token(key: &SourceKey, id: Uuid, token: &str) -> String {
-    let s = key.seal(&aad(id), token.as_bytes());
-    let mut out = s.nonce;
-    out.extend_from_slice(&s.ciphertext);
-    STANDARD.encode(out)
+    key.seal_b64(&aad(id), token.as_bytes())
 }
 
 /// The token sealed by [`seal_token`] for the same provider id.
 pub fn open_token(key: &SourceKey, id: Uuid, secret_enc: &str) -> Result<String, Unreadable> {
-    let raw = STANDARD.decode(secret_enc).map_err(|_| Unreadable)?;
-    if raw.len() < 12 {
-        return Err(Unreadable);
-    }
-    let (nonce, ciphertext) = raw.split_at(12);
-    let plain = key.open(&aad(id), nonce, ciphertext)?;
+    let plain = key.open_b64(&aad(id), secret_enc)?;
     String::from_utf8(plain).map_err(|_| Unreadable)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+
     use crate::provider_keyring::{Keyring, Sealed as KeyringSealed};
 
     fn keyring() -> Keyring {

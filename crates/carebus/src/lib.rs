@@ -66,6 +66,11 @@ pub fn optional_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
+/// The process environment lookup shared by the clients' `from_env` adapters.
+pub(crate) fn env_lookup(k: &str) -> Option<String> {
+    std::env::var(k).ok()
+}
+
 pub fn consumer_name(role: &str) -> String {
     let host = std::env::var("HOSTNAME").unwrap_or_else(|_| "local".into());
     format!("{role}-{host}-{}", std::process::id())
@@ -77,4 +82,45 @@ pub fn init_tracing() {
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
+}
+
+/// Shared carebus-api client bootstrap: environment lookup, HTTP client and JSON request handling.
+mod api {
+    use std::time::Duration;
+
+    use anyhow::{Context, Result};
+    use serde::de::DeserializeOwned;
+
+    /// `CAREBUS_API_URL` (required) and `CAREBUS_API_TOKEN` (empty means none), from any lookup.
+    pub(crate) fn from_vars(
+        get: impl Fn(&str) -> Option<String>,
+    ) -> Result<(String, Option<String>)> {
+        let url = crate::required_var("CAREBUS_API_URL", get("CAREBUS_API_URL"))?;
+        let token = get("CAREBUS_API_TOKEN").filter(|t| !t.is_empty());
+        Ok((url, token))
+    }
+
+    /// The carebus-api HTTP client used by the list clients: a 5 s timeout.
+    pub(crate) fn build_api_client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("reqwest client")
+    }
+
+    /// Send `req` and read its JSON body as `T`; `what` names the lookup in the error context.
+    pub(crate) async fn send_json<T: DeserializeOwned>(
+        req: reqwest::RequestBuilder,
+        what: &str,
+    ) -> Result<T> {
+        let resp = req
+            .send()
+            .await
+            .context("carebus-api unreachable")?
+            .error_for_status()
+            .with_context(|| format!("carebus-api refused the {what} lookup"))?;
+        resp.json()
+            .await
+            .with_context(|| format!("{what} list is not the expected shape"))
+    }
 }

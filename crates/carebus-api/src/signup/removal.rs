@@ -42,13 +42,13 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::error::{ApiError, ApiResult};
-use crate::signup::Signup;
 use crate::signup::licences::registry_name;
 use crate::signup::provisioning::{
     MAX_ATTEMPTS, REJECTED_PREFIX, STAMP_ATTR, TICK_ACTOR, backoff_secs, founded_tenant, identity,
 };
 use crate::signup::store::{self, Approval, COLUMNS};
 use crate::signup::upstream::UpstreamError;
+use crate::signup::{Signup, upstream_outcome};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -90,14 +90,7 @@ enum Outcome {
     Block(&'static str, String),
 }
 
-fn upstream(code: &'static str, e: &UpstreamError) -> Outcome {
-    let msg: String = e.message.chars().take(400).collect();
-    match e.status {
-        None => Outcome::Retry(code, msg),
-        Some(s) if s >= 500 || s == 408 || s == 429 => Outcome::Retry(code, msg),
-        Some(_) => Outcome::Fail(code, msg),
-    }
-}
+upstream_outcome!();
 
 fn not_found(id: &str) -> ApiError {
     ApiError::Detailed(

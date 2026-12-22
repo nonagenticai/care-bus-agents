@@ -17,7 +17,7 @@ use sqlx::PgConnection;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, allowlist},
     page::Paged,
     refine::{self, Layer, ObjectKind, RowKind},
     secrets,
@@ -69,10 +69,7 @@ async fn list(
     if let Some(st) = &q.status
         && !STATUSES.contains(&st.as_str())
     {
-        return Err(ApiError::BadRequest(
-            "invalid_status",
-            format!("status must be one of {}", STATUSES.join(", ")),
-        ));
+        return Err(allowlist("invalid_status", "status", &STATUSES, ""));
     }
     let layer = q.layer.unwrap_or_default();
     let mut tx = ctx.begin(&s.db).await?;

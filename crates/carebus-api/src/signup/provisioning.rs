@@ -57,7 +57,7 @@ use crate::signup::keycloak_admin::{ActionsEmail, INVITE_ACTIONS};
 use crate::signup::licences::{LicencesAdmin, TenantOwner};
 use crate::signup::store::{self, Approval, StepRow};
 use crate::signup::upstream::UpstreamError;
-use crate::signup::{DEFAULT_LOCALE, Signup, default_tenant_name};
+use crate::signup::{DEFAULT_LOCALE, Signup, default_tenant_name, upstream_outcome};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -107,15 +107,7 @@ impl Outcome {
     }
 }
 
-/// An upstream failure as a step outcome: transport, 5xx, 408 and 429 retry; any other status is a refusal.
-fn upstream(code: &'static str, e: &UpstreamError) -> Outcome {
-    let msg: String = e.message.chars().take(400).collect();
-    match e.status {
-        None => Outcome::Retry(code, msg),
-        Some(s) if s >= 500 || s == 408 || s == 429 => Outcome::Retry(code, msg),
-        Some(_) => Outcome::Fail(code, msg),
-    }
-}
+upstream_outcome!();
 
 /// A database error as an upstream-shaped error (the login licence path reports one error type).
 fn db(e: sqlx::Error) -> UpstreamError {

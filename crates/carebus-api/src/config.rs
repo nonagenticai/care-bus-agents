@@ -126,6 +126,17 @@ pub fn split_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// A lookup that trims surrounding whitespace and treats a blank value as unset.
+pub(crate) fn trimmed_lookup<F: Fn(&str) -> Option<String>>(
+    get: F,
+) -> impl Fn(&str) -> Option<String> {
+    move |k: &str| {
+        get(k)
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+    }
+}
+
 /// `None` when unset; an error naming the variable (never its value) when it is not a 32-byte base64 key.
 pub fn parse_source_key(raw: Option<String>) -> Result<Option<SourceKey>> {
     raw.map(|r| SourceKey::from_base64(&r).map_err(|e| anyhow::anyhow!("{e}")))
@@ -204,11 +215,7 @@ impl Config {
             );
         }
         let keycloak_issuer = req("KEYCLOAK_ISSUER")?.trim_end_matches('/').to_string();
-        let trimmed = |k: &str| {
-            get(k)
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        };
+        let trimmed = trimmed_lookup(&get);
         let issuers = issuers_from(&trimmed, &keycloak_issuer)?;
         let signup = crate::signup::config::SignupConfig::from_lookup(
             &trimmed,

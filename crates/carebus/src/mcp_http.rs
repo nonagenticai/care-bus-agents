@@ -796,7 +796,7 @@ impl HttpMcp {
     }
 
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// `MCP_URL`, and `CAREBUS_API_URL` / `CAREBUS_API_TOKEN` for the per-tenant credentials

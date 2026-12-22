@@ -18,8 +18,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use carebus::mcp_http::{FnSource, McpCredentials, TenantCredentials};
 use serde::Deserialize;
 use serde_json::json;
@@ -302,20 +300,12 @@ fn aad(tenant: Uuid, binding: Uuid) -> String {
 
 /// base64(nonce || ciphertext) of `token`, bound to the tenant, product and binding.
 pub fn seal(key: &SourceKey, tenant: Uuid, binding: Uuid, token: &str) -> String {
-    let s = key.seal(aad(tenant, binding).as_bytes(), token.as_bytes());
-    let mut out = s.nonce;
-    out.extend_from_slice(&s.ciphertext);
-    STANDARD.encode(out)
+    key.seal_b64(aad(tenant, binding).as_bytes(), token.as_bytes())
 }
 
 /// The token [`seal`] sealed for the same tenant and binding.
 pub fn open(key: &SourceKey, tenant: Uuid, binding: Uuid, enc: &str) -> Result<String, Unreadable> {
-    let raw = STANDARD.decode(enc).map_err(|_| Unreadable)?;
-    if raw.len() < 12 {
-        return Err(Unreadable);
-    }
-    let (nonce, ciphertext) = raw.split_at(12);
-    let plain = key.open(aad(tenant, binding).as_bytes(), nonce, ciphertext)?;
+    let plain = key.open_b64(aad(tenant, binding).as_bytes(), enc)?;
     String::from_utf8(plain).map_err(|_| Unreadable)
 }
 
@@ -336,6 +326,9 @@ pub fn credentials(bindings: Arc<Bindings>) -> TenantCredentials {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
 
     #[test]
     fn the_internal_base_is_the_mcp_origin_unless_set() {

@@ -78,6 +78,24 @@ impl SourceKey {
             )
             .map_err(|_| Unreadable)
     }
+
+    /// Seal `plaintext` under `aad` as standard base64 of nonce (12 bytes) then ciphertext.
+    pub fn seal_b64(&self, aad: &[u8], plaintext: &[u8]) -> String {
+        let s = self.seal(aad, plaintext);
+        let mut out = s.nonce;
+        out.extend_from_slice(&s.ciphertext);
+        STANDARD.encode(out)
+    }
+
+    /// Open a value sealed by [`SourceKey::seal_b64`] under the same `aad`.
+    pub fn open_b64(&self, aad: &[u8], encoded: &str) -> Result<Vec<u8>, Unreadable> {
+        let raw = STANDARD.decode(encoded).map_err(|_| Unreadable)?;
+        if raw.len() < 12 {
+            return Err(Unreadable);
+        }
+        let (nonce, ciphertext) = raw.split_at(12);
+        self.open(aad, nonce, ciphertext)
+    }
 }
 
 #[cfg(test)]
