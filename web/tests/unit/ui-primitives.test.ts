@@ -26,6 +26,7 @@ import { meAs } from './me';
 afterEach(() => {
 	cleanup();
 	app.api = null;
+	session.set(null, null);
 });
 
 function busEvent(topic: string, payload: unknown, procedure?: string): BusEvent {

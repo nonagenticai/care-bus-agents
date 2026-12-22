@@ -14,6 +14,7 @@ import { load as jobLayoutLoad } from '../../src/routes/admin/jobs/[job]/+layout
 afterEach(() => {
 	cleanup();
 	app.api = null;
+	session.set(null, null);
 });
 
 describe('legal matters hidden, research visible', () => {
@@ -23,13 +24,13 @@ describe('legal matters hidden, research visible', () => {
 	});
 
 	const JOB = 'customer_care_agent';
-	const at = (path: string) => ({
-		params: { job: JOB },
+	const at = (path: string, job = JOB) => ({
+		params: { job },
 		url: new URL(`http://localhost${path}`),
 	});
-	function redirectOf(path: string): unknown {
+	function redirectOf(path: string, job = JOB): unknown {
 		try {
-			jobLayoutLoad(at(path));
+			jobLayoutLoad(at(path, job));
 			return null;
 		} catch (e) {
 			return e;
@@ -44,6 +45,7 @@ describe('legal matters hidden, research visible', () => {
 			`/admin/jobs/${JOB}/matters/`,
 			'/admin/jobs/customer%5Fcare_agent/matters/',
 			'/admin/jobs/customer%5fcare_agent/matters/',
+			// Deliberately over-normalised: SvelteKit does not collapse internal slashes and 404s this URL.
 			`/admin/jobs/${JOB}//matters/`,
 		]) {
 			expect(redirectOf(path), path).toMatchObject({ status: 307, location: `/admin/jobs/${JOB}` });
@@ -59,6 +61,52 @@ describe('legal matters hidden, research visible', () => {
 			'/admin/jobs/customer%5Fcare_agent/research/',
 		]) {
 			expect(() => jobLayoutLoad(at(path)), path).not.toThrow();
+		}
+	});
+
+	it('matches decoded page segments, query/hash ignored', () => {
+		for (const path of [
+			`/admin/jobs/${JOB}/%6Datters`,
+			`/admin/jobs/${JOB}/m%61tters`,
+			`/admin/jobs/${JOB}/matters?x=1#y`,
+		]) {
+			expect(redirectOf(path), path).toMatchObject({ status: 307, location: `/admin/jobs/${JOB}` });
+		}
+	});
+
+	it('matches the decoded job param (SvelteKit decoding boundaries)', () => {
+		// `%2F` in the job segment: SvelteKit decodes `[job]` to `x/matters`; the matters child still redirects.
+		expect(redirectOf('/admin/jobs/x%2Fmatters/matters', 'x/matters')).toMatchObject({
+			status: 307,
+			location: '/admin/jobs/x%2Fmatters',
+		});
+		// `%20` in the job segment.
+		expect(redirectOf('/admin/jobs/customer%20care_agent/matters', 'customer care_agent')).toMatchObject({
+			status: 307,
+			location: '/admin/jobs/customer%20care_agent',
+		});
+		// Job ids are case-sensitive.
+		expect(redirectOf('/admin/jobs/CUSTOMER_CARE_AGENT/matters', 'CUSTOMER_CARE_AGENT')).toMatchObject({
+			status: 307,
+			location: '/admin/jobs/CUSTOMER_CARE_AGENT',
+		});
+		// Double encoding is decoded once: `%255F` is the literal job id `customer%5Fcare_agent`, not `_`.
+		expect(redirectOf('/admin/jobs/customer%255Fcare_agent/matters', 'customer%5Fcare_agent')).toMatchObject({
+			status: 307,
+			location: '/admin/jobs/customer%255Fcare_agent',
+		});
+	});
+
+	it('leaves URLs whose decoded job or page segment does not match untouched', () => {
+		for (const [path, job] of [
+			[`/admin/jobs/${JOB}/matters%20`, JOB],
+			[`/admin/jobs/${JOB}/%6Datters%20`, JOB],
+			['/admin/jobs/customer%255Fcare_agent/matters', JOB],
+			['/admin/jobs/customer%20care_agent/matters', JOB],
+			['/admin/jobs/CUSTOMER_CARE_AGENT/matters', JOB],
+			['/admin/jobs/x%2Fmatters', 'x/matters'],
+		] as const) {
+			expect(() => jobLayoutLoad(at(path, job)), path).not.toThrow();
 		}
 	});
 
