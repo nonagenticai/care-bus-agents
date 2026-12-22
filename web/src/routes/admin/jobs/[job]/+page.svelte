@@ -12,6 +12,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	const overview = new Resource<Overview>(
 		() => api().overview(),
@@ -53,7 +54,7 @@
 </header>
 
 {#if overview.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if overview.value.state === 'unavailable'}
 	<Unavailable reason={overview.value.reason} retry={() => overview.refresh()} />
 {:else if overview.value.state === 'ok'}

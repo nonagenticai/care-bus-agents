@@ -242,6 +242,9 @@ pre.code .k{color:var(--accent)} pre.code .s{color:var(--cust)} pre.code .n{colo
 dialog.drawer { margin:0; margin-inline-start:auto; height:100dvh; max-height:100dvh; max-width:100vw; color:var(--fg); padding:0; border:0; border-inline-start:1px solid var(--line); }
 dialog.drawer::backdrop { background:rgba(10,14,20,.45); }
 fieldset.editor-fields { border:0; padding:0; margin:0; min-width:0; }
+.fieldset-reset { display:grid; gap:12px; border:0; padding:0; margin:0; }
+.fieldset-reset.gap-6 { gap:6px; }
+.pad-12 { padding:12px 16px; }
 .pagination { margin:16px 0; flex-wrap:wrap; }
 .table-action { border:0; padding:0; background:none; color:var(--accent); font:inherit; text-align:start; cursor:pointer; text-decoration:underline; }
 :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }

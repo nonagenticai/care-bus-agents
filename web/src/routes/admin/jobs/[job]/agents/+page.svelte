@@ -11,6 +11,7 @@
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { streamLabel } from '../buses/labels';
 
 	const agents = new Resource<Paged<AgentView>>(() => api().agents());
@@ -56,7 +57,7 @@
 </header>
 
 {#if agents.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if agents.value.state === 'unavailable'}
 	<Unavailable reason={agents.value.reason} retry={() => agents.refresh()} />
 {:else if agents.value.state === 'empty'}

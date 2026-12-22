@@ -1,0 +1,473 @@
+/* Shared chat-shell styles. Imported by SlackShell, TeamsShell and WhatsAppShell: Vite bundles it once as
+   global CSS, so it is also the home of the rules that style DOM rendered by the shared shell components
+   (Avatar, ShellStatus, SenderName, MessageTime, PendingState, ShellNotice, SystemLine, SendButton,
+   ComposerInput, TypingDots). Class names stay per look (.sk-, .tm-, .wa-) so markup and tests keep matching;
+   each look's palette variables (--sk-*, --tm-*, --wa-*) are declared in its own shell. */
+
+/* Host: each look is its own inline-size container, so its width drives the <=720px layout. */
+.sk-host,
+.tm-host,
+.wa-host {
+	container: shell / inline-size;
+	height: 100%;
+}
+
+/* Root grid: one column, one row, filling the host. */
+.sk,
+.tm,
+.wa {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	grid-template-rows: minmax(0, 1fr);
+	height: 100%;
+	background: var(--sh-bg);
+	color: var(--sh-fg);
+	font-family: var(--sh-font);
+	font-size: var(--sh-size);
+}
+.sk {
+	--sh-bg: var(--sk-bg);
+	--sh-fg: var(--sk-fg);
+	--sh-font: Lato, 'Helvetica Neue', system-ui, sans-serif;
+	--sh-size: 15px;
+}
+.tm {
+	--sh-bg: var(--tm-bg);
+	--sh-fg: var(--tm-fg);
+	--sh-font: 'Segoe UI', system-ui, 'Helvetica Neue', sans-serif;
+	--sh-size: 14px;
+}
+.wa {
+	--sh-bg: var(--wa-bg);
+	--sh-fg: var(--wa-fg);
+	--sh-font: 'Segoe UI', 'Helvetica Neue', system-ui, sans-serif;
+	--sh-size: 14.5px;
+}
+
+/* Conversation column. */
+.sk-main,
+.tm-conv,
+.wa-conv {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+
+/* Scrollable transcript. */
+.sk-log,
+.tm-log,
+.wa-log {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+}
+
+/* Message rows. */
+.sk-line,
+.tm-msg,
+.wa-line {
+	display: flex;
+}
+.sk-line-body,
+.tm-body {
+	min-width: 0;
+}
+
+/* Message text stays as authored. */
+.sk-text,
+.tm-txt,
+.wa-txt {
+	white-space: pre-wrap;
+}
+.sk-text {
+	line-height: 1.46;
+	overflow-wrap: anywhere;
+}
+
+/* Screen-reader-only text (the typing status and WhatsApp's sender prefix). */
+.sk-sr,
+.tm-sr,
+.wa-sr {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+/* Avatars. */
+.sk-ava,
+.tm-ava,
+.wa-ava {
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: #fff;
+}
+.sk-ava {
+	width: 36px;
+	height: 36px;
+	border-radius: 8px;
+	font-weight: 700;
+	font-size: 13px;
+	background: var(--sk-brand);
+}
+.sk-ava.you {
+	background: var(--sk-you);
+}
+.tm-ava {
+	width: 32px;
+	height: 32px;
+	border-radius: 50%;
+	font-size: 12px;
+	font-weight: 600;
+}
+.tm-ava.bot {
+	background: var(--tm-ava-bot);
+}
+.tm-ava.you {
+	background: var(--tm-ava-you);
+}
+.tm-ava.lg {
+	width: 36px;
+	height: 36px;
+	font-size: 13px;
+}
+.tm-ava.sm {
+	width: 28px;
+	height: 28px;
+	font-size: 11px;
+}
+.wa-ava {
+	width: 48px;
+	height: 48px;
+	border-radius: 50%;
+	font-weight: 700;
+	font-size: 15px;
+	background: var(--wa-ava);
+}
+.wa-ava.sm {
+	width: 40px;
+	height: 40px;
+	font-size: 13px;
+}
+
+/* Sender names, timestamps and pending states. */
+.sk-sender {
+	font-weight: 900;
+}
+.sk-ts,
+.sk-state {
+	font-size: 12px;
+	color: var(--sk-muted);
+}
+.sk-line.failed .sk-state {
+	color: var(--sk-err);
+	font-weight: 700;
+}
+.tm-name {
+	font-size: 12.5px;
+	font-weight: 600;
+	color: var(--tm-name);
+}
+.tm-time,
+.tm-state {
+	font-size: 11px;
+	color: var(--tm-time);
+}
+.tm-msg.failed .tm-state {
+	color: var(--tm-err);
+	font-weight: 600;
+}
+
+/* System lines. */
+.sk-sys {
+	padding: 4px 20px;
+	font-size: 13px;
+	color: var(--sk-muted);
+	font-style: italic;
+}
+.tm-sys {
+	align-self: center;
+	font-size: 12px;
+	color: var(--tm-sub);
+	text-align: center;
+	max-width: 90%;
+}
+.wa-sys {
+	align-self: center;
+	background: var(--wa-in);
+	color: var(--wa-muted);
+	font-size: 12.5px;
+	padding: 5px 12px;
+	border-radius: 8px;
+	margin: 4px 0;
+}
+
+/* Notices. */
+.sk-notice,
+.tm-notice {
+	padding: 0 20px;
+}
+.wa-notice {
+	padding: 8px 16px 0;
+	background: var(--wa-bar);
+}
+
+/* Teams and WhatsApp bubbles (message bubbles and the typing-dot bubble). */
+.tm-bubble {
+	padding: 9px 13px;
+	border-radius: 8px;
+	line-height: 1.45;
+	box-shadow: 0 1px 1px rgba(0, 0, 0, 0.06);
+	overflow-wrap: anywhere;
+	background: var(--tm-bot-bubble);
+	border-top-left-radius: 2px;
+}
+.tm-msg.you .tm-bubble {
+	background: var(--tm-you-bubble);
+	border-top-left-radius: 8px;
+	border-top-right-radius: 2px;
+}
+.tm-msg.failed .tm-bubble {
+	box-shadow: inset 0 0 0 1px var(--tm-err);
+}
+.wa-bubble {
+	position: relative;
+	max-width: 65%;
+	padding: 6px 9px 8px 11px;
+	border-radius: 8px;
+	line-height: 1.32;
+	box-shadow: 0 1px 0.5px rgba(0, 0, 0, 0.13);
+	overflow-wrap: anywhere;
+	background: var(--wa-in);
+	border-top-left-radius: 0;
+}
+.wa-line.you .wa-bubble {
+	background: var(--wa-out);
+	border-top-left-radius: 8px;
+	border-top-right-radius: 0;
+}
+.wa-bubble::before {
+	content: '';
+	position: absolute;
+	top: 0;
+	width: 8px;
+	height: 13px;
+	left: -8px;
+	background: radial-gradient(circle at top left, transparent 8px, var(--wa-in) 8px) top left / 8px 13px
+		no-repeat;
+}
+.wa-line.you .wa-bubble::before {
+	left: auto;
+	right: -8px;
+	background: radial-gradient(circle at top right, transparent 8px, var(--wa-out) 8px) top right / 8px 13px
+		no-repeat;
+}
+
+/* Typing indicators. */
+.sk-typing {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--sk-muted);
+	font-size: 14px;
+	font-style: italic;
+}
+.sk-typing i {
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--sk-typing);
+	animation: shell-pulse 1.3s infinite ease-in-out;
+}
+.tm-typing {
+	display: flex;
+	gap: 4px;
+	padding: 12px 14px;
+}
+.tm-typing i {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--tm-typing);
+	animation: shell-bounce 1.3s infinite ease-in-out;
+}
+.wa-typing {
+	display: flex;
+	gap: 4px;
+	padding: 11px 14px;
+}
+.wa-typing i {
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--wa-typing);
+	animation: shell-pulse 1.3s infinite ease-in-out;
+}
+.sk-typing i:nth-child(2),
+.tm-typing i:nth-child(2),
+.wa-typing i:nth-child(2) {
+	animation-delay: 0.18s;
+}
+.sk-typing i:nth-child(3),
+.tm-typing i:nth-child(3),
+.wa-typing i:nth-child(3) {
+	animation-delay: 0.36s;
+}
+@keyframes shell-pulse {
+	0%,
+	60%,
+	100% {
+		opacity: 0.4;
+	}
+	30% {
+		opacity: 1;
+	}
+}
+@keyframes shell-bounce {
+	0%,
+	60%,
+	100% {
+		transform: translateY(0);
+		opacity: 0.5;
+	}
+	30% {
+		transform: translateY(-5px);
+		opacity: 1;
+	}
+}
+
+/* Composer textarea and send button (rendered by ComposerInput / SendButton). */
+.sk-compose textarea,
+.tm-compose textarea,
+.wa-compose textarea {
+	border: 0;
+	outline: none;
+	resize: none;
+	line-height: 1.4;
+	max-height: 140px;
+	field-sizing: content;
+}
+.sk-compose textarea {
+	width: 100%;
+	padding: 11px 14px;
+	display: block;
+	background: transparent;
+	color: var(--sk-fg);
+}
+.tm-compose textarea {
+	flex: 1;
+	min-width: 0;
+	background: none;
+	padding: 9px 0;
+	color: var(--tm-fg);
+}
+.wa-compose textarea {
+	flex: 1;
+	min-width: 0;
+	background: var(--wa-input);
+	border-radius: 8px;
+	padding: 11px 14px;
+	font-size: 15px;
+	color: var(--wa-fg);
+}
+.wa-compose textarea:focus-visible {
+	outline: 2px solid var(--wa-brand);
+	outline-offset: 0;
+}
+.sk-send,
+.tm-send,
+.wa-send {
+	border: 0;
+	cursor: pointer;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex-shrink: 0;
+}
+.sk-send svg,
+.tm-send svg,
+.wa-send svg {
+	fill: currentColor;
+}
+.sk-send {
+	width: 32px;
+	height: 28px;
+	border-radius: 6px;
+	background: var(--sk-send);
+	color: #fff;
+}
+.sk-send svg {
+	width: 16px;
+	height: 16px;
+}
+.sk-send:hover:not(:disabled) {
+	background: var(--sk-send-hover);
+}
+.sk-send:disabled {
+	background: var(--sk-send-off-bg);
+	color: var(--sk-send-off-fg);
+	cursor: default;
+}
+.tm-send {
+	background: none;
+	width: 34px;
+	height: 34px;
+	border-radius: 6px;
+	color: var(--tm-brand);
+}
+.tm-send svg {
+	width: 20px;
+	height: 20px;
+}
+.tm-send:hover:not(:disabled) {
+	background: var(--tm-item-on);
+}
+.tm-send:disabled {
+	color: var(--tm-send-off);
+	cursor: default;
+}
+.wa-send {
+	width: 42px;
+	height: 42px;
+	border-radius: 50%;
+	background: var(--wa-brand);
+	color: #fff;
+}
+.wa-send svg {
+	width: 20px;
+	height: 20px;
+}
+.wa-send:disabled {
+	background: none;
+	color: var(--wa-icon);
+	opacity: 0.6;
+	cursor: default;
+}
+
+/* Narrow container: rules that cross a component boundary (system lines, notices, bubbles). Template-only
+   overrides live in each shell's own container query so their scoped specificity still wins. */
+@container shell (max-width: 720px) {
+	.sk-sys,
+	.sk-notice {
+		padding-inline: 12px;
+	}
+	.tm-notice {
+		padding-inline: 12px;
+	}
+	.wa {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.wa-bubble {
+		max-width: 85%;
+	}
+	.wa-notice {
+		padding-inline: 10px;
+	}
+}

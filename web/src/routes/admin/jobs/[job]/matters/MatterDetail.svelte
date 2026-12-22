@@ -26,6 +26,7 @@
 	import Callout from '$lib/ui/Callout.svelte';
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	let {
 		id,
@@ -196,7 +197,7 @@
 {#if loadError && !detail}
 	<Unavailable reason={loadError} retry={read} />
 {:else if !detail}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else}
 	{const m = $derived(detail.matter)}
 	<section

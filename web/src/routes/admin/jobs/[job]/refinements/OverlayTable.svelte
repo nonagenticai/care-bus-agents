@@ -17,6 +17,7 @@
 	import Chip from '$lib/ui/Chip.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	type Item = Record<string, unknown>;
 	let {
@@ -74,7 +75,7 @@
 
 <Freshness resource={layers} />
 {#if layers.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if layers.value.state === 'unavailable'}
 	<Unavailable reason={layers.value.reason} retry={layers.retry} />
 {:else if layers.value.state === 'empty'}

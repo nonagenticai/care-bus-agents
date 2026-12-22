@@ -12,6 +12,7 @@
 		storePatch,
 		type StoreDraft,
 	} from '$lib/refinements';
+	import FormFooter from './FormFooter.svelte';
 
 	let {
 		base,
@@ -119,18 +120,7 @@
 			</p>
 		{/if}
 	</div>
-	{#if errors.length}
-		<div class="callout err" role="alert">
-			<strong>{t('jobs_content.refinements.fix_first')}</strong>
-			<span>{errors.join(' ')}</span>
-		</div>
-	{/if}
-	<div class="row">
-		<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
-			{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
-		</button>
-		<button type="button" class="btn" onclick={oncancel}>{t('common.cancel')}</button>
-	</div>
+	<FormFooter {saving} {dirty} {errors} {oncancel} />
 </form>
 
 <style>

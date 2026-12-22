@@ -38,6 +38,7 @@
 	import Callout from '$lib/ui/Callout.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 
@@ -266,7 +267,7 @@
 <Freshness resource={procs} />
 
 {#if procs.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if procs.value.state === 'unavailable'}
 	<Unavailable reason={procs.value.reason} retry={() => procs.refresh()} />
 {:else if procs.value.state === 'empty'}
@@ -338,7 +339,7 @@
 	{#if selError}
 		<Unavailable reason={selError} />
 	{:else if !sel}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else}
 		<dl class="kvs pr-kvs">
 			<dt>{t('procedures.field.context_space')}</dt>

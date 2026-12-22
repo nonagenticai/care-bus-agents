@@ -305,8 +305,7 @@ pub fn seal(key: &SourceKey, tenant: Uuid, binding: Uuid, token: &str) -> String
 
 /// The token [`seal`] sealed for the same tenant and binding.
 pub fn open(key: &SourceKey, tenant: Uuid, binding: Uuid, enc: &str) -> Result<String, Unreadable> {
-    let plain = key.open_b64(aad(tenant, binding).as_bytes(), enc)?;
-    String::from_utf8(plain).map_err(|_| Unreadable)
+    key.open_b64_string(aad(tenant, binding).as_bytes(), enc)
 }
 
 /// carebus-api's own binding-caller credentials (the MCP task routes), provisioned in-process.

@@ -15,6 +15,7 @@
 	import SortTh from '$lib/ui/SortTh.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { nextSort, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
 	import { setQuery } from '$lib/query';
@@ -117,7 +118,7 @@
 	/>
 {/if}
 {#if list.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if list.value.state === 'unavailable'}
 	<Unavailable reason={list.value.reason} retry={() => list.refresh()} />
 {:else if list.value.state === 'empty'}

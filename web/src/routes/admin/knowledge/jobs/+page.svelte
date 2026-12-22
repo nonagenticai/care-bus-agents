@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { page } from '$app/state';
-	import { jobPath } from '$lib/scope';
 	import { setQuery } from '$lib/query';
 	import { onDestroy, untrack } from 'svelte';
 	import { api, app, guard, guardOutcome } from '$lib/app.svelte';
@@ -21,12 +20,15 @@
 	import type { ChildrenSummary, IngestJob, Paged, StoreNode } from '$lib/api/types';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
+	import ConfirmDeleteActions from '$lib/ui/ConfirmDeleteActions.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import FilterInput from '$lib/ui/FilterInput.svelte';
 	import Pagination from '$lib/ui/Pagination.svelte';
 	import SortTh from '$lib/ui/SortTh.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import KnowledgeSourcesLink from '$lib/ui/KnowledgeSourcesLink.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { nextSort, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
 	import { t, tp } from '$lib/i18n/locale.svelte';
@@ -341,7 +343,7 @@
 	</div>
 	<div class="actions">
 		<Freshness resource={fresh} />
-		<a class="btn" href={jobPath(app.job, '/knowledge')}>{t('knowledge.sources.title')}</a>
+		<KnowledgeSourcesLink job={app.job} />
 	</div>
 </header>
 
@@ -380,7 +382,7 @@
 />
 
 {#if jobs.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if jobs.value.state === 'unavailable'}
 	<Unavailable reason={jobs.value.reason} retry={() => jobs.refresh()} />
 {:else if jobs.value.state === 'empty'}
@@ -524,14 +526,12 @@
 				<span>
 					{t('knowledge.jobs.cancel_body')}
 				</span>
-				<span>
-					<button class="btn sm" type="button" onclick={() => act('cancel')}>
-						{t('knowledge.jobs.confirm_cancel')}
-					</button>
-					<button class="btn sm" type="button" onclick={() => (confirmCancel = false)}>
-						{t('knowledge.jobs.keep_running')}
-					</button>
-				</span>
+				<ConfirmDeleteActions
+					confirmLabel={t('knowledge.jobs.confirm_cancel')}
+					cancelLabel={t('knowledge.jobs.keep_running')}
+					onconfirm={() => act('cancel')}
+					oncancel={() => (confirmCancel = false)}
+				/>
 			</div>
 		{/if}
 		{#if confirmDelete}
@@ -550,12 +550,11 @@
 							{t('knowledge.jobs.open_parent')}
 						</button>
 					</span>{/if}
-				<span>
-					<button class="btn sm" type="button" onclick={remove}>{t('knowledge.jobs.delete_job')}</button>
-					<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>
-						{t('common.keep_it')}
-					</button>
-				</span>
+				<ConfirmDeleteActions
+					confirmLabel={t('knowledge.jobs.delete_job')}
+					onconfirm={remove}
+					oncancel={() => (confirmDelete = false)}
+				/>
 			</div>
 		{/if}
 		<div class="actions">

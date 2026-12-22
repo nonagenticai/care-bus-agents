@@ -2,16 +2,9 @@
 	import type { BusEvent } from '$lib/api/types';
 	import { t } from '$lib/i18n/locale.svelte';
 	import { laneOf } from '$lib/console/console.svelte';
-	import {
-		agentName,
-		clock,
-		eventOf,
-		links,
-		plain,
-		summary,
-		type AgentCard,
-		type WorkItem,
-	} from '$lib/console/bus';
+	import { agentName, clock, eventOf, links, summary, type AgentCard, type WorkItem } from '$lib/console/bus';
+	import EventLinks from '$lib/console/EventLinks.svelte';
+	import EventSummary from '$lib/console/EventSummary.svelte';
 	import { direction } from '$lib/console/console.svelte';
 	import JsonPre from './JsonPre.svelte';
 
@@ -107,10 +100,7 @@
 	>
 		{#if event && entry}
 			{#if view === 'summary'}
-				<p class="plain" dir="auto">
-					{plain(event) || t('console.inspector.no_summary')}
-				</p>
-				{#if summary(event)}<p>{summary(event)}</p>{/if}
+				<EventSummary {event} noSummaryKey="console.inspector.no_summary" />
 				<p>
 					{event.envelope.from} → {event.consumer_group ?? t('console.inspector.no_consumer')} · {entry.direction ===
 					'forward'
@@ -119,15 +109,7 @@
 						? ` · ${t(ack === 'acked' ? 'console.bus.acked' : 'console.bus.pending')}`
 						: ''}
 				</p>
-				{#if found.length}
-					<div class="ilinks">
-						{#each found as l (l.kind + l.label)}
-							<a href={l.href}>{l.kind}: {l.label}</a>
-						{/each}
-					</div>
-				{:else}
-					<p>{t('console.inspector.no_links')}</p>
-				{/if}
+				<EventLinks {found} emptyKey="console.inspector.no_links" cls="ilinks" />
 			{:else if view === 'payload'}
 				<div>
 					<h4>{t('console.inspector.payload_heading')}</h4>

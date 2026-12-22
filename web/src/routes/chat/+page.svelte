@@ -9,11 +9,7 @@
 	import { t, type ChatKey } from '$lib/chat/messages';
 	import LookSwitcher from '$lib/chat/LookSwitcher.svelte';
 	import SendNotices from '$lib/chat/SendNotices.svelte';
-	import TeamsShell from '$lib/chat/shells/TeamsShell.svelte';
-	import SlackShell from '$lib/chat/shells/SlackShell.svelte';
-	import WhatsAppShell from '$lib/chat/shells/WhatsAppShell.svelte';
-
-	const SHELLS = { teams: TeamsShell, slack: SlackShell, whatsapp: WhatsAppShell };
+	import ChatShell from '$lib/chat/shells/ChatShell.svelte';
 
 	let look = $state<Look>(loadLook());
 	let text = $state('');
@@ -45,7 +41,6 @@
 		trace: false,
 	});
 	const lines = $derived(chatLines(chat.store.chat, chat.outbox.items));
-	const Shell = $derived(SHELLS[look]);
 	const lang = $derived(chat.language);
 	const lookName = $derived(t(lang, ('look_' + look) as ChatKey));
 	const feedLabel = $derived(t(lang, ('feed_' + chat.feedStatus) as ChatKey));
@@ -78,7 +73,8 @@
 		</div>
 	</div>
 	<div class="chat-stage">
-		<Shell
+		<ChatShell
+			{look}
 			{lines}
 			typing={chat.inFlight}
 			agentName={t(lang, 'agent')}
@@ -91,7 +87,7 @@
 			{#snippet notice()}
 				<SendNotices {chat} {lang} />
 			{/snippet}
-		</Shell>
+		</ChatShell>
 	</div>
 </div>
 

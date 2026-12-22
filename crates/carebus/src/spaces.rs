@@ -12,6 +12,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
+use crate::api::ApiEndpoint;
 use crate::domain::RequestType;
 use crate::procedures::ACTIVE_TENANT_HEADER;
 use crate::scope::Scope;
@@ -176,19 +177,13 @@ struct Paged<T> {
 /// Context spaces from carebus-api for one scope. Built unscoped from the environment, then `for_scope` per scope;
 /// an unscoped client refuses to look anything up.
 pub struct HttpSpaces {
-    http: reqwest::Client,
-    base_url: String,
-    token: Option<String>,
-    scope: Option<Scope>,
+    api: ApiEndpoint,
 }
 
 impl HttpSpaces {
     pub fn new(base_url: String, token: Option<String>) -> Self {
         Self {
-            http: crate::api::build_api_client(),
-            base_url: base_url.trim_end_matches('/').to_string(),
-            token,
-            scope: None,
+            api: ApiEndpoint::new(base_url, token),
         }
     }
 
@@ -205,29 +200,27 @@ impl HttpSpaces {
     /// The same API, URL and token for scope `s`.
     pub fn for_scope(&self, s: &Scope) -> HttpSpaces {
         Self {
-            http: self.http.clone(),
-            base_url: self.base_url.clone(),
-            token: self.token.clone(),
-            scope: Some(s.clone()),
+            api: self.api.for_scope(s),
         }
     }
 
     pub fn scope(&self) -> Option<&Scope> {
-        self.scope.as_ref()
+        self.api.scope()
     }
 }
 
 impl SpaceSource for HttpSpaces {
     async fn catalog(&self) -> Result<SpaceCatalog> {
-        let scope = self.scope.as_ref().context("spaces client is not scoped")?;
+        let scope = self.api.scope().context("spaces client is not scoped")?;
         let mut req = self
+            .api
             .http
             .get(format!(
                 "{}/api/jobs/{}/context-spaces",
-                self.base_url, scope.job
+                self.api.base_url, scope.job
             ))
             .header(ACTIVE_TENANT_HEADER, scope.tenant.to_string());
-        if let Some(t) = &self.token {
+        if let Some(t) = &self.api.token {
             req = req.bearer_auth(t);
         }
         let page: Paged<ContextSpace> = crate::api::send_json(req, "context-space").await?;

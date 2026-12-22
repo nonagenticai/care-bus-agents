@@ -4,6 +4,7 @@
 	import { ApiError } from '$lib/api/client';
 	import type { ContextSpace } from '$lib/api/types';
 	import { t } from '$lib/i18n/locale.svelte';
+	import Callout from '$lib/ui/Callout.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		SPACE_FIELD_LABEL,
@@ -14,6 +15,7 @@
 		spacePatch,
 		type SpaceDraft,
 	} from '$lib/refinements';
+	import FormFooter from './FormFooter.svelte';
 
 	let {
 		base,
@@ -145,23 +147,12 @@
 			</tbody>
 		</table>
 	</div>
-	{#if errors.length}
-		<div class="callout err" role="alert">
-			<strong>{t('jobs_content.refinements.fix_first')}</strong>
-			<span>{errors.join(' ')}</span>
-		</div>
-	{/if}
 	{#if apiError}
-		<div class="callout err" role="alert">
-			<strong>{t('jobs_content.refinements.not_saved')}</strong><span dir="auto">{apiError}</span>
-		</div>
+		<Callout kind="err" role="alert" plain dir="auto" title={t('jobs_content.refinements.not_saved')}>
+			{apiError}
+		</Callout>
 	{/if}
-	<div class="row">
-		<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
-			{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
-		</button>
-		<button type="button" class="btn" onclick={oncancel}>{t('common.cancel')}</button>
-	</div>
+	<FormFooter {saving} {dirty} {errors} {oncancel} />
 </form>
 
 <style>

@@ -19,3 +19,8 @@ export const MATTERS_ENABLED = false;
 export function guardFeature(enabled: boolean, job: string): void {
 	if (!enabled) redirect(307, jobPath(job));
 }
+
+/** SvelteKit page load that redirects to the job dashboard while `enabled` is false (see `guardFeature`). */
+export function guardedJobLoad(enabled: boolean) {
+	return ({ params }: { params: { job: string } }) => guardFeature(enabled, params.job);
+}

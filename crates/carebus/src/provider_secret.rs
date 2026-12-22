@@ -107,8 +107,7 @@ pub fn seal_token(key: &SourceKey, id: Uuid, token: &str) -> String {
 
 /// The token sealed by [`seal_token`] for the same provider id.
 pub fn open_token(key: &SourceKey, id: Uuid, secret_enc: &str) -> Result<String, Unreadable> {
-    let plain = key.open_b64(&aad(id), secret_enc)?;
-    String::from_utf8(plain).map_err(|_| Unreadable)
+    key.open_b64_string(&aad(id), secret_enc)
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@
 	import JsonView from '$lib/ui/JsonView.svelte';
 	import SortTh from '$lib/ui/SortTh.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { nextSort, sortRows, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
 	import { t } from '$lib/i18n/locale.svelte';
@@ -75,7 +76,7 @@
 </header>
 
 {#if tools.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if tools.value.state === 'unavailable'}
 	<Unavailable reason={tools.value.reason} retry={() => tools.refresh()} />
 {:else if tools.value.state === 'empty' && !search}

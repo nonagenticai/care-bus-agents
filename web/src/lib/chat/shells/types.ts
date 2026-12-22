@@ -1,5 +1,5 @@
 import type { Snippet } from 'svelte';
-import type { ChatLine } from '../looks';
+import type { ChatLine, LineStatus } from '../looks';
 import type { ChatLanguage } from '../messages';
 
 /** What every look draws; the page owns the conversation, a shell only presents it. */
@@ -18,6 +18,11 @@ export interface ShellProps {
 	onsend: () => void;
 	/** Send-failure and conversation notices, drawn above the composer. */
 	notice?: Snippet;
+}
+
+/** True while a line's send outcome is unsettled: everything except sent and read. */
+export function unsent(s: LineStatus) {
+	return s !== 'sent' && s !== 'read';
 }
 
 /** Enter sends, Shift+Enter starts a new line; IME composition never sends. */

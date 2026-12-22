@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { app, selectJob } from '$lib/app.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import JobList from '$lib/ui/JobList.svelte';
 
 	let { children } = $props();
@@ -15,12 +16,7 @@
 </script>
 
 {#if !known}
-	<header class="page-head">
-		<div>
-			<h1>{t('jobs.layout.unknown_job')}</h1>
-			<p dir="auto">{t('jobs.layout.no_job', { job })}</p>
-		</div>
-	</header>
+	<PageHead title={t('jobs.layout.unknown_job')} sub={t('jobs.layout.no_job', { job })} subDir="auto" />
 	<JobList />
 {:else if app.job === job}
 	{@render children()}

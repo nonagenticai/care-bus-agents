@@ -2,12 +2,14 @@
 	import { api, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
 	import { t, tp } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import { Resource } from '$lib/load.svelte';
 	import { armedFaults, FAULT_TOOLS, faultToolLabel, TABLES } from './tables';
 	import type { FaultInput, FaultState, ScenarioList } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	const scenarios = new Resource<ScenarioList>(
 		() => api().demoScenarios(),
@@ -31,12 +33,7 @@
 	let faultCount = $state(1);
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('console.demo.title')}</h1>
-		<p>{t('console.demo.page_intro')}</p>
-	</div>
-</header>
+<PageHead title={t('console.demo.title')} sub={t('console.demo.page_intro')} />
 <Callout kind="info" title={t('console.demo.banner_title')}>
 	{t('console.demo.banner_body')}
 </Callout>
@@ -102,7 +99,7 @@
 		{:else if scenarios.value.state === 'empty'}
 			<div class="empty">{t('console.demo.no_scenarios')}</div>
 		{:else}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{/if}
 	</Card>
 

@@ -11,6 +11,7 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use crate::api::ApiEndpoint;
 use crate::domain::{Plan, ProcedureSource, TOOLS};
 use crate::scope::Scope;
 use crate::spaces::ContextSpace;
@@ -36,10 +37,7 @@ struct Paged<T> {
 }
 
 pub struct HttpProcedures {
-    http: reqwest::Client,
-    base_url: String,
-    token: Option<String>,
-    scope: Option<Scope>,
+    api: ApiEndpoint,
     pub ttl: Duration,
     /// By context-space key.
     cache: Mutex<HashMap<String, (Instant, Plan)>>,
@@ -48,10 +46,7 @@ pub struct HttpProcedures {
 impl HttpProcedures {
     pub fn new(base_url: String, token: Option<String>) -> Self {
         Self {
-            http: crate::api::build_api_client(),
-            base_url: base_url.trim_end_matches('/').to_string(),
-            token,
-            scope: None,
+            api: ApiEndpoint::new(base_url, token),
             ttl: Duration::from_secs(60),
             cache: Mutex::new(HashMap::new()),
         }
@@ -71,25 +66,22 @@ impl HttpProcedures {
     /// The same API, URL, token and TTL for scope `s`, with its own (empty) cache.
     pub fn for_scope(&self, s: &Scope) -> HttpProcedures {
         Self {
-            http: self.http.clone(),
-            base_url: self.base_url.clone(),
-            token: self.token.clone(),
-            scope: Some(s.clone()),
+            api: self.api.for_scope(s),
             ttl: self.ttl,
             cache: Mutex::new(HashMap::new()),
         }
     }
 
     pub fn scope(&self) -> Option<&Scope> {
-        self.scope.as_ref()
+        self.api.scope()
     }
 }
 
 impl ProcedureSource for HttpProcedures {
     async fn plan(&self, space: &ContextSpace) -> Result<Plan> {
         let scope = self
-            .scope
-            .as_ref()
+            .api
+            .scope()
             .context("procedures client is not scoped")?;
         let key = space.key.as_str();
         if let Some((at, plan)) = self.cache.lock().await.get(key)
@@ -98,14 +90,15 @@ impl ProcedureSource for HttpProcedures {
             return Ok(plan.clone());
         }
         let mut req = self
+            .api
             .http
             .get(format!(
                 "{}/api/jobs/{}/procedures",
-                self.base_url, scope.job
+                self.api.base_url, scope.job
             ))
             .header(ACTIVE_TENANT_HEADER, scope.tenant.to_string())
             .query(&[("context_space", key), ("status", "PUBLISHED")]);
-        if let Some(t) = &self.token {
+        if let Some(t) = &self.api.token {
             req = req.bearer_auth(t);
         }
         let versions: Paged<ProcedureVersion> = crate::api::send_json(req, "procedure").await?;

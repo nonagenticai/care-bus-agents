@@ -6,6 +6,7 @@
 	import { ApiError } from '$lib/api/client';
 	import { session } from '$lib/auth/session.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import {
 		MATTER_NAME_MAX,
@@ -114,12 +115,7 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('jobs_content.matters.title')}</h1>
-		<p>{t('jobs_content.matters.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('jobs_content.matters.title')} sub={t('jobs_content.matters.intro')} />
 
 <Card title={t('jobs_content.matters.new')} sub={t('jobs_content.matters.new_sub')}>
 	{#if !canWrite}
@@ -128,7 +124,7 @@
 		</Callout>
 	{/if}
 	<form onsubmit={create} aria-label={t('jobs_content.matters.form_aria')}>
-		<fieldset class="lm-form" disabled={!canWrite || creating}>
+		<fieldset class="fieldset-reset" disabled={!canWrite || creating}>
 			<div class="form-grid">
 				<label class="field">
 					<span class="label">{t('common.name')}</span>
@@ -180,7 +176,7 @@
 		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted lm-pad">{t('common.loading')}</p>
+		<p class="muted pad-12">{t('common.loading')}</p>
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadMatters} />
 	{:else if rows.length === 0}
@@ -236,16 +232,3 @@
 		<MatterDetail id={detailId} {isAdmin} onchange={changed} />
 	{/if}
 </Drawer>
-
-<style>
-	.lm-form {
-		display: grid;
-		gap: 12px;
-		border: 0;
-		padding: 0;
-		margin: 0;
-	}
-	.lm-pad {
-		padding: 12px 16px;
-	}
-</style>

@@ -15,6 +15,7 @@
 	import BarsH from '$lib/ui/BarsH.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import Kpi from '$lib/ui/Kpi.svelte';
 
 	const job = $derived(page.params.job ?? '');
@@ -61,7 +62,7 @@
 </header>
 
 {#if data.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if data.value.state === 'unavailable'}
 	<Unavailable reason={data.value.reason} retry={() => data.refresh()} />
 {:else if data.value.state === 'empty'}
