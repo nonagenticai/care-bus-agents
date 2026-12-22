@@ -17,7 +17,13 @@ async fn schema_and_seed_are_in_place() {
     assert_eq!(n("SELECT count(*) FROM context_spaces").await, 5);
     assert_eq!(n("SELECT count(*) FROM ontology_entities").await, 11);
     assert_eq!(n("SELECT count(*) FROM ontology_relations").await, 10);
-    // 0015: model_routes and its enum are gone; the tenant-level LLM provider tables replace them, under RLS
+    // Every checked-in migration (0001..0045, 44 files) ran successfully on this fresh database.
+    assert_eq!(
+        n("SELECT count(*) FROM _sqlx_migrations WHERE success").await,
+        sqlx::migrate!("./migrations").migrations.len() as i64
+    );
+    // 0015: model_routes and its enum are gone. 0044 replaced the tenant LLM provider tables with
+    // tenant_service_endpoint (under RLS, with carebus_app grants), and 0045 dropped the legacy tables.
     assert_eq!(
         n("SELECT count(*) FROM pg_class WHERE relname = 'model_routes'").await,
         0
@@ -27,11 +33,21 @@ async fn schema_and_seed_are_in_place() {
         0
     );
     assert_eq!(
-        n("SELECT count(*) FROM pg_class WHERE relname IN ('llm_providers', 'llm_provider_uses') AND relkind = 'r' AND relrowsecurity").await,
-        2
+        n("SELECT count(*) FROM pg_class WHERE relname IN ('llm_providers', 'llm_provider_uses', 'tenant_llm_settings', 'platform_llm_default')").await,
+        0
     );
-    assert_eq!(n("SELECT count(*) FROM llm_providers").await, 0);
-    assert_eq!(n("SELECT count(*) FROM llm_provider_uses").await, 0);
+    assert_eq!(
+        n("SELECT count(*) FROM pg_class WHERE relname = 'tenant_service_endpoint' AND relkind = 'r' AND relrowsecurity").await,
+        1
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM pg_policies WHERE schemaname = 'public' AND tablename = 'tenant_service_endpoint'").await,
+        1
+    );
+    assert_eq!(
+        n("SELECT count(*) FROM information_schema.role_table_grants WHERE table_schema = 'public' AND table_name = 'tenant_service_endpoint' AND grantee = 'carebus_app' AND privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')").await,
+        4
+    );
     // 0016: the retail demo's laya gate questions (5 request, 1 tool, 2 response), under RLS
     assert_eq!(
         n("SELECT count(*) FROM pg_class WHERE relname IN ('gate_questions', 'gate_verdicts') AND relkind = 'r' AND relrowsecurity").await,

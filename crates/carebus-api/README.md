@@ -42,7 +42,9 @@ Optional:
 - `CAREBUS_SOURCE_KEY` - 32 random bytes, standard base64 (`openssl rand -base64 32`), from a SOPS secret. Encrypts
   source credentials (AES-256-GCM). Unset: credentials can be neither saved nor used (503 `not_configured`); a
   malformed value stops startup. Losing or rotating it makes stored credentials unreadable (409
-  `credentials_unreadable`) until they are entered again.
+  `credentials_unreadable`) until they are entered again. Also opens the retained legacy
+  `tenant_service_endpoint.secret_enc` envelope on rows backfilled from the pre-0044 provider tables (migration
+  0045 keeps the column; every new write uses `PROVIDER_SECRET_KEYS`).
 - `DEMO_BACKENDS_URL`, `DEMO_BACKENDS_TOKEN` - demo proxy upstream.
 - `MCP_URL` - the nonagenticai MCP server (tool list; the overview probes `{MCP_URL without trailing /mcp}/api/health`).
   Every MCP request is made as one bus tenant: `X-Tenant-Id: Bearer <the tenant's care-bus licence>` (tenant-level,

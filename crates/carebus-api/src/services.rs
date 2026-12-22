@@ -1,7 +1,10 @@
 //! Tenant-owned service endpoints (`docs/contracts/tenant-services/v1/` is authority).
 //!
 //! One row per (tenant, canonical service key) in `tenant_service_endpoint`, with a sealed credential
-//! (`v2:` keyring, write-only) and the closed per-service settings. Resolution is always tenant row ->
+//! (`v2:` keyring, write-only) and the closed per-service settings. Rows backfilled by migration 0044
+//! may hold only the legacy `secret_enc` envelope under `CAREBUS_SOURCE_KEY`; migration 0045 keeps
+//! that column and `provider_secret::open` still reads it, while new writes store `v2:` and clear
+//! `secret_enc` on a token replacement. Resolution is always tenant row ->
 //! typed `unconfigured` (for a model service) or `standard_dependency` (for `strata_rag`/`strata_ingest`);
 //! there is no platform model fallback and no environment default for a model service.
 

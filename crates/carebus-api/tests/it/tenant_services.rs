@@ -1,6 +1,8 @@
-//! Issue #136 scenarios and the tenant-services contract v1:
+//! Issue #136 scenarios and the tenant-services contract v1, plus the #143 post-cutover drop:
 //! - no llm_small row -> typed unconfigured, no upstream call;
 //! - migration 0044 backfills the four model tiers with credentials preserved;
+//! - migration 0045 drops the legacy provider tables while keeping tenant_service_endpoint and its
+//!   legacy secret_enc reader;
 //! - the services API is TenantAdmin-only, write-only for tokens and guards destinations;
 //! - strata remains a standard dependency with an optional tenant row override;
 //! - slot sync carries api_key only on a new token (omitting it keeps the stored secret).
@@ -783,7 +785,7 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
 }
 
 #[tokio::test]
-async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
+async fn migration_0044_backfills_and_0045_drops_legacy_provider_tables() {
     // Initialise the shared test server + role, then take a fresh database.
     let _init = crate::common::env("ts-migrate-init").await;
     let url = crate::common::fresh_database().await;
@@ -808,51 +810,39 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
         .unwrap();
 
     let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let source_key = crate::common::source_key();
     let keyring = crate::common::test_keyring();
     let (p1, p2) = (Uuid::new_v4(), Uuid::new_v4());
-    let seal = |id: Uuid, token: &str| {
-        keyring.seal(
-            &carebus_api::provider_keyring::provider_scope(tenant, id),
-            token,
-        )
-    };
-    let (s1, s2) = (seal(p1, "openai-secret"), seal(p2, "laya-secret"));
-    for (id, name, kind, base, stored, version) in [
-        (
-            p1,
-            "Acme",
-            "openai",
-            "https://acme.example.com/v1",
-            &s1,
-            3i64,
-        ),
-        (
-            p2,
-            "Laya",
-            "laya",
-            "https://laya.example.com/laya",
-            &s2,
-            5i64,
-        ),
-    ] {
-        sqlx::query(
-            "INSERT INTO llm_providers
-                 (tenant_id, id, name, kind, base_url, secret_sealed, secret_fpr, secret_updated_at,
-                  version, updated_by)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, now(), $8, 'test')",
-        )
-        .bind(tenant)
-        .bind(id)
-        .bind(name)
-        .bind(kind)
-        .bind(base)
-        .bind(stored.sealed.as_str())
-        .bind(stored.fingerprint.as_str())
-        .bind(version)
-        .execute(&pool)
-        .await
-        .unwrap();
-    }
+    let s1 = keyring.seal(
+        &carebus_api::provider_keyring::provider_scope(tenant, p1),
+        "openai-secret",
+    );
+    // p2 carries only the pre-0031 legacy envelope (secret_enc), as a real pre-0031 row can.
+    let p2_enc = carebus_api::provider_secret::seal_token(&source_key, p2, "laya-secret");
+    sqlx::query(
+        "INSERT INTO llm_providers
+             (tenant_id, id, name, kind, base_url, secret_sealed, secret_fpr, secret_updated_at,
+              version, updated_by)
+         VALUES ($1, $2, 'Acme', 'openai', 'https://acme.example.com/v1', $3, $4, now(), 3, 'test')",
+    )
+    .bind(tenant)
+    .bind(p1)
+    .bind(s1.sealed.as_str())
+    .bind(s1.fingerprint.as_str())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO llm_providers
+             (tenant_id, id, name, kind, base_url, secret_enc, version, updated_by)
+         VALUES ($1, $2, 'Laya', 'laya', 'https://laya.example.com/laya', $3, 5, 'test')",
+    )
+    .bind(tenant)
+    .bind(p2)
+    .bind(p2_enc.as_str())
+    .execute(&pool)
+    .await
+    .unwrap();
     for (use_name, provider, model) in [
         ("qualify", p1, "small-m"),
         ("research", p1, "medium-m"),
@@ -872,7 +862,7 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
         .unwrap();
     }
 
-    // The full migration set applies 0044 only; old tables stay in place (expand-safe).
+    // The full migration set applies 0044 (backfill) and 0045 (contract drop).
     sqlx::migrate!("./migrations").run(&pool).await.unwrap();
 
     type Row = (
@@ -883,16 +873,29 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
         Option<String>,
         Uuid,
         Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT service, destination_url, provider, api_format, model, secret_id, secret_sealed
+        "SELECT service, destination_url, provider, api_format, model, secret_id, secret_sealed,
+                secret_enc
            FROM tenant_service_endpoint ORDER BY service",
     )
     .fetch_all(&pool)
     .await
     .unwrap();
     assert_eq!(rows.len(), 4, "{rows:?}");
-    let expect = [
+    type Expected<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a str,
+        Uuid,
+        Option<&'a str>,
+        Option<&'a str>,
+        &'a str,
+    );
+    let expect: [Expected<'_>; 4] = [
         (
             "decision_model",
             "https://laya.example.com/laya",
@@ -900,6 +903,8 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
             "systemone_jev",
             "jev-latest",
             p2,
+            None,
+            Some(p2_enc.as_str()),
             "laya-secret",
         ),
         (
@@ -909,6 +914,8 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
             "openai_chat",
             "large-m",
             p1,
+            Some(s1.sealed.as_str()),
+            None,
             "openai-secret",
         ),
         (
@@ -918,6 +925,8 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
             "openai_chat",
             "medium-m",
             p1,
+            Some(s1.sealed.as_str()),
+            None,
             "openai-secret",
         ),
         (
@@ -927,10 +936,11 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
             "openai_chat",
             "small-m",
             p1,
+            Some(s1.sealed.as_str()),
+            None,
             "openai-secret",
         ),
     ];
-    let source_key = crate::common::source_key();
     let secrets = carebus_api::provider_secret::Secrets {
         source_key: Some(&source_key),
         keyring: Some(&keyring),
@@ -942,10 +952,17 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
         assert_eq!(row.3.as_deref(), Some(exp.3));
         assert_eq!(row.4.as_deref(), Some(exp.4));
         assert_eq!(row.5, exp.5);
-        let opened =
-            carebus_api::provider_secret::open(secrets, tenant, row.5, row.6.as_deref(), None)
-                .unwrap();
-        assert_eq!(opened.as_deref(), Some(exp.6));
+        assert_eq!(row.6.as_deref(), exp.6);
+        assert_eq!(row.7.as_deref(), exp.7);
+        let opened = carebus_api::provider_secret::open(
+            secrets,
+            tenant,
+            row.5,
+            row.6.as_deref(),
+            row.7.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(opened.as_deref(), Some(exp.8));
     }
     let rls: bool = sqlx::query_scalar(
         "SELECT relrowsecurity FROM pg_class WHERE relname = 'tenant_service_endpoint'",
@@ -954,13 +971,76 @@ async fn migration_0044_backfills_model_tiers_and_preserves_sealed_secrets() {
     .await
     .unwrap();
     assert!(rls);
-    let old: i64 = sqlx::query_scalar("SELECT count(*) FROM llm_provider_uses")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(old, 4, "old tables are retained (expand-safe)");
+    let policy: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_policies
+          WHERE schemaname = 'public' AND tablename = 'tenant_service_endpoint'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(policy, 1);
+    let grants: (bool, bool, bool, bool) = sqlx::query_as(
+        "SELECT has_table_privilege('carebus_app', 'tenant_service_endpoint', 'SELECT'),
+                has_table_privilege('carebus_app', 'tenant_service_endpoint', 'INSERT'),
+                has_table_privilege('carebus_app', 'tenant_service_endpoint', 'UPDATE'),
+                has_table_privilege('carebus_app', 'tenant_service_endpoint', 'DELETE')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(grants, (true, true, true, true));
+    for table in [
+        "llm_providers",
+        "llm_provider_uses",
+        "tenant_llm_settings",
+        "platform_llm_default",
+    ] {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1::text) IS NOT NULL")
+            .bind(table)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert!(!exists, "{table} must be dropped by migration 0045");
+    }
     pool.close().await;
     let _ = std::fs::remove_dir_all(tmp);
+}
+
+/// The contract drop keeps `tenant_service_endpoint.secret_enc` and its `CAREBUS_SOURCE_KEY` reader
+/// because backfilled rows may carry only the pre-0031 legacy envelope. The services reader path
+/// (`load_registration` -> `provider_secret::open`) must still open such a row.
+#[tokio::test]
+async fn legacy_secret_enc_row_still_opens_through_the_services_reader() {
+    let e = crate::common::env("ts-legacy-secret-enc").await;
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let secret_id = Uuid::new_v4();
+    let enc = carebus_api::provider_secret::seal_token(
+        &crate::common::source_key(),
+        secret_id,
+        "legacy-enc-token",
+    );
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, provider, api_format, model, settings,
+              secret_enc, secret_id, version, updated_by)
+         VALUES ($1, 'llm_small', 'https://93.184.216.34/v1', 'acme', 'openai_chat', 'small-1',
+                 '{}'::jsonb, $2, $3, 1, 'test')",
+    )
+    .bind(tenant)
+    .bind(&enc)
+    .bind(secret_id)
+    .execute(crate::common::pool(&e))
+    .await
+    .unwrap();
+    let registration = carebus_api::services::load_registration(&e.state, tenant, "llm_small")
+        .await
+        .unwrap()
+        .expect("the row exists");
+    assert_eq!(registration.token.as_deref(), Some("legacy-enc-token"));
+    let (s, v) = services_get(&e, "llm_small").await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["token_present"], true);
+    assert!(!v.to_string().contains("legacy-enc-token"));
 }
 
 #[tokio::test]
@@ -987,40 +1067,26 @@ async fn qualify_resolves_the_tenants_llm_small_row() {
     assert!(matches!(*q, carebus_api::chat_q::AnyQualifier::Provider(_)));
 }
 
-/// The removed platform/env fallbacks are not resurrection paths: legacy `llm_providers`/`llm_provider_uses` rows and
-/// `platform_llm_default` (kept expand-only by migration 0044) are never read. With no `tenant_service_endpoint`
-/// row the qualifier stays typed `unconfigured`.
+/// Contract drop (#143): the legacy provider tables are gone, and the removed platform/env
+/// fallbacks are still not resurrection paths. With no `tenant_service_endpoint` row the qualifier
+/// and the services view stay typed `unconfigured`.
 #[tokio::test]
-async fn legacy_platform_default_and_provider_rows_are_not_read() {
-    let e = crate::common::env("ts-legacy-ignored").await;
+async fn legacy_provider_tables_are_dropped_and_no_platform_fallback_remains() {
+    let e = crate::common::env("ts-legacy-dropped").await;
     let owner = crate::common::pool(&e);
-    let id = Uuid::new_v4();
-    sqlx::query(
-        "INSERT INTO llm_providers (tenant_id, id, name, kind, base_url, version, updated_by)
-         VALUES ($1::uuid, $2, 'Legacy', 'openai', 'https://93.184.216.34/v1', 1, 'test')",
-    )
-    .bind(crate::common::BOOT_TENANT)
-    .bind(id)
-    .execute(owner)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO llm_provider_uses (tenant_id, \"use\", provider_id, model, updated_by)
-         VALUES ($1::uuid, 'qualify', $2, 'legacy-model', 'test')",
-    )
-    .bind(crate::common::BOOT_TENANT)
-    .bind(id)
-    .execute(owner)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO platform_llm_default (base_url, model)
-         VALUES ('https://93.184.216.34/v1', 'legacy-default')
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .execute(owner)
-    .await
-    .unwrap();
+    for table in [
+        "llm_providers",
+        "llm_provider_uses",
+        "tenant_llm_settings",
+        "platform_llm_default",
+    ] {
+        let exists: bool = sqlx::query_scalar("SELECT to_regclass($1::text) IS NOT NULL")
+            .bind(table)
+            .fetch_one(owner)
+            .await
+            .unwrap();
+        assert!(!exists, "{table} must be dropped by migration 0045");
+    }
     let mut st = e.state.clone();
     st.qualifier_override = Arc::new(carebus_api::chat_q::QualifierOverride::none());
     let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
@@ -1031,4 +1097,5 @@ async fn legacy_platform_default_and_provider_rows_are_not_read() {
     let (s, v) = services_get(&e, "llm_small").await;
     assert_eq!(s, StatusCode::OK, "{v}");
     assert_eq!(v["source"], "unconfigured");
+    assert_eq!(v["token_present"], false);
 }
