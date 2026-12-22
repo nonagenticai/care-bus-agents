@@ -39,7 +39,7 @@ impl Page {
     }
 }
 
-fn invalid_cursor() -> ApiError {
+pub(crate) fn invalid_cursor() -> ApiError {
     ApiError::BadRequest("invalid_cursor", "The before cursor is not valid.".into())
 }
 

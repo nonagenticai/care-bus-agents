@@ -29,5 +29,9 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
 
+[features]
+test-support = []
+
 [dev-dependencies]
 axum = "0.8.9"
+carebus = { path = ".", features = ["test-support"] }

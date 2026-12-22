@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     audit,
     error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad, invalid_body},
-    page::{Page, Paged, ts_cursor},
+    page::{Page, Paged, invalid_cursor, ts_cursor},
     routes::settings,
     state::AppState,
     tenancy::JobMember,
@@ -159,10 +159,6 @@ struct CitationView {
     verify_detail: Option<Value>,
     verified_at: Option<DateTime<Utc>>,
     created_at: DateTime<Utc>,
-}
-
-fn invalid_cursor() -> ApiError {
-    ApiError::BadRequest("invalid_cursor", "The before cursor is not valid.".into())
 }
 
 /// `{key: value}` for each given budget key, or the 400 naming the first one out of range.

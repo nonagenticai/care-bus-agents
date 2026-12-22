@@ -28,20 +28,7 @@ pub async fn audit_source(
     ok: bool,
     details: Value,
 ) -> ApiResult<()> {
-    let mut tx = ctx.begin(&s.db).await?;
-    audit::record(
-        &mut tx,
-        &ctx.t.caller.actor,
-        ctx.t.caller.actor_type(),
-        action,
-        "source",
-        resource_id,
-        ok,
-        details,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
+    audit::record_job(&s.db, ctx, action, "source", resource_id, ok, details).await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

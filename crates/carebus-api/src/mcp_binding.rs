@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use carebus::mcp_http::{FnSource, McpCredentials, TenantCredentials};
+use carebus::mcp_http::TenantCredentials;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::crypto::{SourceKey, Unreadable};
 use crate::error::{ApiError, ApiResult};
-use crate::mcp_credentials::CARE_BUS_BUNDLE;
+use crate::mcp_credentials::{CARE_BUS_BUNDLE, CredentialTokens, tenant_credentials_from};
 use crate::strata_tokens::{StrataApp, StrataTokens};
 use crate::tenancy::begin_scoped;
 
@@ -311,16 +311,20 @@ pub fn open(key: &SourceKey, tenant: Uuid, binding: Uuid, enc: &str) -> Result<S
 
 /// carebus-api's own binding-caller credentials (the MCP task routes), provisioned in-process.
 pub fn credentials(bindings: Arc<Bindings>) -> TenantCredentials {
-    TenantCredentials::new(FnSource(move |tenant: Uuid, fresh: bool| {
+    tenant_credentials_from(move |tenant: Uuid, fresh: bool| {
         let bindings = bindings.clone();
         async move {
-            match bindings.credentials(tenant, fresh).await {
-                Ok(c) => McpCredentials::new(&c.licence_token, &c.strata_token, c.until)
-                    .and_then(|m| m.with_binding(&c.binding_token)),
-                Err(e) => Err(anyhow::anyhow!("{}: {e}", e.code())),
-            }
+            bindings
+                .credentials(tenant, fresh)
+                .await
+                .map(|c| CredentialTokens {
+                    licence_token: c.licence_token,
+                    strata_token: c.strata_token,
+                    until: c.until,
+                    binding_token: Some(c.binding_token),
+                })
         }
-    }))
+    })
 }
 
 #[cfg(test)]

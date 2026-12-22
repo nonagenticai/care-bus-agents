@@ -12,30 +12,12 @@
 pub mod config;
 pub mod keycloak_admin;
 pub mod licences;
+mod outcome;
 pub mod provisioning;
 pub mod removal;
 pub mod store;
 pub mod telegram;
 pub mod upstream;
-
-/// Define the module's `upstream(code, e)` step classifier for an `UpstreamError`: transport, 5xx, 408 and
-/// 429 retry; any other status is a refusal, and the message is capped at 400 characters. The expanded
-/// function returns the caller's local `Outcome`.
-macro_rules! upstream_outcome {
-    () => {
-        /// An upstream failure as a step outcome: transport, 5xx, 408 and 429 retry; any other status is a
-        /// refusal.
-        fn upstream(code: &'static str, e: &$crate::signup::upstream::UpstreamError) -> Outcome {
-            let msg: String = e.message.chars().take(400).collect();
-            match e.status {
-                None => Outcome::Retry(code, msg),
-                Some(s) if s >= 500 || s == 408 || s == 429 => Outcome::Retry(code, msg),
-                Some(_) => Outcome::Fail(code, msg),
-            }
-        }
-    };
-}
-pub(super) use upstream_outcome;
 
 use std::collections::HashMap;
 use std::sync::Arc;

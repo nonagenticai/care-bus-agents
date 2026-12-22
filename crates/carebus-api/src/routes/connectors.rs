@@ -208,17 +208,6 @@ async fn validate(conn: &mut PgConnection, raw: Value) -> ApiResult<ConnectorInp
     Ok(i)
 }
 
-/// Does `id` exist as a tenant row or a base slot of the current release (visible or not)?
-async fn known(conn: &mut PgConnection, id: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM connectors c WHERE c.id = $1 AND (c.origin = 'tenant' OR c.release_id = {}))",
-        refine::current_release("c")
-    )))
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await?)
-}
-
 /// Upserts the tenant row of `i.id` (visible, `base_hash` = the current base slot's content_hash, NULL for an
 /// extension) and makes `i.mappings` its effective field mappings with tenant rows only: a mapping equal to its base
 /// row needs none, a changed or new one is a tenant row, a base mapping left out gets a tombstone. Inserts rely on
@@ -299,7 +288,7 @@ async fn create(
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
     let i = validate(&mut tx, raw).await?;
-    if known(&mut tx, &i.id).await? {
+    if refine::known_row(&mut tx, "connectors", "id", &i.id).await? {
         return Err(ApiError::Conflict(
             "connector_exists",
             format!("{} already exists", i.id),
@@ -337,7 +326,7 @@ async fn update(
     obj.insert("id".into(), Value::String(id.clone()));
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if !known(&mut tx, &id).await? {
+    if !refine::known_row(&mut tx, "connectors", "id", &id).await? {
         return Err(ApiError::NotFound(format!("connector {id}"))); // 404 before body validation
     }
     let i = validate(&mut tx, raw).await?;

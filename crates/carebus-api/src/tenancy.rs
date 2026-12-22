@@ -264,12 +264,8 @@ async fn job_ctx(parts: &mut Parts, st: &AppState, t: TenantCtx) -> ApiResult<Jo
             ApiError::Internal(anyhow::anyhow!("job guard on a route without {{job}}"))
         })?;
     let mut tx = t.begin(&st.db).await?;
-    let job_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
-        .bind(&key)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let job_id = job_id_by_key(&mut tx, &key).await?;
     drop(tx);
-    let job_id = job_id.ok_or_else(|| ApiError::NotFound("job".into()))?;
     let j = JobCtx {
         t,
         job_id,
@@ -277,6 +273,16 @@ async fn job_ctx(parts: &mut Parts, st: &AppState, t: TenantCtx) -> ApiResult<Jo
     };
     parts.extensions.insert(j.clone());
     Ok(j)
+}
+
+/// Resolves a job key to its id inside the caller's tenant-scoped transaction (RLS); 404 `job` when the
+/// tenant has no such job.
+pub(crate) async fn job_id_by_key(conn: &mut PgConnection, key: &str) -> ApiResult<Uuid> {
+    let job_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await?;
+    job_id.ok_or_else(|| ApiError::NotFound("job".into()))
 }
 
 /// Lock the job row: `FOR SHARE` for refinements (a refinement never records a `base_hash` from a base a release

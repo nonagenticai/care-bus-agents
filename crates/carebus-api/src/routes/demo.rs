@@ -49,31 +49,6 @@ struct NamePath {
     name: String,
 }
 
-/// One audit row in the job's scope.
-async fn audited(
-    s: &AppState,
-    ctx: &JobCtx,
-    action: &str,
-    id: &str,
-    ok: bool,
-    details: Value,
-) -> ApiResult<()> {
-    let mut tx = ctx.begin(&s.db).await?;
-    audit::record(
-        &mut tx,
-        &ctx.t.caller.actor,
-        ctx.t.caller.actor_type(),
-        action,
-        "demo",
-        id,
-        ok,
-        details,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
-}
-
 /// Forward to demo-backends; an upstream 4xx keeps its status and body (validation messages reach the UI).
 async fn demo(
     s: &AppState,
@@ -124,14 +99,24 @@ async fn write(
 ) -> ApiResult<Response> {
     match demo(s, method, path, body).await {
         Ok(r) => {
-            audited(s, ctx, action, id, r.status().is_success(), details).await?;
+            audit::record_job(
+                &s.db,
+                ctx,
+                action,
+                "demo",
+                id,
+                r.status().is_success(),
+                details,
+            )
+            .await?;
             Ok(r)
         }
         Err(e) => {
             if let Some(o) = details.as_object_mut() {
                 o.insert("upstream".into(), json!("unavailable"));
             }
-            if let Err(ae) = audited(s, ctx, action, id, false, details).await {
+            if let Err(ae) = audit::record_job(&s.db, ctx, action, "demo", id, false, details).await
+            {
                 // The upstream error is the one the caller needs; do not let the audit failure replace it.
                 tracing::error!(action, id, error = %ae, "could not audit a failed demo write");
             }

@@ -827,17 +827,6 @@ fn check(i: &EntityInput) -> ApiResult<()> {
     }
 }
 
-/// Does `name` exist as a tenant row or a base row of the current release (visible or not)?
-async fn entity_known(tx: &mut PgConnection, name: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM ontology_entities e WHERE e.name = $1 AND (e.origin = 'tenant' OR e.release_id = {}))",
-        refine::current_release("e")
-    )))
-    .bind(name)
-    .fetch_one(&mut *tx)
-    .await?)
-}
-
 async fn create(
     JobAdmin(ctx): JobAdmin,
     State(s): State<AppState>,
@@ -848,7 +837,7 @@ async fn create(
     check(&i)?;
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if entity_known(&mut tx, &i.name).await? {
+    if refine::known_row(&mut tx, "ontology_entities", "name", &i.name).await? {
         return Err(ApiError::Conflict(
             "entity_exists",
             format!("{} already exists", i.name),
@@ -904,7 +893,7 @@ async fn update(
     let key = ObjectKind::OntologyEntity.key_of(&[name.as_str()]);
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if !entity_known(&mut tx, &name).await? {
+    if !refine::known_row(&mut tx, "ontology_entities", "name", &name).await? {
         return Err(ApiError::NotFound(format!("entity {name}")));
     }
     let (action, refinement) = if obj.len() == 1 && obj.contains_key("hidden") {
