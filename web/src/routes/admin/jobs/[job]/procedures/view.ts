@@ -5,14 +5,9 @@ import type {
 	ProcedureSummary,
 	VersionStatus,
 } from '$lib/api/types';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { english, type StringKey, type Translate } from '$lib/i18n/messages';
 
-/**
- * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
- * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
- */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 // `plan` is typed `unknown` in the API types (orchestrator plan JSON); read it defensively.
 export interface PlanStep {

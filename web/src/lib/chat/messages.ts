@@ -6,8 +6,10 @@
  * look names (#support, Teams-style, Slack-style, WhatsApp-style) are not translated.
  */
 
-export const CHAT_LANGUAGES = ['ar', 'de', 'en', 'es', 'fr', 'he', 'nl', 'pl'] as const;
-export type ChatLanguage = (typeof CHAT_LANGUAGES)[number];
+import { LANGUAGES, languageCode, type Language } from '$lib/languages';
+
+export const CHAT_LANGUAGES = LANGUAGES;
+export type ChatLanguage = Language;
 
 const en = {
 	title: 'Customer chat',
@@ -441,11 +443,8 @@ export const CHAT_MESSAGES: Record<ChatLanguage, Catalog> = {
 	},
 };
 
-/** The primary subtag of a language tag, when it is one we write; unknown values read as English. */
-export function chatLanguage(value: string | null | undefined): ChatLanguage {
-	const primary = (value ?? '').trim().toLowerCase().split(/[-_]/)[0];
-	return (CHAT_LANGUAGES as readonly string[]).includes(primary ?? '') ? (primary as ChatLanguage) : 'en';
-}
+/** Alias of `languageCode` from `$lib/languages`, kept for callers of the chat catalog. */
+export { languageCode as chatLanguage };
 
 /**
  * The text of `key` in `language`, with `{placeholders}` filled from `vars`. Substitution is one pass:
@@ -456,7 +455,7 @@ export function t(
 	key: ChatKey,
 	vars?: Record<string, string | number>,
 ): string {
-	const template = CHAT_MESSAGES[chatLanguage(language)][key] ?? CHAT_MESSAGES.en[key];
+	const template = CHAT_MESSAGES[languageCode(language)][key] ?? CHAT_MESSAGES.en[key];
 	if (!vars) return template;
 	return template.replace(/\{(\w+)\}/g, (match, name: string) => {
 		const value = vars[name];
