@@ -1,7 +1,8 @@
 import { ApiError, type Api } from '$lib/api/client';
 import { EventFeed, type FeedStatus } from '$lib/api/sse';
 import type { BusAck, BusEvent, ChatEvent, MessageTurn } from '$lib/api/types';
-import { ConsoleStore, Epoch } from '$lib/console/console.svelte';
+import { ConsoleStore } from '$lib/console/console.svelte';
+import { Latest } from '$lib/load.svelte';
 import { chatLanguage, type ChatLanguage } from './messages';
 import {
 	CONVERSATION_KEY,
@@ -97,7 +98,7 @@ export class ChatSession {
 	private busyHold = false;
 	private busyTimer: ReturnType<typeof setTimeout> | null = null;
 	/** Bumped by start(), reset() and destroy: work captured before an await is dropped when it no longer matches. */
-	private readonly epoch = new Epoch();
+	private readonly epoch = new Latest();
 	private readonly key: string;
 
 	constructor(private readonly o: SessionOpts) {
@@ -257,7 +258,7 @@ export class ChatSession {
 	}
 
 	private async begin(fresh: boolean): Promise<boolean> {
-		const g = this.epoch.bump();
+		const g = this.epoch.next();
 		this.feed?.stop();
 		this.feed = null;
 		this.error = '';
@@ -375,7 +376,7 @@ export class ChatSession {
 
 	/** Drops this conversation (and its unsent messages) and starts a new one. */
 	reset() {
-		this.epoch.bump();
+		this.epoch.next();
 		this.feed?.stop();
 		this.feed = null;
 		if (this.conversationId) dropOutbox(this.conversationId);
@@ -394,7 +395,7 @@ export class ChatSession {
 	}
 
 	destroy() {
-		this.epoch.bump();
+		this.epoch.next();
 		this.feed?.stop();
 		this.feed = null;
 		this.clearBusy();

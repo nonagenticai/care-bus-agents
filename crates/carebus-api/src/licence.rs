@@ -24,6 +24,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::error::{ApiError, ApiResult};
+use crate::lock;
+use crate::oauth::CachedToken;
 
 pub const DEFAULT_APP_KEY: &str = "care-bus";
 pub const DEFAULT_CACHE_TTL_SECS: u64 = 300;
@@ -167,10 +169,6 @@ pub fn is_valid(l: &ActiveLicence, tenant: Uuid, app_key: &str, now: DateTime<Ut
         && same_tenant
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
-}
-
 #[derive(Deserialize)]
 struct TokenReply {
     access_token: String,
@@ -181,7 +179,7 @@ struct TokenReply {
 pub struct LicenceGate {
     cfg: LicenceConfig,
     http: reqwest::Client,
-    sa_token: Mutex<Option<(String, Instant)>>,
+    sa_token: Mutex<CachedToken>,
     cache: Mutex<HashMap<Uuid, (ActiveLicence, Instant)>>,
 }
 
@@ -190,7 +188,7 @@ impl LicenceGate {
         Self {
             cfg,
             http,
-            sa_token: Mutex::new(None),
+            sa_token: Mutex::new(CachedToken::new()),
             cache: Mutex::new(HashMap::new()),
         }
     }
@@ -294,32 +292,36 @@ impl LicenceGate {
     async fn sa_token(&self) -> anyhow::Result<String> {
         {
             let g = lock(&self.sa_token);
-            if let Some((t, until)) = g.as_ref()
-                && *until > Instant::now()
-            {
-                return Ok(t.clone());
+            if let Some(t) = g.live() {
+                return Ok(t);
             }
         }
-        let res = self
-            .http
-            .post(&self.cfg.sa_token_url)
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", self.cfg.sa_client_id.as_str()),
-                ("client_secret", self.cfg.sa_client_secret.as_str()),
-            ])
-            .send()
-            .await
-            .context("licence SA token endpoint unreachable")?;
-        if !res.status().is_success() {
-            anyhow::bail!("licence SA token endpoint answered {}", res.status());
-        }
-        let t: TokenReply = res
-            .json()
-            .await
-            .context("licence SA token reply unreadable")?;
-        let life = Duration::from_secs(t.expires_in.unwrap_or(60).saturating_sub(30).max(1));
-        *lock(&self.sa_token) = Some((t.access_token.clone(), Instant::now() + life));
+        let t: TokenReply = match crate::oauth::fetch_client_credentials(
+            &self.http,
+            &self.cfg.sa_token_url,
+            &self.cfg.sa_client_id,
+            &self.cfg.sa_client_secret,
+        )
+        .await
+        {
+            crate::oauth::TokenFetch::Ok(t) => t,
+            crate::oauth::TokenFetch::Transport(e) => {
+                return Err(e).context("licence SA token endpoint unreachable");
+            }
+            crate::oauth::TokenFetch::Status(status) => {
+                anyhow::bail!("licence SA token endpoint answered {status}");
+            }
+            crate::oauth::TokenFetch::Decode(e) => {
+                return Err(e).context("licence SA token reply unreadable");
+            }
+        };
+        let until = crate::oauth::refresh_at(
+            t.expires_in,
+            Duration::from_secs(60),
+            Duration::from_secs(30),
+            Duration::from_secs(1),
+        );
+        lock(&self.sa_token).store(t.access_token.clone(), until);
         Ok(t.access_token)
     }
 }

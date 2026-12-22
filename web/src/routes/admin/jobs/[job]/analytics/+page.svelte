@@ -70,7 +70,7 @@
 		{t('jobs.analytics.empty_outro')}
 	</div>
 {:else}
-	{@const a = data.value.data}
+	{const a = $derived(data.value.data)}
 	<div class="kpis">
 		{#each analyticsKpis(a, t) as k}
 			<Kpi
@@ -160,7 +160,7 @@
 						<tr><td colspan="4" class="muted">{t('jobs.analytics.no_tool_calls')}</td></tr>
 					{/if}
 					{#each a.latency as l}
-						{@const budget = toolBudgetMs(l.tool)}
+						{const budget = $derived(toolBudgetMs(l.tool))}
 						<tr>
 							<td class="mono">{l.tool}</td>
 							<td class="r">{fmt.ms(l.p50_ms)}</td>

@@ -1,4 +1,5 @@
 import type { ChatEvent } from '$lib/api/types';
+import { safeStorage } from '$lib/storage';
 
 /**
  * Customer messages typed while the agent is still answering. The composer never blocks: every message shows
@@ -215,15 +216,8 @@ const KEY = (conversation: string) => `carebus.console.outbox.${conversation}`;
 export const CONVERSATION_KEY = 'carebus.console.conversation';
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
-const storage = (): Store | null => {
-	try {
-		return typeof sessionStorage === 'undefined' ? null : sessionStorage;
-	} catch {
-		return null;
-	}
-};
 
-export function saveOutbox(conversation: string, o: Outbox, s: Store | null = storage()) {
+export function saveOutbox(conversation: string, o: Outbox, s: Store | null = safeStorage('session')) {
 	try {
 		if (o.items.length === 0) s?.removeItem(KEY(conversation));
 		else s?.setItem(KEY(conversation), JSON.stringify({ items: o.items, nextId: o.nextId }));
@@ -232,7 +226,7 @@ export function saveOutbox(conversation: string, o: Outbox, s: Store | null = st
 	}
 }
 
-export function loadOutbox(conversation: string, s: Store | null = storage()): Outbox {
+export function loadOutbox(conversation: string, s: Store | null = safeStorage('session')): Outbox {
 	try {
 		const raw = s?.getItem(KEY(conversation));
 		if (!raw) return emptyOutbox();
@@ -259,7 +253,7 @@ export function loadOutbox(conversation: string, s: Store | null = storage()): O
 	}
 }
 
-export function dropOutbox(conversation: string, s: Store | null = storage()) {
+export function dropOutbox(conversation: string, s: Store | null = safeStorage('session')) {
 	try {
 		s?.removeItem(KEY(conversation));
 	} catch {
@@ -267,14 +261,14 @@ export function dropOutbox(conversation: string, s: Store | null = storage()) {
 	}
 }
 
-export function readValue(key: string, s: Store | null = storage()): string | null {
+export function readValue(key: string, s: Store | null = safeStorage('session')): string | null {
 	try {
 		return s?.getItem(key) ?? null;
 	} catch {
 		return null;
 	}
 }
-export function writeValue(key: string, value: string | null, s: Store | null = storage()) {
+export function writeValue(key: string, value: string | null, s: Store | null = safeStorage('session')) {
 	try {
 		if (value === null) s?.removeItem(key);
 		else s?.setItem(key, value);

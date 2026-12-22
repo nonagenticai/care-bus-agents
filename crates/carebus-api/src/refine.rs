@@ -292,6 +292,22 @@ pub fn current_release(alias: &str) -> String {
     )
 }
 
+/// Does `value` exist in `table`.`column` as a tenant row or a base row of the current release (visible or not)?
+pub(crate) async fn known_row(
+    conn: &mut PgConnection,
+    table: &str,
+    column: &str,
+    value: &str,
+) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(AssertSqlSafe(format!(
+        "SELECT EXISTS (SELECT 1 FROM {table} t WHERE t.{column} = $1 AND (t.origin = 'tenant' OR t.release_id = {}))",
+        current_release("t")
+    )))
+    .bind(value)
+    .fetch_one(&mut *conn)
+    .await?)
+}
+
 /// `"sha256:…"` of a base job setting's value (the `base_hash` of a setting override).
 pub fn setting_hash(value: &str) -> String {
     // A string always canonicalises; the fallback is unreachable but keeps this infallible.
@@ -302,13 +318,7 @@ pub fn setting_hash(value: &str) -> String {
 /// `SELECT 1 FROM jobs WHERE id = $1 FOR SHARE`: a refinement never records a `base_hash` from a base that a release
 /// apply (which locks the job `FOR UPDATE`) is swapping.
 pub async fn lock_job_shared(tx: &mut PgConnection, job_id: Uuid) -> ApiResult<()> {
-    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM jobs WHERE id = $1 FOR SHARE")
-        .bind(job_id)
-        .fetch_optional(&mut *tx)
-        .await?;
-    found
-        .map(|_| ())
-        .ok_or_else(|| ApiError::NotFound("job".into()))
+    crate::tenancy::lock_job(tx, job_id, false).await
 }
 
 /// The base value of a job setting (`None` when the base does not set it).

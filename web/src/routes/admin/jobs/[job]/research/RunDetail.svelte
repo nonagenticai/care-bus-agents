@@ -160,7 +160,7 @@
 {:else if !detail}
 	<p class="muted">{t('common.loading')}</p>
 {:else}
-	{@const r = detail.run}
+	{const r = $derived(detail.run)}
 	{#if r.profile === 'legal'}
 		<div class="callout gap rs-legal" role="note" aria-label={t('jobs_content.research.detail.legal_aria')}>
 			<strong>{legalBanner()}</strong>
@@ -255,8 +255,8 @@
 					{:else}
 						<ul class="rs-cites">
 							{#each citations as c (c.id)}
-								{@const href = citationHref(c)}
-								{@const detailText = verifyDetailText(c.verify_detail)}
+								{const href = $derived(citationHref(c))}
+								{const detailText = $derived(verifyDetailText(c.verify_detail))}
 								<li class="rs-cite">
 									<div class="rs-cite-head">
 										<Chip text={c.source_kind} variant="accent" />
@@ -298,7 +298,7 @@
 					</thead>
 					<tbody>
 						{#each detail.steps as s (s.ordinal)}
-							{@const hasDetail = s.request !== undefined || s.response !== undefined}
+							{const hasDetail = $derived(s.request !== undefined || s.response !== undefined)}
 							<tr>
 								<td class="r">{s.ordinal}</td>
 								<td>{s.kind}</td>

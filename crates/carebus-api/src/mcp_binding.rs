@@ -18,9 +18,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
-use carebus::mcp_http::{FnSource, McpCredentials, TenantCredentials};
+use carebus::mcp_http::TenantCredentials;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::PgPool;
@@ -28,7 +26,7 @@ use uuid::Uuid;
 
 use crate::crypto::{SourceKey, Unreadable};
 use crate::error::{ApiError, ApiResult};
-use crate::mcp_credentials::CARE_BUS_BUNDLE;
+use crate::mcp_credentials::{CARE_BUS_BUNDLE, tenant_credentials_from};
 use crate::strata_tokens::{StrataApp, StrataTokens};
 use crate::tenancy::begin_scoped;
 
@@ -302,40 +300,38 @@ fn aad(tenant: Uuid, binding: Uuid) -> String {
 
 /// base64(nonce || ciphertext) of `token`, bound to the tenant, product and binding.
 pub fn seal(key: &SourceKey, tenant: Uuid, binding: Uuid, token: &str) -> String {
-    let s = key.seal(aad(tenant, binding).as_bytes(), token.as_bytes());
-    let mut out = s.nonce;
-    out.extend_from_slice(&s.ciphertext);
-    STANDARD.encode(out)
+    key.seal_b64(aad(tenant, binding).as_bytes(), token.as_bytes())
 }
 
 /// The token [`seal`] sealed for the same tenant and binding.
 pub fn open(key: &SourceKey, tenant: Uuid, binding: Uuid, enc: &str) -> Result<String, Unreadable> {
-    let raw = STANDARD.decode(enc).map_err(|_| Unreadable)?;
-    if raw.len() < 12 {
-        return Err(Unreadable);
-    }
-    let (nonce, ciphertext) = raw.split_at(12);
-    let plain = key.open(aad(tenant, binding).as_bytes(), nonce, ciphertext)?;
+    let plain = key.open_b64(aad(tenant, binding).as_bytes(), enc)?;
     String::from_utf8(plain).map_err(|_| Unreadable)
 }
 
 /// carebus-api's own binding-caller credentials (the MCP task routes), provisioned in-process.
 pub fn credentials(bindings: Arc<Bindings>) -> TenantCredentials {
-    TenantCredentials::new(FnSource(move |tenant: Uuid, fresh: bool| {
+    tenant_credentials_from(move |tenant: Uuid, fresh: bool| {
         let bindings = bindings.clone();
         async move {
-            match bindings.credentials(tenant, fresh).await {
-                Ok(c) => McpCredentials::new(&c.licence_token, &c.strata_token, c.until)
-                    .and_then(|m| m.with_binding(&c.binding_token)),
-                Err(e) => Err(anyhow::anyhow!("{}: {e}", e.code())),
-            }
+            bindings.credentials(tenant, fresh).await.map(|c| {
+                (
+                    c.licence_token,
+                    c.strata_token,
+                    c.until,
+                    Some(c.binding_token),
+                )
+            })
         }
-    }))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
 
     #[test]
     fn the_internal_base_is_the_mcp_origin_unless_set() {

@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::audit;
-use crate::error::{ApiError, ApiPath, ApiQuery, ApiResult};
+use crate::error::{ApiError, ApiPath, ApiQuery, ApiResult, allowlist};
 use crate::ingest::{self, IngestJob, JobDelete};
 use crate::page::Paged;
 use crate::state::AppState;
@@ -65,18 +65,17 @@ async fn list(
     if let Some(st) = &q.status
         && !ingest::JOB_STATUSES.contains(&st.as_str())
     {
-        return Err(ApiError::BadRequest(
+        return Err(allowlist(
             "invalid_status",
-            format!("status must be one of {}.", ingest::JOB_STATUSES.join(", ")),
+            "status",
+            &ingest::JOB_STATUSES,
+            ".",
         ));
     }
     if let Some(sort) = &q.sort
         && !JOB_SORTS.contains(&sort.as_str())
     {
-        return Err(ApiError::BadRequest(
-            "invalid_sort",
-            format!("sort must be one of {}.", JOB_SORTS.join(", ")),
-        ));
+        return Err(allowlist("invalid_sort", "sort", &JOB_SORTS, "."));
     }
     if let Some(dir) = &q.dir
         && !["asc", "desc"].contains(&dir.as_str())
@@ -191,31 +190,6 @@ async fn guard_job(s: &AppState, ctx: &TenantCtx, id: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
-/// One audit row in the request's tenant (job GUC empty: ingest jobs are tenant-level).
-async fn audit_job(
-    s: &AppState,
-    ctx: &TenantCtx,
-    action: &str,
-    id: Uuid,
-    ok: bool,
-    details: serde_json::Value,
-) -> ApiResult<()> {
-    let mut tx = ctx.begin(&s.db).await?;
-    audit::record(
-        &mut tx,
-        &ctx.caller.actor,
-        ctx.caller.actor_type(),
-        action,
-        "ingest_job",
-        &id.to_string(),
-        ok,
-        details,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
-}
-
 async fn act(
     s: &AppState,
     ctx: &TenantCtx,
@@ -232,7 +206,16 @@ async fn act(
             json!({"error_code": code, "http_status": status.as_u16()})
         }
     };
-    audit_job(s, ctx, action, id, res.is_ok(), details).await?;
+    audit::record_tenant(
+        &s.db,
+        ctx,
+        action,
+        "ingest_job",
+        &id.to_string(),
+        res.is_ok(),
+        details,
+    )
+    .await?;
     Ok(Json(scrubbed(s, ctx, res?).await))
 }
 
@@ -278,7 +261,16 @@ async fn resubmit(
             json!({"error_code": code, "http_status": status.as_u16(), "resubmit": true})
         }
     };
-    audit_job(s, ctx, "retry", id, res.is_ok(), details).await?;
+    audit::record_tenant(
+        &s.db,
+        ctx,
+        "retry",
+        "ingest_job",
+        &id.to_string(),
+        res.is_ok(),
+        details,
+    )
+    .await?;
     Ok(Json(scrubbed(s, ctx, res?.1).await))
 }
 
@@ -391,7 +383,16 @@ async fn delete_job(
             json!({"error_code": code, "http_status": status.as_u16()})
         }
     };
-    audit_job(&s, &ctx, "delete", id, res.is_ok(), details).await?;
+    audit::record_tenant(
+        &s.db,
+        &ctx,
+        "delete",
+        "ingest_job",
+        &id.to_string(),
+        res.is_ok(),
+        details,
+    )
+    .await?;
     Ok(match res? {
         JobDelete::Done(d) => (StatusCode::OK, Json(json!(d))),
         JobDelete::Continuing => (

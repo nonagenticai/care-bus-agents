@@ -21,8 +21,8 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
-    page::{Page, Paged, ts_cursor},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad, invalid_body},
+    page::{Page, Paged, invalid_cursor, ts_cursor},
     routes::settings,
     state::AppState,
     tenancy::JobMember,
@@ -161,18 +161,6 @@ struct CitationView {
     created_at: DateTime<Utc>,
 }
 
-fn bad(msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest("invalid_body", msg.into())
-}
-
-fn bad_query(msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest("invalid_query", msg.into())
-}
-
-fn invalid_cursor() -> ApiError {
-    ApiError::BadRequest("invalid_cursor", "The before cursor is not valid.".into())
-}
-
 /// `{key: value}` for each given budget key, or the 400 naming the first one out of range.
 fn budget_json(b: Option<BudgetInput>) -> ApiResult<Value> {
     let Some(b) = b else {
@@ -187,7 +175,7 @@ fn budget_json(b: Option<BudgetInput>) -> ApiResult<Value> {
     ] {
         if let Some(v) = v {
             if !(lo..=hi).contains(&v) {
-                return Err(bad(format!("budget.{key} must be {lo} to {hi}.")));
+                return Err(invalid_body(format!("budget.{key} must be {lo} to {hi}.")));
             }
             m.insert(key.into(), json!(v));
         }
@@ -207,13 +195,16 @@ pub(crate) fn canonical_store(s: &str) -> Option<String> {
 fn store_ids(ids: Option<Vec<String>>) -> ApiResult<Vec<String>> {
     let ids = ids.unwrap_or_default();
     if ids.len() > STORES_MAX {
-        return Err(bad(format!("store_ids takes at most {STORES_MAX} stores.")));
+        return Err(invalid_body(format!(
+            "store_ids takes at most {STORES_MAX} stores."
+        )));
     }
     // no preallocation from the caller's store count: the check above caps it at STORES_MAX,
     // so grow from empty instead of sizing the vector to input.
     let mut out: Vec<String> = Vec::new();
     for s in &ids {
-        let c = canonical_store(s).ok_or_else(|| bad(format!("store_ids: {s} is not a uuid.")))?;
+        let c = canonical_store(s)
+            .ok_or_else(|| invalid_body(format!("store_ids: {s} is not a uuid.")))?;
         if !out.contains(&c) {
             out.push(c);
         }
@@ -358,12 +349,12 @@ async fn create(
     ApiJson(i): ApiJson<RunInput>,
 ) -> ApiResult<(StatusCode, Json<RunView>)> {
     if !PROFILES.contains(&i.profile.as_str()) {
-        return Err(bad("profile must be research or legal."));
+        return Err(invalid_body("profile must be research or legal."));
     }
     let question = i.question.trim();
     let n = question.chars().count();
     if n == 0 || n > QUESTION_MAX {
-        return Err(bad(format!(
+        return Err(invalid_body(format!(
             "question must be 1 to {QUESTION_MAX} characters."
         )));
     }
@@ -431,10 +422,10 @@ async fn list(
     if let Some(st) = &q.status
         && !STATUSES.contains(&st.as_str())
     {
-        return Err(bad_query(format!(
-            "status must be one of {}.",
-            STATUSES.join(", ")
-        )));
+        return Err(bad(
+            "invalid_query",
+            format!("status must be one of {}.", STATUSES.join(", ")),
+        ));
     }
     let page = Page::new(q.limit, q.before);
     let limit = page.limit();
@@ -485,7 +476,7 @@ async fn one(
     let full = match q.include.as_deref() {
         None | Some("") => false,
         Some("steps_full") => true,
-        Some(_) => return Err(bad_query("include must be steps_full.")),
+        Some(_) => return Err(bad("invalid_query", "include must be steps_full.")),
     };
     let mut tx = ctx.begin(&s.db).await?;
     let run = load(&mut tx, id).await?;

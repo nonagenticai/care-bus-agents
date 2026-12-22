@@ -1,7 +1,5 @@
-import { redirect } from '@sveltejs/kit';
-import { MATTERS_ENABLED } from '$lib/features';
-import { jobPath } from '$lib/scope';
+import { guardFeature, MATTERS_ENABLED } from '$lib/features';
 
 export const load = ({ params }: { params: { job: string } }) => {
-	if (!MATTERS_ENABLED) redirect(307, jobPath(params.job));
+	guardFeature(MATTERS_ENABLED, params.job);
 };

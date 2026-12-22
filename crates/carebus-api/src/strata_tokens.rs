@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::config::Config;
 use crate::error::{ApiError, ApiResult};
+use crate::lock;
 use crate::signup::config::ClientCredentials;
 use crate::signup::upstream::ServiceToken;
 use crate::upstream::Auth;
@@ -77,11 +78,7 @@ impl BundleTokenConfig {
     /// `None` while `CAREBUS_STRATA_BUNDLE_TOKENS` is not `true`. On, every part is required (startup fails naming
     /// the missing variables, never a value).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> anyhow::Result<Option<Self>> {
-        let trimmed = |k: &str| {
-            get(k)
-                .map(|v| v.trim().to_string())
-                .filter(|v| !v.is_empty())
-        };
+        let trimmed = crate::config::trimmed_lookup(get);
         if trimmed("CAREBUS_STRATA_BUNDLE_TOKENS").as_deref() != Some("true") {
             return Ok(None);
         }
@@ -420,10 +417,6 @@ impl StrataTokens {
             .and_then(|i| Uuid::parse_str(i.trim()).ok());
         Ok((minted.token, id, until))
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 /// licences' `detail.error` (or `detail` / `error` as a plain code), when it is a short machine code.

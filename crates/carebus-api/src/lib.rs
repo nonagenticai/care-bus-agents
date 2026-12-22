@@ -16,6 +16,7 @@ pub mod mcp_credentials;
 pub mod mcp_tasks;
 pub mod metering;
 pub mod netguard;
+mod oauth;
 pub mod page;
 pub mod provider_keyring;
 pub mod provider_secret;
@@ -27,6 +28,7 @@ pub mod research;
 pub mod routes;
 pub mod runs;
 pub mod secrets;
+mod serde_default;
 pub mod services;
 pub mod signup;
 pub mod sources;
@@ -42,6 +44,11 @@ pub mod walls;
 use axum::Router;
 use axum::http::{HeaderName, HeaderValue, Method};
 use tower_http::cors::CorsLayer;
+
+/// Locks `m`, recovering the inner guard when the mutex is poisoned.
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 pub fn router(state: state::AppState) -> Router {
     let cors = cors_layer(&state.cfg.cors_origins);

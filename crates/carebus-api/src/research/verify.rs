@@ -14,6 +14,7 @@ use super::prompts::{
     LEGAL_DISCLAIMER, LEGAL_REPORT_TITLE, RESEARCH_DISCLAIMER, RESEARCH_REPORT_TITLE,
     UNVERIFIED_HEADING,
 };
+use super::strata_result_ids;
 use super::tools::{Resolution, Resolver, eli_base};
 
 /// A normalised quote shorter than this cannot verify anything (a few characters occur in any text).
@@ -461,20 +462,6 @@ fn url_key(s: &str) -> &str {
     t.strip_suffix('/').unwrap_or(t)
 }
 
-/// The chunk and document ids of prepared `strata_search` results (the parse-free mirror of
-/// `tools::strata_result_ids`).
-fn strata_ids(results: &[Value]) -> Vec<String> {
-    let mut ids = vec![];
-    for r in results {
-        for k in ["chunk_id", "document_id"] {
-            if let Some(id) = r[k].as_str().filter(|id| !id.is_empty()) {
-                ids.push(id.to_string());
-            }
-        }
-    }
-    ids
-}
-
 /// The texts of prepared `strata_search` results whose chunk or document id is `id` (the parse-free mirror of
 /// `tools::strata_texts_for`).
 fn strata_texts<'a>(results: &'a [Value], id: &str) -> Vec<&'a str> {
@@ -522,7 +509,9 @@ pub fn locator_matches(
         SourceKind::Web => args["url"]
             .as_str()
             .is_some_and(|u| !url_key(u).is_empty() && url_key(u) == url_key(loc)),
-        SourceKind::Strata => strata_ids(&prepared.strata).iter().any(|id| id == loc),
+        SourceKind::Strata => strata_result_ids(&prepared.strata)
+            .iter()
+            .any(|id| id == loc),
         SourceKind::Literature => !literature_matching(&prepared.literature, loc).is_empty(),
         SourceKind::Stats | SourceKind::Other => false,
     }

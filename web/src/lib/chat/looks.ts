@@ -1,5 +1,6 @@
 import type { ChatEvent } from '$lib/api/types';
 import type { Pending, PendingStatus } from '$lib/console/outbox';
+import { safeStorage } from '$lib/storage';
 
 /** How the customer chat page is drawn. Presentation only: every look talks to the same conversation. */
 export type Look = 'teams' | 'slack' | 'whatsapp';
@@ -13,17 +14,10 @@ export const LOOK_KEY = 'carebus.chat.look';
 export const DEFAULT_LOOK: Look = 'teams';
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>;
-const local = (): Store | null => {
-	try {
-		return typeof localStorage === 'undefined' ? null : localStorage;
-	} catch {
-		return null;
-	}
-};
 const isLook = (v: unknown): v is Look => LOOKS.some(([id]) => id === v);
 
 /** The viewer's look, kept per browser; the default when storage is blocked, empty or holds junk. */
-export function loadLook(s: Store | null = local()): Look {
+export function loadLook(s: Store | null = safeStorage('local')): Look {
 	try {
 		const v = s?.getItem(LOOK_KEY);
 		return isLook(v) ? v : DEFAULT_LOOK;
@@ -31,7 +25,7 @@ export function loadLook(s: Store | null = local()): Look {
 		return DEFAULT_LOOK;
 	}
 }
-export function saveLook(look: Look, s: Store | null = local()) {
+export function saveLook(look: Look, s: Store | null = safeStorage('local')) {
 	try {
 		s?.setItem(LOOK_KEY, look);
 	} catch {

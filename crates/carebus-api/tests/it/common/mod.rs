@@ -6,6 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use carebus::test_support::demo_start_data;
 use carebus_api::{config::Config, state::AppState};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -603,29 +604,6 @@ pub async fn env_demo_rules(test: &str) -> TestEnv {
 /// `env_demo_with` with the keyword-rules qualifier fixed (for chat-turn tests).
 pub async fn env_demo_with_rules(test: &str, tweak: impl FnOnce(&mut Config)) -> TestEnv {
     with_rules_qualifier(env_demo_with(test, tweak).await)
-}
-
-/// The test double's records in the shape a tenant backend serves. Test-only: production gets them
-/// from the tenant's own backend database.
-fn demo_start_data() -> carebus::interaction::StartData {
-    use serde_json::Value;
-    let orders: Vec<Value> = carebus::tools::orders()
-        .into_iter()
-        .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
-        .collect();
-    let ids: Vec<&str> = orders
-        .iter()
-        .filter_map(|o| o["order_id"].as_str())
-        .collect();
-    let payments = carebus::tools::payments()
-        .into_iter()
-        .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
-        .collect();
-    carebus::interaction::StartData {
-        customer: carebus::tools::customer(),
-        orders,
-        payments,
-    }
 }
 
 /// A demo-backends stand-in serving the test double's records at the real start-data path.

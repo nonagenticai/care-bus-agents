@@ -138,7 +138,7 @@
 <Drawer bind:open title={sel?.name ?? ''} wide>
 	{#if sel}
 		<p dir="auto">{sel.description ?? t('jobs.tools.no_description')}</p>
-		{@const fields = schemaFields(sel.input_schema)}
+		{const fields = $derived(schemaFields(sel.input_schema))}
 		<h3>{t('jobs.tools.inputs')}</h3>
 		{#if fields.length}
 			<div class="tbl-wrap">

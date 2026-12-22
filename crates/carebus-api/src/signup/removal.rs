@@ -42,13 +42,14 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::error::{ApiError, ApiResult};
-use crate::signup::Signup;
 use crate::signup::licences::registry_name;
+use crate::signup::outcome::{Outcome, upstream};
 use crate::signup::provisioning::{
     MAX_ATTEMPTS, REJECTED_PREFIX, STAMP_ATTR, TICK_ACTOR, backoff_secs, founded_tenant, identity,
 };
 use crate::signup::store::{self, Approval, COLUMNS};
 use crate::signup::upstream::UpstreamError;
+use crate::signup::{Signup, load_signup, signup_not_found};
 use crate::state::AppState;
 use crate::tenancy::begin_scoped;
 
@@ -78,34 +79,6 @@ pub const TICK: Actor<'static> = Actor {
 /// The workspace slug a removal is confirmed with: its licences registry name (name as a slug + the id's last 8 hex).
 pub fn tenant_slug(name: &str, tenant: Uuid) -> String {
     registry_name(name, tenant)
-}
-
-enum Outcome {
-    Ok(Value),
-    /// Nothing to do, and that is not a failure.
-    Skip(&'static str, String, Value),
-    Retry(&'static str, String),
-    Fail(&'static str, String),
-    /// A guard refused: nothing was touched by this step; an operator looks before Retry.
-    Block(&'static str, String),
-}
-
-fn upstream(code: &'static str, e: &UpstreamError) -> Outcome {
-    let msg: String = e.message.chars().take(400).collect();
-    match e.status {
-        None => Outcome::Retry(code, msg),
-        Some(s) if s >= 500 || s == 408 || s == 429 => Outcome::Retry(code, msg),
-        Some(_) => Outcome::Fail(code, msg),
-    }
-}
-
-fn not_found(id: &str) -> ApiError {
-    ApiError::Detailed(
-        axum::http::StatusCode::NOT_FOUND,
-        "signup_not_found",
-        format!("no signup {id:?}"),
-        json!({}),
-    )
 }
 
 /// The workspace's current name, read inside its own context; `None` when the row is gone.
@@ -140,17 +113,13 @@ pub async fn start(
     confirm: &str,
     actor: Actor<'_>,
 ) -> ApiResult<()> {
-    let mut tx = st.db.begin().await?;
-    let a = store::get(&mut tx, id)
-        .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
-    tx.commit().await?;
+    let a = load_signup(st, id).await?;
     let tenant = admissible(&a)?;
     // Everything again under the row lock, in the workspace's context (the audit row is its data).
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
     let a = store::lock(&mut tx, id)
         .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
+        .ok_or_else(|| signup_not_found(&id.to_string()))?;
     if admissible(&a)? != tenant {
         return Err(ApiError::Conflict(
             "signup_not_approved",
@@ -205,16 +174,7 @@ pub async fn start(
     .bind(actor.id)
     .execute(&mut *tx)
     .await?;
-    for (i, step) in STEPS.iter().enumerate() {
-        sqlx::query(
-            "INSERT INTO signup_removal_steps (signup_id, step, ord) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-        )
-        .bind(id)
-        .bind(*step)
-        .bind(i16::try_from(i + 1).unwrap_or(i16::MAX))
-        .execute(&mut *tx)
-        .await?;
-    }
+    store::seed_steps(&mut tx, store::StepJournal::Removal, id, &STEPS).await?;
     audit::record(
         &mut tx,
         actor.id,
@@ -260,16 +220,12 @@ fn admissible(a: &Approval) -> ApiResult<Uuid> {
 /// The super_admin Retry of a removal that is `pending`, `blocked` or `failed`: its failed and blocked steps go back
 /// to `pending` and the run starts now. 409 `signup_not_removed` | `removal_done` | `removal_in_progress`.
 pub async fn retry(st: &AppState, sg: &Signup, id: Uuid, actor: Actor<'_>) -> ApiResult<()> {
-    let mut tx = st.db.begin().await?;
-    let a = store::get(&mut tx, id)
-        .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
-    tx.commit().await?;
+    let a = load_signup(st, id).await?;
     let tenant = retryable(&a)?;
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
     let a = store::lock(&mut tx, id)
         .await?
-        .ok_or_else(|| not_found(&id.to_string()))?;
+        .ok_or_else(|| signup_not_found(&id.to_string()))?;
     retryable(&a)?;
     let leased: bool = sqlx::query_scalar(
         "SELECT removal_lease_until IS NOT NULL AND removal_lease_until > now() FROM signup_approvals WHERE id = $1",
@@ -972,20 +928,5 @@ mod tests {
     fn the_slug_is_the_licences_registry_name() {
         let id = Uuid::parse_str("03533460-c986-4000-8000-0000deadbeef").unwrap();
         assert_eq!(tenant_slug("Globex Clinics", id), "globex-clinics-deadbeef");
-    }
-
-    #[test]
-    fn upstream_failures_classify_by_status() {
-        let retry = |s: Option<u16>| {
-            matches!(
-                upstream("x", &UpstreamError::new(s, "m")),
-                Outcome::Retry(..)
-            )
-        };
-        assert!(retry(None));
-        assert!(retry(Some(502)));
-        assert!(retry(Some(429)));
-        assert!(!retry(Some(403)));
-        assert!(!retry(Some(409)));
     }
 }

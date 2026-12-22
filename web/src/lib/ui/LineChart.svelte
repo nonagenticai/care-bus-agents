@@ -70,7 +70,7 @@
 				<path class="area" d={p.area} /><path class="line" d={p.line} />
 			</g>{/each}
 		{#each labels as l, i}
-			{@const h = hover(i)}
+			{const h = $derived(hover(i))}
 			<rect class="hover" x={h.x} y={T} width={h.w} height={ih} fill="transparent">
 				<title>{l}: {series.map((s) => `${s.label} ${fmt.n(s.values[i] ?? 0)}`).join(' · ')}</title>
 			</rect>

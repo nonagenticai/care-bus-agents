@@ -4,7 +4,7 @@
 // rather than drawn to nowhere.
 import type { Edge, Node } from '@xyflow/svelte';
 import type { Cardinality, ContextSpace, OntologyEntity, OntologyRelation, Scope } from '$lib/api/types';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { english, type Translate } from '$lib/i18n/messages';
 import { t } from '$lib/i18n/locale.svelte';
 import {
 	HANDLE_OUT,
@@ -20,13 +20,11 @@ import {
 	type Via,
 } from './geometry';
 
+export type { Translate };
+
 export const COLUMN_X: Record<Scope, number> = { generic: 40, industry: 400, industry_dept: 760 };
 export const Y_TOP = 24;
 export const Y_STEP = 190;
-
-/** A translator: `t` from the locale, or the English catalog for tests and non-UI callers. */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
 
 /** Read at render, so the live locale applies (the graph node renders this directly). */
 export const SCOPE_LABEL: Record<Scope, string> = {

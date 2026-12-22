@@ -11,16 +11,13 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::crypto::{self, Sealed, SourceKey};
+pub use crate::error::bad;
 use crate::error::{ApiError, ApiResult};
 use crate::netguard;
 use crate::secrets;
 use crate::state::AppState;
 use crate::strata;
 use crate::tenancy::JobCtx;
-
-pub fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
-}
 
 /// One `source` audit row as the request's caller, in its own transaction scoped to the job.
 pub async fn audit_source(
@@ -31,20 +28,7 @@ pub async fn audit_source(
     ok: bool,
     details: Value,
 ) -> ApiResult<()> {
-    let mut tx = ctx.begin(&s.db).await?;
-    audit::record(
-        &mut tx,
-        &ctx.t.caller.actor,
-        ctx.t.caller.actor_type(),
-        action,
-        "source",
-        resource_id,
-        ok,
-        details,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(())
+    audit::record_job(&s.db, ctx, action, "source", resource_id, ok, details).await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,9 +102,6 @@ pub enum SealedChange {
 fn empty_object() -> Value {
     Value::Object(Default::default())
 }
-fn yes() -> bool {
-    true
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -135,7 +116,7 @@ pub struct SourceInput {
     pub target_store_id: Uuid,
     #[serde(default)]
     pub schedule: Option<String>,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::serde_default::yes")]
     pub enabled: bool,
 }
 

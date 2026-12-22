@@ -295,8 +295,8 @@
 				</thead>
 				<tbody>
 					{#each rows as p (p.name + '@' + p.version)}
-						{@const sum = stepSummary(p)}
-						{@const ok = successView(p.success_rate)}
+						{const sum = $derived(stepSummary(p))}
+						{const ok = $derived(successView(p.success_rate))}
 						<tr tabindex="0" onclick={() => show(p)} onkeydown={(e) => e.key === 'Enter' && show(p)}>
 							<td data-label={t('procedures.col.procedure')}>
 								<span class="cell-title mono" dir="auto">{p.name}</span><span class="cell-sub">
@@ -465,7 +465,7 @@
 				<div class="pr-states">
 					{#each LIFECYCLE as s, i}
 						{#if i}<span class="muted" aria-hidden="true">→</span>{/if}
-						<span class="pr-state" class:on={s === sel.version_status}>{s}</span>
+						<span class={['pr-state', { on: s === sel.version_status }]}>{s}</span>
 					{/each}
 					{#if sel.version_status === 'DISCARDED'}
 						<span class="pr-state on">DISCARDED</span>
@@ -475,7 +475,7 @@
 				{#if sel.history.length}
 					<ol class="pr-hist">
 						{#each sel.history as h, i (i)}
-							<li class:pr-hist-bad={!h.ok}>
+							<li class={{ 'pr-hist-bad': !h.ok }}>
 								<span class="mono pr-hist-at">{h.at.replace('T', ' ').slice(0, 16)}</span>
 								<span dir="auto">{historyText(h, t)}</span>
 								<span class="muted" dir="auto">{t('procedures.history.by', { actor: h.actor })}</span>
@@ -509,7 +509,7 @@
 								{#each history as h (h.version)}
 									<tr
 										tabindex="0"
-										class:pr-cur={h.version === sel.version}
+										class={{ 'pr-cur': h.version === sel.version }}
 										onclick={() => show(h, true)}
 										onkeydown={(e) => e.key === 'Enter' && show(h, true)}
 									>
@@ -578,8 +578,7 @@
 							</button>
 						{:else}
 							<button
-								class="btn"
-								class:danger={to === 'DISCARDED'}
+								class={['btn', { danger: to === 'DISCARDED' }]}
 								type="button"
 								disabled={!canWrite || moving}
 								title={canWrite ? '' : t('procedures.needs_admin')}

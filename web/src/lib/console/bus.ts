@@ -1,6 +1,7 @@
 import type { AgentView, BusEvent, Entry } from '$lib/api/types';
 import type { StringKey } from '$lib/i18n/messages';
 import { t } from '$lib/i18n/locale.svelte';
+import { asObject } from '$lib/json';
 import { busKey } from './console.svelte';
 
 /**
@@ -63,8 +64,7 @@ export function producerOf(from: string): string {
 	return from;
 }
 
-const obj = (v: unknown): Record<string, unknown> =>
-	v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+const obj = (v: unknown): Record<string, unknown> => asObject(v) ?? {};
 const str = (v: unknown) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
 
 /** One-line summary of the payload, built from the fields carebus actually publishes (domain.rs). */

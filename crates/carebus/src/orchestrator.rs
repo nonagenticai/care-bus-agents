@@ -312,9 +312,7 @@ impl<A: ProcedureSource> Orchestrator<A> {
             .begin_phase(&req.case_id, idx, phase.steps.len())
             .await?;
         let mut ctx = results.clone();
-        let mut request = serde_json::to_value(&req.slots)?;
-        request["customer_id"] = Value::String(req.customer_id.clone());
-        ctx.insert("request".into(), request);
+        req.insert_request_context(&mut ctx)?;
         for step in &phase.steps {
             if !results.contains_key(&step.as_name) {
                 self.dispatch(

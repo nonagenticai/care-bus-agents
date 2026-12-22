@@ -246,7 +246,7 @@
 		{#if settingProps.length > 0}
 			<div class="svc-settings">
 				{#each settingProps as prop (prop)}
-					{@const schema = def.settings[prop]!}
+					{const schema = $derived(def.settings[prop]!)}
 					<label class="svc-setting">
 						<span class="muted">{prop}</span>
 						<input

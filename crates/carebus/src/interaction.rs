@@ -407,12 +407,7 @@ fn unwrap_nested_slots(slots: &mut Slots) {
         return;
     };
     for (name, value) in map {
-        match value {
-            Value::String(s) => slots.set(name, s),
-            Value::Number(n) => slots.set(name, n.to_string()),
-            Value::Bool(b) => slots.set(name, b.to_string()),
-            _ => {}
-        }
+        slots.set_json_scalar(name, value);
     }
     slots.set("fields", "");
     slots.set("title", "");
@@ -428,8 +423,8 @@ fn language_code(text: &str) -> Option<&'static str> {
             crate::language::LANGUAGES
                 .iter()
                 .copied()
-                .find(|(code, name)| *code == word.as_str() || name.to_ascii_lowercase() == word)
-                .map(|(code, _)| code)
+                .find(|(code, name, _)| *code == word.as_str() || name.to_ascii_lowercase() == word)
+                .map(|(code, _, _)| code)
         })
 }
 
@@ -661,7 +656,7 @@ impl RigQualifier {
     /// three required, no default endpoint or model) and `SERVICE_ACTOR_ID` (optional; malformed is an error).
     /// API tenants never use this: carebus-api resolves the tenant's `llm_small` row through the contract adapter.
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// [`Self::from_env`] over any lookup, so tests never touch the process environment. An unset or blank
@@ -1657,28 +1652,6 @@ mod tests {
         }
     }
 
-    /// The test double's records in the shape a tenant backend serves. Test-only: the production
-    /// qualifier gets whatever the tenant's database returns.
-    fn demo_start_data() -> StartData {
-        let orders: Vec<Value> = crate::tools::orders()
-            .into_iter()
-            .filter(|o| o["placed"].as_str().is_some_and(|p| p >= "2026-07-17"))
-            .collect();
-        let ids: Vec<&str> = orders
-            .iter()
-            .filter_map(|o| o["order_id"].as_str())
-            .collect();
-        let payments = crate::tools::payments()
-            .into_iter()
-            .filter(|p| p["order_id"].as_str().is_some_and(|id| ids.contains(&id)))
-            .collect();
-        StartData {
-            customer: crate::tools::customer(),
-            orders,
-            payments,
-        }
-    }
-
     #[test]
     fn rig_qualifier_requires_explicit_endpoint_and_model_without_defaults() {
         let check = |token: Option<&str>, base: Option<&str>, model: Option<&str>| {
@@ -2232,7 +2205,7 @@ mod tests {
 
     #[tokio::test]
     async fn rules_infer_order_from_start_data_and_skip_old_orders() {
-        let start = demo_start_data();
+        let start = crate::test_support::demo_start_data();
         assert_eq!(
             start.orders.len(),
             2,
@@ -2337,7 +2310,7 @@ mod tests {
 
     #[tokio::test]
     async fn rules_recognise_a_request_type_the_job_added_and_fill_its_fields_per_question() {
-        let start = demo_start_data();
+        let start = crate::test_support::demo_start_data();
         let cat = with_gift_cards();
         let q = RuleQualifier;
         // "card" alone is a payment keyword; naming the job's request type wins

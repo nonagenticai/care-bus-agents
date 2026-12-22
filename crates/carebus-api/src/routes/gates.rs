@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::{Caller, CallerKind};
-use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad};
 use crate::gates::{
     self, EvalInput, Evaluation, MAX_STATE_CHARS, POINTS, Question, RequestParts, request_text,
 };
@@ -69,7 +69,7 @@ pub struct QuestionInput {
     fail: String,
     #[serde(default)]
     tools: Option<Vec<String>>,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::serde_default::yes")]
     enabled: bool,
     #[serde(default)]
     ordinal: i32,
@@ -79,10 +79,6 @@ pub struct QuestionInput {
     /// A regex (Rust `regex` syntax, at most [`MAX_PRECHECK_CHARS`]) that must match before laya is asked.
     #[serde(default)]
     precheck: Option<String>,
-}
-
-fn yes() -> bool {
-    true
 }
 
 fn request_input() -> String {
@@ -160,10 +156,6 @@ pub struct VerdictView {
 #[derive(Serialize)]
 pub struct VerdictList {
     pub items: Vec<VerdictView>,
-}
-
-fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
 }
 
 fn valid_key(k: &str) -> bool {

@@ -61,15 +61,40 @@ pub async fn mint(tokens: &StrataTokens, tenant: Uuid, fresh: bool) -> ApiResult
     })
 }
 
-/// carebus-api's own per-tenant MCP credentials (`GET /api/jobs/{job}/tools`, the overview probe), minted in-process.
-pub fn credentials(tokens: Arc<StrataTokens>) -> TenantCredentials {
+/// Wraps a per-tenant async fetch as a [`TenantCredentials`] source: the fetched
+/// `(licence_token, strata_token, until, binding_token)` become [`McpCredentials`] (with the binding when
+/// present); a fetch error carries its API error code prefix.
+pub(crate) fn tenant_credentials_from<F, Fut>(fetch: F) -> TenantCredentials
+where
+    F: Fn(Uuid, bool) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = ApiResult<(String, String, Instant, Option<String>)>> + Send + 'static,
+{
     TenantCredentials::new(FnSource(move |tenant: Uuid, fresh: bool| {
-        let tokens = tokens.clone();
+        let fut = fetch(tenant, fresh);
         async move {
-            match mint(&tokens, tenant, fresh).await {
-                Ok(m) => McpCredentials::new(&m.licence_token, &m.strata_token, m.until),
+            match fut.await {
+                Ok((licence_token, strata_token, until, binding_token)) => {
+                    McpCredentials::new(&licence_token, &strata_token, until).and_then(|m| {
+                        match &binding_token {
+                            Some(b) => m.with_binding(b),
+                            None => Ok(m),
+                        }
+                    })
+                }
                 Err(e) => Err(anyhow::anyhow!("{}: {e}", e.code())),
             }
         }
     }))
+}
+
+/// carebus-api's own per-tenant MCP credentials (`GET /api/jobs/{job}/tools`, the overview probe), minted in-process.
+pub fn credentials(tokens: Arc<StrataTokens>) -> TenantCredentials {
+    tenant_credentials_from(move |tenant: Uuid, fresh: bool| {
+        let tokens = tokens.clone();
+        async move {
+            mint(&tokens, tenant, fresh)
+                .await
+                .map(|m| (m.licence_token, m.strata_token, m.until, None))
+        }
+    })
 }

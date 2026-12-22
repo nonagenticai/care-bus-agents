@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::Paged;
 use crate::routes::knowledge::audit_write;
+use crate::signup::upstream::encode;
 use crate::state::AppState;
 use crate::strata::{self, NAME};
 use crate::tenancy::{Member, TenantAdmin, TenantCtx};
@@ -466,19 +467,6 @@ struct RunsQuery {
     before: Option<String>,
 }
 
-/// Percent-encode everything but RFC 3986 unreserved characters (the cursor is opaque to us).
-fn encode_component(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    for b in v.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 async fn list_runs(
     Member(ctx): Member,
     State(s): State<AppState>,
@@ -491,7 +479,7 @@ async fn list_runs(
     let mut path = format!("/api/eval/runs?limit={limit}");
     if let Some(c) = q.before.as_deref().filter(|c| !c.is_empty()) {
         path.push_str("&cursor=");
-        path.push_str(&encode_component(c));
+        path.push_str(&encode(c));
     }
     let v = eval_call(&s, &ctx, Method::GET, &path, Payload::Empty, "eval runs").await?;
     let mut p = page(v)?;

@@ -5,14 +5,14 @@
 use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, invalid_body},
     page::Paged,
     refine::{self, Layer, LayerQ, ObjectKind, RowKind},
+    routes::load_effective_committed,
     secrets,
     state::AppState,
     tenancy::{JobAdmin, JobMember},
@@ -74,21 +74,6 @@ async fn list(
     Ok(Json(Paged { items, next: None }))
 }
 
-async fn load(conn: &mut PgConnection, key: &str) -> ApiResult<Value> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "{} WHERE s.key = $1",
-        select(Layer::Effective)
-    )))
-    .bind(key)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| ApiError::NotFound(format!("knowledge store {key}")))
-}
-
-fn bad(msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest("invalid_body", msg.into())
-}
-
 /// `^[a-z][a-z0-9-]{0,62}$` (a store key, a parent key, a context-space area).
 fn valid_slug(s: &str) -> bool {
     let mut c = s.chars();
@@ -101,20 +86,20 @@ fn check(i: &StoreInput, key: &str) -> ApiResult<()> {
     if let Some(l) = &i.label
         && (l.trim().is_empty() || l.chars().count() > 120)
     {
-        return Err(bad("label must be 1 to 120 characters."));
+        return Err(invalid_body("label must be 1 to 120 characters."));
     }
     if let Some(k) = &i.kind
         && !["group", "leaf"].contains(&k.as_str())
     {
-        return Err(bad("kind must be group or leaf."));
+        return Err(invalid_body("kind must be group or leaf."));
     }
     if let Some(p) = &i.parent
         && (!valid_slug(p) || p == key)
     {
-        return Err(bad("parent must be another store's key."));
+        return Err(invalid_body("parent must be another store's key."));
     }
     if i.areas.iter().flatten().any(|a| !valid_slug(a)) {
-        return Err(bad("each area must match ^[a-z][a-z0-9-]{0,62}$."));
+        return Err(invalid_body("each area must match ^[a-z][a-z0-9-]{0,62}$."));
     }
     Ok(())
 }
@@ -145,14 +130,16 @@ async fn put_store(
         .fetch_one(&mut *tx)
         .await?;
         if !group {
-            return Err(bad(format!("parent {p} is not a group store of this job.")));
+            return Err(invalid_body(format!(
+                "parent {p} is not a group store of this job."
+            )));
         }
     }
     let base_hash = refine::base_hash_of(&mut tx, ObjectKind::KnowledgeStore, &nk).await?;
     let tenant = refine::tenant_row(&mut tx, ObjectKind::KnowledgeStore, &nk).await?;
     let (status, refinement) = if base_hash.is_none() && tenant.is_none() {
         let (Some(label), Some(kind), Some(areas)) = (&i.label, &i.kind, &i.areas) else {
-            return Err(bad("a new store needs label, kind and areas."));
+            return Err(invalid_body("a new store needs label, kind and areas."));
         };
         sqlx::query(
             "INSERT INTO knowledge_stores (key, label, parent_key, kind, areas, description, strata_store_id, chat_excluded, updated_by)
@@ -178,7 +165,7 @@ async fn put_store(
                 || i.description.is_some()
                 || i.chat_excluded.is_some())
         {
-            return Err(bad(
+            return Err(invalid_body(
                 "kind, parent, areas, description and chat_excluded of a base store come with the release; only label and strata_store_id can be refined.",
             ));
         }
@@ -234,7 +221,7 @@ async fn put_store(
         json!({"refinement": refinement.as_str(), "bound": i.strata_store_id.is_some()}),
     )
     .await?;
-    let row = load(&mut tx, &key).await?;
-    tx.commit().await?;
+    let sql = format!("{} WHERE s.key = $1", select(Layer::Effective));
+    let row = load_effective_committed(tx, sql, &key, "knowledge store").await?;
     Ok((status, Json(row)))
 }

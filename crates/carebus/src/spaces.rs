@@ -185,10 +185,7 @@ pub struct HttpSpaces {
 impl HttpSpaces {
     pub fn new(base_url: String, token: Option<String>) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .expect("reqwest client"),
+            http: crate::api::build_api_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
             token,
             scope: None,
@@ -196,13 +193,12 @@ impl HttpSpaces {
     }
 
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// `CAREBUS_API_URL` (required) and `CAREBUS_API_TOKEN` (empty means none), as `HttpProcedures::from_vars`.
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        let url = crate::required_var("CAREBUS_API_URL", get("CAREBUS_API_URL"))?;
-        let token = get("CAREBUS_API_TOKEN").filter(|t| !t.is_empty());
+        let (url, token) = crate::api::from_vars(get)?;
         Ok(Self::new(url, token))
     }
 
@@ -234,15 +230,7 @@ impl SpaceSource for HttpSpaces {
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
         }
-        let page: Paged<ContextSpace> = req
-            .send()
-            .await
-            .context("carebus-api unreachable")?
-            .error_for_status()
-            .context("carebus-api refused the context-space lookup")?
-            .json()
-            .await
-            .context("context-space list is not the expected shape")?;
+        let page: Paged<ContextSpace> = crate::api::send_json(req, "context-space").await?;
         Ok(SpaceCatalog::new(page.items))
     }
 }

@@ -5,14 +5,10 @@ import type {
 	ProcedureSummary,
 	VersionStatus,
 } from '$lib/api/types';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { english, type StringKey, type Translate } from '$lib/i18n/messages';
+import { asObject } from '$lib/json';
 
-/**
- * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
- * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
- */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 // `plan` is typed `unknown` in the API types (orchestrator plan JSON); read it defensively.
 export interface PlanStep {
@@ -26,25 +22,23 @@ export interface PlanPhase {
 	steps: PlanStep[];
 }
 
-const obj = (v: unknown): Record<string, unknown> | null =>
-	v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : null);
 
 export function planPhases(plan: unknown): PlanPhase[] {
-	const phases = obj(plan)?.phases;
+	const phases = asObject(plan)?.phases;
 	if (!Array.isArray(phases)) return [];
 	return phases.map((ph) => {
-		const p = obj(ph);
+		const p = asObject(ph);
 		const steps = Array.isArray(p?.steps) ? p.steps : [];
 		return {
 			gate: str(p?.gate),
 			steps: steps.map((s) => {
-				const o = obj(s);
+				const o = asObject(s);
 				return {
 					as: str(o?.as),
 					action: str(o?.action),
 					worker: str(o?.worker),
-					args: obj(o?.args) ?? {},
+					args: asObject(o?.args) ?? {},
 				};
 			}),
 		};

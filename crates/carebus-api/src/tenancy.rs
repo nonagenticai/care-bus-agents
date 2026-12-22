@@ -9,7 +9,7 @@
 use axum::extract::{FromRequestParts, RawPathParams};
 use axum::http::request::Parts;
 use serde_json::json;
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 use crate::audit;
@@ -264,12 +264,8 @@ async fn job_ctx(parts: &mut Parts, st: &AppState, t: TenantCtx) -> ApiResult<Jo
             ApiError::Internal(anyhow::anyhow!("job guard on a route without {{job}}"))
         })?;
     let mut tx = t.begin(&st.db).await?;
-    let job_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
-        .bind(&key)
-        .fetch_optional(&mut *tx)
-        .await?;
+    let job_id = job_id_by_key(&mut tx, &key).await?;
     drop(tx);
-    let job_id = job_id.ok_or_else(|| ApiError::NotFound("job".into()))?;
     let j = JobCtx {
         t,
         job_id,
@@ -277,6 +273,40 @@ async fn job_ctx(parts: &mut Parts, st: &AppState, t: TenantCtx) -> ApiResult<Jo
     };
     parts.extensions.insert(j.clone());
     Ok(j)
+}
+
+/// Resolves a job key to its id inside the caller's tenant-scoped transaction (RLS); 404 `job` when the
+/// tenant has no such job.
+pub(crate) async fn job_id_by_key(conn: &mut PgConnection, key: &str) -> ApiResult<Uuid> {
+    match sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await?
+    {
+        Some(id) => Ok(id),
+        None => Err(ApiError::NotFound("job".into())),
+    }
+}
+
+/// Lock the job row: `FOR SHARE` for refinements (a refinement never records a `base_hash` from a base a release
+/// apply, which locks `FOR UPDATE`, is swapping), `FOR UPDATE` for writes that update the job row; 404 when absent.
+pub(crate) async fn lock_job(
+    conn: &mut PgConnection,
+    job_id: Uuid,
+    for_update: bool,
+) -> ApiResult<()> {
+    let sql = if for_update {
+        "SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE"
+    } else {
+        "SELECT 1 FROM jobs WHERE id = $1 FOR SHARE"
+    };
+    let found: Option<i32> = sqlx::query_scalar(sql)
+        .bind(job_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| ApiError::NotFound("job".into()))
 }
 
 impl FromRequestParts<AppState> for JobCtx {

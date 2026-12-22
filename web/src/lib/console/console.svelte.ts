@@ -164,17 +164,3 @@ export class ConsoleStore {
 		this.pendingAfter = null;
 	}
 }
-
-/** Generation counter: capture `now()` before an await, then `stale(g)` after it says the work was superseded. */
-export class Epoch {
-	private n = 0;
-	now(): number {
-		return this.n;
-	}
-	bump(): number {
-		return ++this.n;
-	}
-	stale(g: number): boolean {
-		return g !== this.n;
-	}
-}

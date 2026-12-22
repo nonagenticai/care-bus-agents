@@ -18,9 +18,9 @@ use sqlx::{PgPool, Postgres, Transaction};
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::state::AppState;
-use crate::tenancy::begin_scoped;
+use crate::tenancy::{begin_scoped, job_id_by_key};
 
 pub const GROUP: &str = "carebus-api-recorder";
 const BACKOFF_START: Duration = Duration::from_secs(1);
@@ -41,12 +41,8 @@ impl ScopeIds {
     /// Looks the job up inside the tenant (RLS); 404 `job` when the tenant has no such job.
     pub async fn resolve(st: &AppState, bus: Bus, scope: &Scope) -> ApiResult<ScopeIds> {
         let mut tx = begin_scoped(&st.db, scope.tenant, None).await?;
-        let job_id: Option<Uuid> = sqlx::query_scalar("SELECT id FROM jobs WHERE key = $1")
-            .bind(&scope.job)
-            .fetch_optional(&mut *tx)
-            .await?;
+        let job_id = job_id_by_key(&mut tx, &scope.job).await?;
         drop(tx);
-        let job_id = job_id.ok_or_else(|| ApiError::NotFound("job".into()))?;
         Ok(ScopeIds {
             tenant: scope.tenant,
             job_id,

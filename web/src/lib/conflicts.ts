@@ -1,9 +1,6 @@
 import type { RefinementOp, ReleaseConflict } from './api/types';
 import { keyTextOf, type SideObject, type Translate, KEY_COLUMNS } from './refinements';
-import { tIn, type StringKey } from '$lib/i18n/messages';
-
-/** The English catalog, for callers that do not pass the locale's translator. */
-const english: Translate = (key, vars) => tIn('en', key, vars);
+import { english, type StringKey } from '$lib/i18n/messages';
 
 /** What a release conflict means for the tenant (release/conflicts.rs kinds). */
 export function conflictText(c: Pick<ReleaseConflict, 'kind'>, tr: Translate = english): string {

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, invalid_body},
     page::Paged,
     refine::{self, Layer, LayerQ, ObjectKind, RowKind},
     secrets,
@@ -284,10 +284,6 @@ const SPACE_REFINABLE: [&str; 3] = ["label", "required", "entities"];
 const SPACE_LABEL_MAX: usize = 120;
 const SPACE_LIST_MAX: usize = 64;
 
-fn bad_space(msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest("invalid_body", msg.into())
-}
-
 /// `^[a-z0-9-]+(:[a-z0-9-]+){1,3}$` (the bundle's context-space key).
 fn space_key_ok(k: &str) -> bool {
     let parts: Vec<&str> = k.split(':').collect();
@@ -316,13 +312,13 @@ fn has_duplicate(v: &[String]) -> Option<&str> {
 
 fn check_space(i: &SpaceInput) -> ApiResult<()> {
     if i.key.is_some() || i.area.is_some() || i.request_type.is_some() || i.procedure.is_some() {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "key, area, request_type and procedure of a context space come with the release; only {} can be refined.",
             SPACE_REFINABLE.join(", ")
         )));
     }
     if i.label.is_none() && i.required.is_none() && i.entities.is_none() {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "give at least one of {}.",
             SPACE_REFINABLE.join(", ")
         )));
@@ -330,28 +326,28 @@ fn check_space(i: &SpaceInput) -> ApiResult<()> {
     if let Some(l) = &i.label
         && (l.trim().is_empty() || l.chars().count() > SPACE_LABEL_MAX)
     {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "label must be 1 to {SPACE_LABEL_MAX} characters."
         )));
     }
     if let Some(r) = &i.required {
         if r.len() > SPACE_LIST_MAX || r.iter().any(|f| !slot_ok(f)) {
-            return Err(bad_space(format!(
+            return Err(invalid_body(format!(
                 "required lists up to {SPACE_LIST_MAX} fields, each matching ^[a-z][a-z0-9_]{{0,63}}$."
             )));
         }
         if let Some(d) = has_duplicate(r) {
-            return Err(bad_space(format!("required lists {d} twice.")));
+            return Err(invalid_body(format!("required lists {d} twice.")));
         }
     }
     if let Some(e) = &i.entities {
         if e.len() > SPACE_LIST_MAX {
-            return Err(bad_space(format!(
+            return Err(invalid_body(format!(
                 "entities lists up to {SPACE_LIST_MAX} entities."
             )));
         }
         if let Some(d) = has_duplicate(e) {
-            return Err(bad_space(format!("entities lists {d} twice.")));
+            return Err(invalid_body(format!("entities lists {d} twice.")));
         }
     }
     Ok(())
@@ -429,38 +425,40 @@ fn check_new_space(i: &SpaceCreateInput) -> ApiResult<()> {
         ));
     }
     if !carebus::domain::AREAS.contains(&i.area.as_str()) {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "area must be one of {}.",
             carebus::domain::AREAS.join(", ")
         )));
     }
     let label = i.label.trim();
     if label.is_empty() || label.chars().count() > SPACE_LABEL_MAX {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "label must be 1 to {SPACE_LABEL_MAX} characters."
         )));
     }
     if !slot_ok(&i.request_type) {
-        return Err(bad_space("request_type must match ^[a-z][a-z0-9_]{0,63}$."));
+        return Err(invalid_body(
+            "request_type must match ^[a-z][a-z0-9_]{0,63}$.",
+        ));
     }
     if i.required.len() > SPACE_LIST_MAX || i.required.iter().any(|f| !slot_ok(f)) {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "required lists up to {SPACE_LIST_MAX} fields, each matching ^[a-z][a-z0-9_]{{0,63}}$."
         )));
     }
     if let Some(d) = has_duplicate(&i.required) {
-        return Err(bad_space(format!("required lists {d} twice.")));
+        return Err(invalid_body(format!("required lists {d} twice.")));
     }
     if i.entities.len() > SPACE_LIST_MAX {
-        return Err(bad_space(format!(
+        return Err(invalid_body(format!(
             "entities lists up to {SPACE_LIST_MAX} entities."
         )));
     }
     if let Some(d) = has_duplicate(&i.entities) {
-        return Err(bad_space(format!("entities lists {d} twice.")));
+        return Err(invalid_body(format!("entities lists {d} twice.")));
     }
     if !slot_ok(&i.procedure) {
-        return Err(bad_space("procedure must match ^[a-z][a-z0-9_]{0,63}$."));
+        return Err(invalid_body("procedure must match ^[a-z][a-z0-9_]{0,63}$."));
     }
     Ok(())
 }
@@ -827,17 +825,6 @@ fn check(i: &EntityInput) -> ApiResult<()> {
     }
 }
 
-/// Does `name` exist as a tenant row or a base row of the current release (visible or not)?
-async fn entity_known(tx: &mut PgConnection, name: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM ontology_entities e WHERE e.name = $1 AND (e.origin = 'tenant' OR e.release_id = {}))",
-        refine::current_release("e")
-    )))
-    .bind(name)
-    .fetch_one(&mut *tx)
-    .await?)
-}
-
 async fn create(
     JobAdmin(ctx): JobAdmin,
     State(s): State<AppState>,
@@ -848,7 +835,7 @@ async fn create(
     check(&i)?;
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if entity_known(&mut tx, &i.name).await? {
+    if refine::known_row(&mut tx, "ontology_entities", "name", &i.name).await? {
         return Err(ApiError::Conflict(
             "entity_exists",
             format!("{} already exists", i.name),
@@ -894,17 +881,11 @@ async fn update(
     ApiPath(NamePath { name }): ApiPath<NamePath>,
     ApiJson(v): ApiJson<Value>,
 ) -> ApiResult<Json<Value>> {
-    let Some(obj) = v.as_object() else {
-        return Err(ApiError::BadRequest(
-            "invalid_body",
-            "The request body must be a JSON object.".into(),
-        ));
-    };
-    secrets::reject_secret_fields(&v, &[])?;
+    let obj = secrets::checked_object(&v)?;
     let key = ObjectKind::OntologyEntity.key_of(&[name.as_str()]);
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if !entity_known(&mut tx, &name).await? {
+    if !refine::known_row(&mut tx, "ontology_entities", "name", &name).await? {
         return Err(ApiError::NotFound(format!("entity {name}")));
     }
     let (action, refinement) = if obj.len() == 1 && obj.contains_key("hidden") {

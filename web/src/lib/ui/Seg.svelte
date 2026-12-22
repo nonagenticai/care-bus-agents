@@ -10,8 +10,7 @@
 	{#each items as [id, label]}
 		<button
 			type="button"
-			class="tab"
-			class:on={id === active}
+			class={['tab', { on: id === active }]}
 			aria-pressed={id === active}
 			onclick={() => (active = id)}
 		>

@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::signup::config::KeycloakAdminConfig;
-use crate::signup::upstream::{ServiceToken, UpstreamError, encode};
+use crate::signup::upstream::{ServiceToken, UpstreamError, encode, ensure_success};
 
 /// The actions the set-password email asks for.
 pub const INVITE_ACTIONS: [&str; 2] = ["UPDATE_PASSWORD", "VERIFY_EMAIL"];
@@ -87,9 +87,7 @@ impl KeycloakAdmin {
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        if !resp.status().is_success() {
-            return Err(UpstreamError::status(what, resp.status()));
-        }
+        ensure_success(what, &resp)?;
         resp.json()
             .await
             .map(Some)
@@ -105,9 +103,7 @@ impl KeycloakAdmin {
                 what,
             )
             .await?;
-        if !resp.status().is_success() {
-            return Err(UpstreamError::status(what, resp.status()));
-        }
+        ensure_success(what, &resp)?;
         Ok(())
     }
 
@@ -270,9 +266,7 @@ impl KeycloakAdmin {
         if resp.status() == StatusCode::NOT_FOUND {
             return Ok(false);
         }
-        if !resp.status().is_success() {
-            return Err(UpstreamError::status(what, resp.status()));
-        }
+        ensure_success(what, &resp)?;
         Ok(true)
     }
 
@@ -326,9 +320,7 @@ impl KeycloakAdmin {
         let resp = self
             .send(self.http.put(url).json(&to.actions), what)
             .await?;
-        if !resp.status().is_success() {
-            return Err(UpstreamError::status(what, resp.status()));
-        }
+        ensure_success(what, &resp)?;
         Ok(())
     }
 }

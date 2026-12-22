@@ -137,7 +137,7 @@
 	{#if notice}<Callout kind="info" title={t('jobs.tasks.already_answered')}>{notice}</Callout>{/if}
 
 	{#each task.questions as q (q.key)}
-		{@const fields = questionFields(q.requested_schema)}
+		{const fields = $derived(questionFields(q.requested_schema))}
 		<form
 			class="task-q"
 			aria-label={t('jobs.tasks.question_aria', { key: q.key })}

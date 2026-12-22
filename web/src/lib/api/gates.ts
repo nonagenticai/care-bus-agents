@@ -1,15 +1,10 @@
 // Laya gates (spec 2026-10-18 §3): Jev System-1 questions asked at three points of a turn. Types mirror the admin
 // routes carebus-api serves under `/api/jobs/{job}/gates`; the pure helpers below (rule summary, fire evaluation,
 // criteria validation) are what the gates page renders and are unit-tested in tests/unit/gates.test.ts.
-import { ACTIVE_TENANT_HEADER, ApiError } from './client';
-import { tIn, type StringKey } from '$lib/i18n/messages';
+import { createRequest } from './client';
+import { english, type Translate } from '$lib/i18n/messages';
 
-/**
- * A translator: the locale's `t`, or the English catalog. Every display helper takes one and defaults
- * to English, so a caller that does not care about the locale (tests, non-UI code) gets today's text.
- */
-export type Translate = (key: StringKey, vars?: Record<string, string | number>) => string;
-const english: Translate = (key, vars) => tIn('en', key, vars);
+export type { Translate };
 
 export type GatePoint = 'request' | 'tool' | 'response';
 export type GateType = 'noul' | 'choice' | 'score';
@@ -466,46 +461,12 @@ export function createGatesApi(o: GatesOpts) {
 	const f = o.fetch ?? ((...a: Parameters<typeof fetch>) => fetch(...a));
 	const seg = encodeURIComponent;
 	const J = (path: string) => `/api/jobs/${seg(o.job())}/gates${path}`;
-	async function send(method: string, path: string, body: unknown, force: boolean): Promise<Response> {
-		const token = await (force ? o.token({ force: true }) : o.token());
-		const headers: Record<string, string> = { Accept: 'application/json' };
-		const t = o.activeTenant?.();
-		if (t) headers[ACTIVE_TENANT_HEADER] = t;
-		if (token) headers.Authorization = `Bearer ${token}`;
-		if (body !== undefined) headers['Content-Type'] = 'application/json';
-		try {
-			return await f(`${o.baseUrl}${path}`, {
-				method,
-				headers,
-				body: body === undefined ? undefined : JSON.stringify(body),
-			});
-		} catch (e) {
-			throw new ApiError(0, 'unavailable', `carebus-api is unreachable (${(e as Error).message})`);
-		}
-	}
-	async function req<R>(method: string, path: string, body?: unknown): Promise<R> {
-		let res = await send(method, path, body, false);
-		if (res.status === 401) res = await send(method, path, body, true);
-		if (res.status === 204) return undefined as R;
-		const text = await res.text().catch(() => '');
-		let data: unknown = null;
-		let parsed = text === '';
-		if (text !== '') {
-			try {
-				data = JSON.parse(text);
-				parsed = true;
-			} catch {
-				/* not JSON */
-			}
-		}
-		if (res.ok && !parsed)
-			throw new ApiError(res.status, 'bad_response', 'carebus-api returned a non-JSON response');
-		if (!res.ok) {
-			const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
-			throw new ApiError(res.status, err?.code ?? `http_${res.status}`, err?.message ?? res.statusText);
-		}
-		return (text === '' ? undefined : data) as R;
-	}
+	const req = createRequest({
+		baseUrl: o.baseUrl,
+		token: o.token,
+		fetch: f,
+		activeTenant: o.activeTenant,
+	});
 	return {
 		list: () => req<GatesView>('GET', J('')),
 		save: (key: string, q: GateQuestionInput) => req<GateQuestion>('PUT', J(`/${seg(key)}`), q),

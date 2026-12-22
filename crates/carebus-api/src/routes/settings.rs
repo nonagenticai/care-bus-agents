@@ -21,7 +21,7 @@ use crate::{
     refine::{self, JOB_SETTINGS, ObjectKind},
     secrets,
     state::AppState,
-    tenancy::{JobAdmin, JobMember},
+    tenancy::{JobAdmin, JobMember, lock_job},
 };
 
 #[derive(Deserialize)]
@@ -90,28 +90,12 @@ fn setting_key(k: &str) -> ApiResult<()> {
     }
 }
 
-async fn lock_job(conn: &mut PgConnection, job_id: Uuid) -> ApiResult<()> {
-    let found: Option<i32> = sqlx::query_scalar("SELECT 1 FROM jobs WHERE id = $1 FOR UPDATE")
-        .bind(job_id)
-        .fetch_optional(&mut *conn)
-        .await?;
-    found
-        .map(|_| ())
-        .ok_or_else(|| ApiError::NotFound("job".into()))
-}
-
 async fn write(
     JobAdmin(ctx): JobAdmin,
     State(s): State<AppState>,
     ApiJson(raw): ApiJson<Value>,
 ) -> ApiResult<Json<Value>> {
-    let Some(obj) = raw.as_object() else {
-        return Err(ApiError::BadRequest(
-            "invalid_body",
-            "The request body must be a JSON object.".into(),
-        ));
-    };
-    secrets::reject_secret_fields(&raw, &[])?;
+    let obj = secrets::checked_object(&raw)?;
     // The values as they will be stored. `language` is closed: a supported code, lowercased. Every other
     // string setting is free text; `null` hides the base value.
     let mut values: Vec<(&String, Option<String>)> = Vec::with_capacity(obj.len());
@@ -149,7 +133,7 @@ async fn write(
     }
     let mut tx = ctx.begin(&s.db).await?;
     // FOR UPDATE, not the refinements' FOR SHARE: this write updates the job row itself.
-    lock_job(&mut tx, ctx.job_id).await?;
+    lock_job(&mut tx, ctx.job_id, true).await?;
     for (k, value) in &values {
         refine::set_setting(&mut tx, k, value.as_deref()).await?;
         refine::resolve_conflicts(
@@ -184,7 +168,7 @@ async fn revert(
 ) -> ApiResult<StatusCode> {
     setting_key(&key)?;
     let mut tx = ctx.begin(&s.db).await?;
-    lock_job(&mut tx, ctx.job_id).await?;
+    lock_job(&mut tx, ctx.job_id, true).await?;
     refine::revert(
         &mut tx,
         ObjectKind::JobSetting,

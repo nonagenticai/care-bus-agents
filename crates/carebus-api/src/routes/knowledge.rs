@@ -20,6 +20,7 @@ use crate::auth::{Caller, CallerKind};
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::{Page, Paged};
 use crate::secrets;
+use crate::signup::upstream::encode;
 use crate::state::AppState;
 use crate::strata::{self, Gone};
 use crate::tenancy::{Member, TenantAdmin, TenantCtx};
@@ -170,19 +171,6 @@ struct DocsQuery {
     before: Option<String>,
 }
 
-/// Percent-encode everything but RFC 3986 unreserved characters (the cursor is opaque to us).
-fn encode_component(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    for b in v.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
-
 /// Our `limit`/`before` onto strata_rag's `limit`/`cursor`; its `{items, next}` back as our `Paged`.
 /// A missing `items` array or a `next` that is neither string nor null is 503, never an empty list.
 async fn documents(
@@ -200,7 +188,7 @@ async fn documents(
     let mut path = format!("/api/stores/{id}/documents?limit={}", page.limit());
     if let Some(c) = &page.before {
         path.push_str("&cursor=");
-        path.push_str(&encode_component(c));
+        path.push_str(&encode(c));
     }
     match proxy(&s, ctx.tenant, Method::GET, &path, None).await? {
         Outcome::Ok(Value::Object(mut o)) => {
@@ -431,7 +419,7 @@ async fn walled_document(
             let mut path = format!("/api/stores/{st}/documents?limit={DOCS_PAGE}");
             if let Some(c) = &cursor {
                 path.push_str("&cursor=");
-                path.push_str(&encode_component(c));
+                path.push_str(&encode(c));
             }
             let Reply { status, body } =
                 strata::call(s, ctx.tenant, Method::GET, &path, None).await?;

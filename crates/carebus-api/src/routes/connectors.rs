@@ -18,9 +18,10 @@ use sqlx::PgConnection;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad},
     page::{Paged, search_tokens},
     refine::{self, Layer, ObjectKind, RowKind},
+    routes::{load_effective, load_effective_committed},
     secrets,
     state::AppState,
     tenancy::{JobAdmin, JobMember},
@@ -80,17 +81,6 @@ pub fn routes() -> Router<AppState> {
         .route("/connectors/{id}/test", post(test))
 }
 
-async fn load(conn: &mut PgConnection, id: &str) -> ApiResult<Value> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "{} WHERE c.id = $1",
-        select(Layer::Effective)
-    )))
-    .bind(id)
-    .fetch_optional(&mut *conn)
-    .await?
-    .ok_or_else(|| ApiError::NotFound(format!("connector {id}")))
-}
-
 #[derive(Deserialize)]
 struct ConnectorListQ {
     layer: Option<Layer>,
@@ -129,11 +119,9 @@ async fn one(
     ApiPath(p): ApiPath<IdPath>,
 ) -> ApiResult<Json<Value>> {
     let mut tx = ctx.begin(&s.db).await?;
-    Ok(Json(load(&mut tx, &p.id).await?))
-}
-
-fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective(&mut tx, sql, &p.id, "connector").await?;
+    Ok(Json(row))
 }
 
 async fn validate(conn: &mut PgConnection, raw: Value) -> ApiResult<ConnectorInput> {
@@ -210,17 +198,6 @@ async fn validate(conn: &mut PgConnection, raw: Value) -> ApiResult<ConnectorInp
         }
     }
     Ok(i)
-}
-
-/// Does `id` exist as a tenant row or a base slot of the current release (visible or not)?
-async fn known(conn: &mut PgConnection, id: &str) -> ApiResult<bool> {
-    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT EXISTS (SELECT 1 FROM connectors c WHERE c.id = $1 AND (c.origin = 'tenant' OR c.release_id = {}))",
-        refine::current_release("c")
-    )))
-    .bind(id)
-    .fetch_one(&mut *conn)
-    .await?)
 }
 
 /// Upserts the tenant row of `i.id` (visible, `base_hash` = the current base slot's content_hash, NULL for an
@@ -303,7 +280,7 @@ async fn create(
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
     let i = validate(&mut tx, raw).await?;
-    if known(&mut tx, &i.id).await? {
+    if refine::known_row(&mut tx, "connectors", "id", &i.id).await? {
         return Err(ApiError::Conflict(
             "connector_exists",
             format!("{} already exists", i.id),
@@ -321,7 +298,8 @@ async fn create(
         json!({"refinement": refinement.as_str()}),
     )
     .await?;
-    let row = load(&mut tx, &i.id).await?;
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective(&mut tx, sql, &i.id, "connector").await?;
     tx.commit().await?;
     Ok((StatusCode::CREATED, Json(row)))
 }
@@ -341,7 +319,7 @@ async fn update(
     obj.insert("id".into(), Value::String(id.clone()));
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;
-    if !known(&mut tx, &id).await? {
+    if !refine::known_row(&mut tx, "connectors", "id", &id).await? {
         return Err(ApiError::NotFound(format!("connector {id}"))); // 404 before body validation
     }
     let i = validate(&mut tx, raw).await?;
@@ -366,8 +344,8 @@ async fn update(
         json!({"refinement": refinement.as_str()}),
     )
     .await?;
-    let row = load(&mut tx, &id).await?;
-    tx.commit().await?;
+    let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+    let row = load_effective_committed(tx, sql, &id, "connector").await?;
     Ok(Json(row))
 }
 
@@ -378,9 +356,10 @@ async fn test(
     State(s): State<AppState>,
     ApiPath(IdPath { id }): ApiPath<IdPath>,
 ) -> ApiResult<Json<Value>> {
-    let row = {
+    let row: Value = {
         let mut tx = ctx.begin(&s.db).await?;
-        load(&mut tx, &id).await?
+        let sql = format!("{} WHERE c.id = $1", select(Layer::Effective));
+        load_effective(&mut tx, sql, &id, "connector").await?
     };
     let base = row["base_url"]
         .as_str()

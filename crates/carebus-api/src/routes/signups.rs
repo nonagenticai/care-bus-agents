@@ -45,8 +45,9 @@ use crate::signup::removal;
 use crate::signup::store::{self, Approval, NewSignup, StepRow};
 use crate::signup::telegram::{self, Decided};
 use crate::signup::{
-    SIGNUP_LOCALES, Signup, default_tenant_name, email_address, multi_line_field, normalise_locale,
-    require_decider, require_intake, single_line_field, tenant_name,
+    SIGNUP_LOCALES, Signup, default_tenant_name, email_address, load_signup, multi_line_field,
+    normalise_locale, require_decider, require_intake, signup_not_found, single_line_field,
+    tenant_name,
 };
 use crate::state::AppState;
 use crate::tenancy::Provisioner;
@@ -289,15 +290,6 @@ async fn list(
     })))
 }
 
-fn signup_not_found(id: &str) -> ApiError {
-    ApiError::Detailed(
-        StatusCode::NOT_FOUND,
-        "signup_not_found",
-        format!("no signup {id:?}"),
-        json!({}),
-    )
-}
-
 fn signup_not_pending(a: &Approval) -> ApiError {
     ApiError::Conflict(
         "signup_not_pending",
@@ -409,9 +401,7 @@ async fn after_approval(
     name: &str,
     via: &str,
 ) -> ApiResult<Vec<StepRow>> {
-    let mut tx = st.db.begin().await?;
-    let steps = store::steps(&mut tx, a.id).await?;
-    tx.commit().await?;
+    let steps = store::steps_for(st, a.id).await?;
     let not_ok: Vec<(String, String, Option<String>)> = steps
         .iter()
         .filter(|r| r.status != "ok" && r.status != "skipped")
@@ -474,11 +464,7 @@ async fn chosen_name(
     id: Uuid,
     given: Option<String>,
 ) -> ApiResult<(Approval, String)> {
-    let mut tx = st.db.begin().await?;
-    let a = store::get(&mut tx, id)
-        .await?
-        .ok_or_else(|| signup_not_found(&id.to_string()))?;
-    tx.commit().await?;
+    let a = load_signup(st, id).await?;
     let name = tenant_name(&match given {
         Some(n) => n,
         None => default_tenant_name(a.company.as_deref(), &a.email, Some(a.name.as_str())),

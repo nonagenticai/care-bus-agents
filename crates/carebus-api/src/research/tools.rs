@@ -672,15 +672,7 @@ pub fn strata_result_ids(text: &str) -> Vec<String> {
     let Some(results) = v["results"].as_array() else {
         return vec![];
     };
-    let mut ids = vec![];
-    for r in results {
-        for k in ["chunk_id", "document_id"] {
-            if let Some(id) = r[k].as_str().filter(|id| !id.is_empty()) {
-                ids.push(id.to_string());
-            }
-        }
-    }
-    ids
+    super::strata_result_ids(results)
 }
 
 impl ToolSet for LiveTools {

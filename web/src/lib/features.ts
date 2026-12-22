@@ -1,3 +1,6 @@
+import { redirect } from '@sveltejs/kit';
+import { jobPath } from './scope';
+
 /**
  * Research runs (plan 18): the Research menu entry and page. Shown (owner, 2026-10-25). Set `false` to hide them:
  * the entry goes and the page redirects to the job dashboard. The API, the researcher and their data are unchanged
@@ -11,3 +14,8 @@ export const RESEARCH_ENABLED = true;
  * enforces the walls when a run names a matter; a legal-profile run no longer needs one. Set `true` to show them.
  */
 export const MATTERS_ENABLED = false;
+
+/** Redirects a disabled feature page (e.g. matters) to the job dashboard with 307; a no-op once `enabled`. */
+export function guardFeature(enabled: boolean, job: string): void {
+	if (!enabled) redirect(307, jobPath(job));
+}
