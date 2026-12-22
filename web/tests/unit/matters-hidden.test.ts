@@ -22,20 +22,61 @@ describe('legal matters hidden, research visible', () => {
 		expect(MATTERS_ENABLED).toBe(false);
 	});
 
-	it('the research page loads; the matters page redirects to the job dashboard', () => {
-		const job = 'customer_care_agent';
-		const at = (page: string) => ({
-			params: { job },
-			url: new URL(`http://localhost/admin/jobs/${job}${page}`),
-		});
-		expect(() => jobLayoutLoad(at('/research'))).not.toThrow();
-		let thrown: unknown;
+	const JOB = 'customer_care_agent';
+	const at = (path: string) => ({
+		params: { job: JOB },
+		url: new URL(`http://localhost${path}`),
+	});
+	function redirectOf(path: string): unknown {
 		try {
-			jobLayoutLoad(at('/matters'));
+			jobLayoutLoad(at(path));
+			return null;
 		} catch (e) {
-			thrown = e;
+			return e;
 		}
-		expect(thrown).toMatchObject({ status: 307, location: '/admin/jobs/customer_care_agent' });
+	}
+
+	it('canonical, percent-encoded and trailing-slash matters URLs redirect to the job dashboard', () => {
+		for (const path of [
+			`/admin/jobs/${JOB}/matters`,
+			'/admin/jobs/customer%5Fcare_agent/matters',
+			'/admin/jobs/customer%5fcare_agent/matters',
+			`/admin/jobs/${JOB}/matters/`,
+			'/admin/jobs/customer%5Fcare_agent/matters/',
+			'/admin/jobs/customer%5fcare_agent/matters/',
+			`/admin/jobs/${JOB}//matters/`,
+		]) {
+			expect(redirectOf(path), path).toMatchObject({ status: 307, location: `/admin/jobs/${JOB}` });
+		}
+	});
+
+	it('research stays visible for canonical, percent-encoded and trailing-slash URLs', () => {
+		for (const path of [
+			`/admin/jobs/${JOB}/research`,
+			'/admin/jobs/customer%5Fcare_agent/research',
+			'/admin/jobs/customer%5fcare_agent/research',
+			`/admin/jobs/${JOB}/research/`,
+			'/admin/jobs/customer%5Fcare_agent/research/',
+		]) {
+			expect(() => jobLayoutLoad(at(path)), path).not.toThrow();
+		}
+	});
+
+	it('leaves the dashboard and other [job] routes untouched', () => {
+		for (const path of [
+			`/admin/jobs/${JOB}`,
+			`/admin/jobs/${JOB}/`,
+			'/admin/jobs/customer%5Fcare_agent',
+			`/admin/jobs/${JOB}/knowledge`,
+			'/admin/jobs/customer%5Fcare_agent/knowledge/',
+			`/admin/jobs/${JOB}/matters/extra`,
+		]) {
+			expect(() => jobLayoutLoad(at(path)), path).not.toThrow();
+		}
+	});
+
+	it('tolerates malformed percent encoding without throwing', () => {
+		expect(() => jobLayoutLoad(at('/admin/jobs/%E0%A4%A/matters'))).not.toThrow();
 	});
 
 	it('the research page shows no matter, asks for none, and does not read matters', async () => {

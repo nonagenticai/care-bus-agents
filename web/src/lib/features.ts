@@ -27,11 +27,34 @@ const FEATURE_PAGES: readonly [string, boolean][] = [
 ];
 
 /**
+ * Path segments as SvelteKit routes on them: percent-decoded per segment (so `%5F`/`%5f` is `_`), with trailing,
+ * leading and repeated empty segments dropped (a trailing slash still routes to the page). Malformed encoding cannot
+ * match a route, so it returns null instead of throwing.
+ */
+function decodedSegments(pathname: string): string[] | null {
+	try {
+		return pathname
+			.split('/')
+			.filter((segment) => segment !== '')
+			.map((segment) => decodeURIComponent(segment));
+	} catch {
+		return null;
+	}
+}
+
+/**
  * Guard for the `[job]` layout load. One check covers every feature-gated job page instead of a `+page.ts` load
- * module per route; a disabled page redirects to the job dashboard before it renders.
+ * module per route; a disabled page redirects to the job dashboard before it renders. Compare the decoded,
+ * normalised segments: SvelteKit matches URLs on the decoded pathname with optional trailing slash, so a raw
+ * `pathname === jobPath(job, route)` would miss `/admin/jobs/customer%5Fcare_agent/matters/` and render the page.
  */
 export function guardJobFeaturePage(pathname: string, job: string): void {
+	const actual = decodedSegments(pathname);
+	if (!actual) return;
 	for (const [route, enabled] of FEATURE_PAGES) {
-		if (pathname === jobPath(job, route)) guardFeature(enabled, job);
+		const expected = ['admin', 'jobs', job, ...route.split('/').filter((segment) => segment !== '')];
+		if (actual.length === expected.length && actual.every((segment, i) => segment === expected[i])) {
+			guardFeature(enabled, job);
+		}
 	}
 }
