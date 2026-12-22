@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::Paged;
 use crate::routes::knowledge::audit_write;
+use crate::routes::url_encode::encode_component;
 use crate::state::AppState;
 use crate::strata::{self, NAME};
 use crate::tenancy::{Member, TenantAdmin, TenantCtx};
@@ -464,19 +465,6 @@ struct RunsQuery {
     limit: Option<i64>,
     /// strata_rag's opaque `next` cursor.
     before: Option<String>,
-}
-
-/// Percent-encode everything but RFC 3986 unreserved characters (the cursor is opaque to us).
-fn encode_component(v: &str) -> String {
-    let mut out = String::with_capacity(v.len());
-    for b in v.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
 }
 
 async fn list_runs(
