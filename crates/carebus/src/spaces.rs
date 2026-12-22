@@ -211,7 +211,11 @@ impl HttpSpaces {
 
 impl SpaceSource for HttpSpaces {
     async fn catalog(&self) -> Result<SpaceCatalog> {
-        let scope = self.api.scope.as_ref().context("spaces client is not scoped")?;
+        let scope = self
+            .api
+            .scope
+            .as_ref()
+            .context("spaces client is not scoped")?;
         let mut req = self
             .api
             .http
