@@ -73,7 +73,7 @@ impl HttpProcedures {
     }
 
     pub fn scope(&self) -> Option<&Scope> {
-        self.api.scope()
+        self.api.scope.as_ref()
     }
 }
 

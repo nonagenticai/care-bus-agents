@@ -2,12 +2,9 @@
 	import { t, type ChatLanguage } from '../messages';
 
 	/** Screen-reader live status: the agent typing notice, or empty once the turn ends. */
-	let {
-		typing,
-		agentName,
-		lang,
-		cls,
-	}: { typing: boolean; agentName: string; lang: ChatLanguage; cls?: string } = $props();
+	let props: { typing: boolean; agentName: string; lang: ChatLanguage; cls?: string } = $props();
 </script>
 
-<div class={cls} role="status">{typing ? t(lang, 'shell_typing', { agent: agentName }) : ''}</div>
+<div class={props.cls} role="status">
+	{props.typing ? t(props.lang, 'shell_typing', { agent: props.agentName }) : ''}
+</div>

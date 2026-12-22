@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { initials, type Look } from '../looks';
+	import type { Look } from '../looks';
 	import { ICON } from '../icons';
 	import { t, type ChatKey } from '../messages';
 	import { fromAction } from 'svelte/attachments';
@@ -79,7 +79,7 @@
 										<MessageTime cls="sk-ts" at={m.at} {lang} />
 										<PendingState cls="sk-state" status={m.status} {lang} />
 									</div>
-									<div class="sk-text" dir="auto">{m.text}</div>
+									<div class="sk-text" dir="auto">{m.text || ''}</div>
 								</div>
 							</div>
 						{/if}
@@ -122,9 +122,9 @@
 		<div class="tm">
 			<section class="tm-conv" aria-label={t(lang, 'shell_conversation_aria', { agent: agentName })}>
 				<header class="tm-head">
-					<div class="tm-ava bot lg">{initials(agentName)}</div>
+					<Avatar cls="tm-ava bot lg" name={agentName} />
 					<div class="tm-head-meta">
-						<span class="tm-head-name">{agentName}</span>
+						<SenderName cls="tm-head-name" dir="auto" you={false} {customerName} {agentName} />
 						<span class="tm-head-sub">
 							{typing ? t(lang, 'shell_typing_teams') : t(lang, 'shell_available_teams')}
 						</span>
@@ -196,7 +196,7 @@
 				<header class="wa-head">
 					<Avatar cls="wa-ava sm" name={agentName} />
 					<div class="wa-head-meta">
-						<span class="wa-head-name">{agentName}</span>
+						<SenderName cls="wa-head-name" dir="auto" you={false} {customerName} {agentName} />
 						<span class="wa-head-sub">
 							{typing ? t(lang, 'shell_typing_wa') : t(lang, 'shell_online_wa')}
 						</span>
@@ -230,7 +230,7 @@
 							>
 								<div class="wa-bubble">
 									<span class="wa-sr">{you ? customerName : agentName}:</span>
-									<span class="wa-txt" dir="auto">{m.text}</span>
+									<span class="wa-txt" dir="auto">{m.text || ''}</span>
 									<span class="wa-stamp">
 										<MessageTime at={m.at} {lang} />
 										{#if m.at === null && (m.status === 'queued' || m.status === 'failed' || m.status === 'unknown')}<span>
@@ -428,10 +428,6 @@
 		flex-direction: column;
 		min-width: 0;
 	}
-	.tm-head-name {
-		font-weight: 600;
-		font-size: 15px;
-	}
 	.tm-head-sub {
 		font-size: 12px;
 		color: var(--tm-sub);
@@ -526,10 +522,6 @@
 		display: flex;
 		flex-direction: column;
 		min-width: 0;
-	}
-	.wa-head-name {
-		font-size: 16px;
-		font-weight: 500;
 	}
 	.wa-head-sub {
 		font-size: 12.5px;

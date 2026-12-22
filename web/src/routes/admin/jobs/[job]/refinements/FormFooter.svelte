@@ -24,5 +24,5 @@
 	<button type="submit" class="btn primary" disabled={saving || !dirty || errors.length > 0}>
 		{saving ? t('jobs_content.refinements.saving') : t('jobs_content.refinements.save_version')}
 	</button>
-	<button type="button" class="btn" onclick={oncancel}>{t('common.cancel')}</button>
+	<button type="button" class="btn" onclick={() => oncancel()}><span>{t('common.cancel')}</span></button>
 </div>

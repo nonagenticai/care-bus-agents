@@ -1,3 +1,5 @@
-import { guardedJobLoad, RESEARCH_ENABLED } from '$lib/features';
+import { guardFeature, RESEARCH_ENABLED } from '$lib/features';
 
-export const load = guardedJobLoad(RESEARCH_ENABLED);
+export const load = ({ params }: { params: { job: string } }) => {
+	guardFeature(RESEARCH_ENABLED, params.job);
+};
