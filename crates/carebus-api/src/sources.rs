@@ -102,9 +102,6 @@ pub enum SealedChange {
 fn empty_object() -> Value {
     Value::Object(Default::default())
 }
-fn yes() -> bool {
-    true
-}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -119,7 +116,7 @@ pub struct SourceInput {
     pub target_store_id: Uuid,
     #[serde(default)]
     pub schedule: Option<String>,
-    #[serde(default = "yes")]
+    #[serde(default = "crate::serde_default::yes")]
     pub enabled: bool,
 }
 

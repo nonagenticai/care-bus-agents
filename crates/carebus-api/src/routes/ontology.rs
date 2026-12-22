@@ -883,13 +883,7 @@ async fn update(
     ApiPath(NamePath { name }): ApiPath<NamePath>,
     ApiJson(v): ApiJson<Value>,
 ) -> ApiResult<Json<Value>> {
-    let Some(obj) = v.as_object() else {
-        return Err(ApiError::BadRequest(
-            "invalid_body",
-            "The request body must be a JSON object.".into(),
-        ));
-    };
-    secrets::reject_secret_fields(&v, &[])?;
+    let obj = secrets::checked_object(&v)?;
     let key = ObjectKind::OntologyEntity.key_of(&[name.as_str()]);
     let mut tx = ctx.begin(&s.db).await?;
     refine::lock_job_shared(&mut tx, ctx.job_id).await?;

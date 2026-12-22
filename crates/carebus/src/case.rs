@@ -313,9 +313,7 @@ impl CaseStore {
     /// `request` (slots + customer_id) plus every recorded result by name.
     pub async fn context(&self, req: &QualifiedRequest) -> Result<Map<String, Value>> {
         let mut ctx = self.results(&req.case_id).await?;
-        let mut request = serde_json::to_value(&req.slots)?;
-        request["customer_id"] = Value::String(req.customer_id.clone());
-        ctx.insert("request".into(), request);
+        req.insert_request_context(&mut ctx)?;
         Ok(ctx)
     }
 

@@ -25,10 +25,16 @@ pub(crate) async fn call(
     path: &str,
     body: Option<Value>,
 ) -> ApiResult<Reply> {
-    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
-        .await?
-        .ok_or(ApiError::Upstream(NAME))?;
-    upstream::call(&s.http, NAME, Some(&base), cred.auth(), method, path, body).await
+    crate::services::strata_call(
+        s,
+        tenant,
+        StrataApp::Rag,
+        NAME,
+        method,
+        path,
+        body.map_or(Payload::Empty, Payload::Json),
+    )
+    .await
 }
 
 /// The person a strata_rag write is recorded against (`X-Actor-Id`): the caller's subject when it is a uuid (a
@@ -112,10 +118,7 @@ fn conflict_code(code: Option<&str>) -> &'static str {
 /// check it first, so the refusal is neither sent nor audited as a write attempt. Unconfigured passes: the call
 /// itself is then the 503.
 pub async fn provisioned_for(s: &AppState, tenant: Uuid) -> ApiResult<()> {
-    // Resolve through the invocation path: a tenant override URL without a tenant token is
-    // typed unconfigured, and the deployment credential is checked only for the deployment URL.
-    crate::services::strata_target(s, tenant, StrataApp::Rag).await?;
-    Ok(())
+    crate::services::provisioned_for(s, tenant, StrataApp::Rag).await
 }
 
 /// strata_rag's 4xx as our error:

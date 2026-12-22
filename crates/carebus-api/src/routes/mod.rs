@@ -1,6 +1,10 @@
 use axum::Router;
+use sqlx::PgConnection;
 
-use crate::state::AppState;
+use crate::{
+    error::{ApiError, ApiResult},
+    state::AppState,
+};
 
 pub mod agents;
 pub mod analytics;
@@ -88,4 +92,37 @@ fn job_routes() -> Router<AppState> {
         .merge(tools::routes())
         .merge(usage::routes())
         .merge(webchat::job_routes())
+}
+
+/// Loads the effective-layer row selected by `sql` with `key` bound as `$1`, or returns 404
+/// naming the row as `{label} {key}`.
+pub(super) async fn load_effective<T>(
+    conn: &mut PgConnection,
+    sql: String,
+    key: &str,
+    label: &str,
+) -> ApiResult<T>
+where
+    T: Send + Unpin + for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+{
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(key)
+        .fetch_optional(&mut *conn)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("{label} {key}")))
+}
+
+/// Like [`load_effective`], then commits `tx` and returns the loaded row.
+pub(super) async fn load_effective_committed<T>(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    sql: String,
+    key: &str,
+    label: &str,
+) -> ApiResult<T>
+where
+    T: Send + Unpin + for<'r> sqlx::Decode<'r, sqlx::Postgres> + sqlx::Type<sqlx::Postgres>,
+{
+    let row = load_effective(&mut tx, sql, key, label).await?;
+    tx.commit().await?;
+    Ok(row)
 }

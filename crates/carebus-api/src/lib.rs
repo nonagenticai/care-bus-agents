@@ -27,6 +27,7 @@ pub mod research;
 pub mod routes;
 pub mod runs;
 pub mod secrets;
+mod serde_default;
 pub mod services;
 pub mod signup;
 pub mod sources;

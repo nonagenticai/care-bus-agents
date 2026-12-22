@@ -95,13 +95,7 @@ async fn write(
     State(s): State<AppState>,
     ApiJson(raw): ApiJson<Value>,
 ) -> ApiResult<Json<Value>> {
-    let Some(obj) = raw.as_object() else {
-        return Err(ApiError::BadRequest(
-            "invalid_body",
-            "The request body must be a JSON object.".into(),
-        ));
-    };
-    secrets::reject_secret_fields(&raw, &[])?;
+    let obj = secrets::checked_object(&raw)?;
     // The values as they will be stored. `language` is closed: a supported code, lowercased. Every other
     // string setting is free text; `null` hides the base value.
     let mut values: Vec<(&String, Option<String>)> = Vec::with_capacity(obj.len());
