@@ -32,7 +32,7 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
 use crate::page::Paged;
 use crate::routes::knowledge::audit_write;
-use crate::routes::url_encode::encode_component;
+use crate::signup::upstream::encode;
 use crate::state::AppState;
 use crate::strata::{self, NAME};
 use crate::tenancy::{Member, TenantAdmin, TenantCtx};
@@ -479,7 +479,7 @@ async fn list_runs(
     let mut path = format!("/api/eval/runs?limit={limit}");
     if let Some(c) = q.before.as_deref().filter(|c| !c.is_empty()) {
         path.push_str("&cursor=");
-        path.push_str(&encode_component(c));
+        path.push_str(&encode(c));
     }
     let v = eval_call(&s, &ctx, Method::GET, &path, Payload::Empty, "eval runs").await?;
     let mut p = page(v)?;
