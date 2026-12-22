@@ -1198,8 +1198,10 @@ fn unescaped_newlines(text: &str) -> String {
 /// The answer stage's rules ask the model to cite the source of every statement, and the ids the
 /// answer stands on are kept in the case facts. The visitor has no source list to follow a marker
 /// to, so a marker left in the reply is a promise the UI cannot keep. ONLY numbers this answer
-/// actually cites are removed: a `[5]` on a four-source answer, or `[2026]`, is the prose's own
-/// bracket and stays. Both shapes the models actually produce count — a run
+/// actually cites are removed: with a finite bound `max`, a `[5]` on a four-source answer, or
+/// `[2026]`, is the prose's own bracket and stays; the unnumbered-source branch of `compose_reply`
+/// passes `usize::MAX`, so no bare numeric marker survives there. Both shapes the models actually
+/// produce count — a run
 /// (`[1][2][3][4]`) and the comma list (`[1, 2]`, measured from Gemma 4 on the answer prompt
 /// 2026-11-27). The space that separated a marker from its neighbours goes with it, so no sentence
 /// ends up with a double space or two words fused.
@@ -1408,8 +1410,11 @@ fn source_prompt_number(source: &Value) -> Option<usize> {
 /// is mapped. Position in `sources` is never used as a number: a filtered `sources[]` (the
 /// `documents` branch emits only cited documents) drops uncited documents, so its positions are
 /// not prompt numbers and a positional map would attribute a marker to the wrong article. An
-/// unnumbered source is left to marker removal instead. A duplicate number is ambiguous and gets
-/// no entry, and only an absolute http(s) `source` is a link — a file's name is not.
+/// unnumbered source is never mapped: when the source list is non-empty and contains ANY source
+/// without a positive numeric `number` (null, 0, negative, string or absent), the caller strips
+/// with an unbounded bound so no bare marker survives — even the positive numeric entries still
+/// map their URLs. A duplicate number is ambiguous and gets no entry, and only an absolute
+/// http(s) `source` is a link — a file's name is not.
 fn source_urls_by_number(sources: &[Value], max: usize) -> HashMap<usize, String> {
     let mut out: HashMap<usize, String> = HashMap::new();
     let mut seen: Vec<usize> = Vec::new();
@@ -1558,20 +1563,20 @@ pub fn compose_reply_in(r: &Resolution, language: &str) -> String {
                 // `sources[]` emits only cited documents, so position is not the prompt number and
                 // `sources.len()` is the cited count, not the prompt count.
                 //
-                // Policy for a present but unnumbered source list: map no URLs (see
-                // `source_urls_by_number`) and strip with an unbounded marker bound. Every numeric
-                // marker in a cited answer is then treated as a citation rather than prose, so the
-                // visitor never reads a bare `[n]` with no target (e.g. a null-number source for
-                // prompt doc #3 with "See [3]."). An empty source list keeps the deduped count.
-                let bound = sources
-                    .iter()
-                    .filter_map(source_prompt_number)
-                    .max()
-                    .unwrap_or(if sources.is_empty() {
-                        cited
-                    } else {
-                        usize::MAX
-                    });
+                // Policy for a source list that is not fully numbered (non-empty, with any source
+                // lacking a positive numeric `number` — null, 0, negative, string or absent): map
+                // only the positive numeric sources (see `source_urls_by_number`) and strip with
+                // an unbounded marker bound. Every numeric marker in a cited answer is then
+                // treated as a citation rather than prose, so the visitor never reads a bare `[n]`
+                // with no target (e.g. [1] over [{number:1},{number:null}] with "Throughput [1]
+                // and margin [2]."). An all-numbered list bounds by its highest number; an empty
+                // source list keeps the deduped count.
+                let numbers: Vec<usize> = sources.iter().filter_map(source_prompt_number).collect();
+                let bound = if numbers.len() < sources.len() {
+                    usize::MAX
+                } else {
+                    numbers.into_iter().max().unwrap_or(cited)
+                };
                 let urls = source_urls_by_number(sources, bound);
                 let answer = faq
                     .and_then(|x| x["answer"].as_str())
@@ -1944,22 +1949,59 @@ mod tests {
     #[test]
     fn faq_reply_does_not_number_a_mixed_source_list_positionally() {
         // One source carries strata's prompt number and one does not: a positional number for the
-        // second would name the wrong document, so only the numbered entry is a link and the other
-        // marker is removed as before.
+        // second would name the wrong document. The list is not fully mappable, so only the
+        // numbered entry is a link and the unnumbered-source branch strips with the unbounded
+        // bound: `[2]` is removed rather than left bare.
         let r = faq_resolution(
             "Throughput [1] and margin [2].",
             &["a", "b"],
             serde_json::json!([
                 {"number": 1, "chunk_id": "a", "source": "https://nonagentic.ai/blog/x"},
-                {"chunk_id": "b", "source": "https://nonagentic.ai/blog/y"}
+                {"number": null, "chunk_id": "b", "source": "https://nonagentic.ai/blog/y"}
             ]),
         );
-        // `[2]` is out of the bound the numbered sources set (max number 1), so the proven strip
-        // leaves it as prose; only the numbered source is linked.
+        let reply = compose_reply(&r);
         assert_eq!(
-            compose_reply(&r),
-            "Throughput (https://nonagentic.ai/blog/x) and margin [2]."
+            reply,
+            "Throughput (https://nonagentic.ai/blog/x) and margin."
         );
+        assert!(
+            !reply.contains("https://nonagentic.ai/blog/y"),
+            "no positional URL: {reply}"
+        );
+        assert!(!reply.contains("[2]"), "no bare marker: {reply}");
+    }
+
+    #[test]
+    fn faq_reply_treats_zero_negative_and_string_source_numbers_as_unnumbered() {
+        // Strata prompt numbers are positive integers; 0, a negative number and a string are not.
+        // Each is unnumbered: no URL is mapped and the strip bound is unbounded, so the marker
+        // never reaches the visitor bare.
+        for number in [
+            serde_json::json!(0),
+            serde_json::json!(-1),
+            serde_json::json!("1"),
+        ] {
+            let r = faq_resolution(
+                "See [1].",
+                &["a"],
+                serde_json::json!([{
+                    "number": number,
+                    "chunk_id": "a",
+                    "source": "https://example.test/p1"
+                }]),
+            );
+            let reply = compose_reply(&r);
+            assert_eq!(reply, "See.", "number {number}");
+            assert!(
+                !reply.contains("https://"),
+                "no URL for number {number}: {reply}"
+            );
+            assert!(
+                !reply.contains("[1]"),
+                "no bare marker for number {number}: {reply}"
+            );
+        }
     }
 
     #[test]

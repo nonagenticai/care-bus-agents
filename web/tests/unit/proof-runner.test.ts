@@ -17,7 +17,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const REPO = join(WEB, '..');
 const VECTORS = join(REPO, 'proof', 'vectors', 'carebus-vectors.json');
 
-const FLOORS = { strip: 24, newlines: 8, faq: 8 } as const;
+const FLOORS = { strip: 24, newlines: 8, faq: 12 } as const;
 type Kind = keyof typeof FLOORS;
 
 type Corpus = Record<Kind, unknown[]> & Record<string, unknown>;

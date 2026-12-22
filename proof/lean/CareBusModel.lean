@@ -6,10 +6,12 @@ Rust functions in `crates/carebus/src/interaction.rs`:
 
 * `without_citation_markers(answer, bound)` — removes the citation markers the
   answer actually cites (`[1]`, `[1][2]`, `[1, 2]`), keeps a bracket the answer
-  does not cite (`[2026]`, a marker above the bound), and drops the space that
-  separated the marker from its neighbours. The Rust loop repeats the scan until
-  it changes nothing, so `strip` below is the scan's fixpoint; `strip_idempotent`
-  proves the result is stable for every input, including adjacent brackets.
+  does not cite (`[2026]`, or a marker above a finite bound), and drops the space
+  that separated the marker from its neighbours. The unnumbered-source branch of
+  `sourcesBound` passes `maxMarkerBound`, so no bare numeric marker survives there.
+  The Rust loop repeats the scan until it changes nothing, so `strip` below is the
+  scan's fixpoint; `strip_idempotent` proves the result is stable for every input,
+  including adjacent brackets.
 * `unescaped_newlines(answer)` — the `\r\n`, `\n` and `\r` escape sequences in a
   model answer become real newlines, in the same replace order as the Rust chain.
 * the `faq` arm of `compose_reply` — an answer is shown only when it cites at
@@ -149,18 +151,22 @@ def unescape (text : List Char) : List Char :=
 /-- Any marker number `str::parse::<usize>()` can produce on the 64-bit targets. -/
 def maxMarkerBound : Nat := 2 ^ 64 - 1
 
-/-- The Rust `bound`: the highest positive per-document `number` when the sources carry one;
-else an unbounded marker bound when the list is present but unnumbered (a filtered `sources[]`
-is not numbered 1..n by position); else the deduped cited count for an empty list. -/
+/-- The Rust `bound`: the highest positive per-document `number` when every source carries one;
+else an unbounded marker bound when the list is non-empty and ANY source lacks a positive
+numeric `number` (a filtered `sources[]` is not numbered 1..n by position and a positional map
+would name the wrong article); else the deduped cited count for an empty list. -/
 def maxOpt : List Nat → Option Nat
   | [] => none
   | n :: ns => some (ns.foldl max n)
 
 def sourcesBound (numbers : List (Option Nat)) (citedCount : Nat) : Nat :=
   let present := (numbers.filterMap id).filter (fun n => decide (n > 0))
-  match maxOpt present with
-  | some n => n
-  | none => if numbers.isEmpty then citedCount else maxMarkerBound
+  if present.length = numbers.length then
+    match maxOpt present with
+    | some n => n
+    | none => citedCount
+  else
+    maxMarkerBound
 
 /-- The reply a visitor reads: the fallback, or the model answer with its markers
 removed. The exact fallback text is not part of the proof; the branch is. -/
@@ -511,7 +517,7 @@ example : strip 4
 /-- A comma list (`[1, 2]`) is the other shape the models produce. -/
 example : strip 2 ['a',' ','[','1',',',' ','2',']',' ','b'] = ['a',' ','b'] := by decide
 
-/-- A bracket above the bound is the prose's own, not a citation: `[2026]` stays. -/
+/-- A bracket above a finite bound is the prose's own, not a citation: `[2026]` stays. -/
 example : strip 4 ['T','h','e',' ','2','0','2','6',' ','[','5',']',' ','r','e','v','i','e','w']
     = ['T','h','e',' ','2','0','2','6',' ','[','5',']',' ','r','e','v','i','e','w'] := by decide
 
