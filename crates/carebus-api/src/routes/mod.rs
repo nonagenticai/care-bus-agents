@@ -35,6 +35,7 @@ pub mod telegram;
 pub mod tenancy;
 pub mod tenant_settings;
 pub mod tools;
+pub(crate) mod url_encode;
 pub mod usage;
 pub mod webchat;
 
