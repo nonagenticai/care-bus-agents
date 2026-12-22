@@ -18,7 +18,7 @@ use sqlx::PgConnection;
 
 use crate::{
     audit,
-    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult},
+    error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad},
     page::{Paged, search_tokens},
     refine::{self, Layer, ObjectKind, RowKind},
     secrets,
@@ -130,10 +130,6 @@ async fn one(
 ) -> ApiResult<Json<Value>> {
     let mut tx = ctx.begin(&s.db).await?;
     Ok(Json(load(&mut tx, &p.id).await?))
-}
-
-fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
 }
 
 async fn validate(conn: &mut PgConnection, raw: Value) -> ApiResult<ConnectorInput> {

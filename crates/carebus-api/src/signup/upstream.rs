@@ -54,6 +54,15 @@ impl UpstreamError {
     }
 }
 
+/// Accept a 2xx response; otherwise map it to an [`UpstreamError`] naming `what` and its status.
+pub(crate) fn ensure_success(what: &str, resp: &reqwest::Response) -> Result<(), UpstreamError> {
+    if resp.status().is_success() {
+        Ok(())
+    } else {
+        Err(UpstreamError::status(what, resp.status()))
+    }
+}
+
 /// `s` percent-encoded for a query value or a path segment: every byte except the RFC 3986 unreserved characters.
 pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -113,9 +122,7 @@ impl ServiceToken {
             .send()
             .await
             .map_err(|e| UpstreamError::transport(what, &e))?;
-        if !resp.status().is_success() {
-            return Err(UpstreamError::status(what, resp.status()));
-        }
+        ensure_success(what, &resp)?;
         let t: TokenResponse = resp
             .json()
             .await

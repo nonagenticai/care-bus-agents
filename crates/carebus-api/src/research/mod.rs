@@ -235,6 +235,21 @@ pub fn cap_tool_text(tool: &str, text: &str) -> (String, bool) {
     }
 }
 
+/// The chunk and document ids of parsed `strata_search` results ([`tools::strata_result_ids`]):
+/// every non-empty `chunk_id` then `document_id` of each result, in result order; empty when
+/// it holds none.
+pub(super) fn strata_result_ids(results: &[Value]) -> Vec<String> {
+    let mut ids = vec![];
+    for r in results {
+        for k in ["chunk_id", "document_id"] {
+            if let Some(id) = r[k].as_str().filter(|id| !id.is_empty()) {
+                ids.push(id.to_string());
+            }
+        }
+    }
+    ids
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -48,10 +48,7 @@ pub struct HttpProcedures {
 impl HttpProcedures {
     pub fn new(base_url: String, token: Option<String>) -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .expect("reqwest client"),
+            http: crate::api::build_api_client(),
             base_url: base_url.trim_end_matches('/').to_string(),
             token,
             scope: None,
@@ -61,14 +58,13 @@ impl HttpProcedures {
     }
 
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// `from_env` over any lookup. `CAREBUS_API_URL` unset or empty is an error;
     /// an empty `CAREBUS_API_TOKEN` means no token.
     pub fn from_vars(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        let url = crate::required_var("CAREBUS_API_URL", get("CAREBUS_API_URL"))?;
-        let token = get("CAREBUS_API_TOKEN").filter(|t| !t.is_empty());
+        let (url, token) = crate::api::from_vars(get)?;
         Ok(Self::new(url, token))
     }
 
@@ -112,15 +108,7 @@ impl ProcedureSource for HttpProcedures {
         if let Some(t) = &self.token {
             req = req.bearer_auth(t);
         }
-        let versions: Paged<ProcedureVersion> = req
-            .send()
-            .await
-            .context("carebus-api unreachable")?
-            .error_for_status()
-            .context("carebus-api refused the procedure lookup")?
-            .json()
-            .await
-            .context("procedure list is not the expected shape")?;
+        let versions: Paged<ProcedureVersion> = crate::api::send_json(req, "procedure").await?;
         let v = versions
             .items
             .into_iter()

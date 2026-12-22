@@ -95,6 +95,29 @@ impl From<redis::RedisError> for ApiError {
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// A 400 with the machine code `code` and `msg` as the response message.
+pub fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
+    ApiError::BadRequest(code, msg.into())
+}
+
+/// A 400 `invalid_body` with `msg` as the response message.
+pub(crate) fn invalid_body(msg: impl Into<String>) -> ApiError {
+    ApiError::BadRequest("invalid_body", msg.into())
+}
+
+/// A 400 whose message is `"{field} must be one of {allowed}"`, ending in `suffix`.
+pub(crate) fn allowlist(
+    code: &'static str,
+    field: &str,
+    allowed: &[&str],
+    suffix: &str,
+) -> ApiError {
+    bad(
+        code,
+        format!("{field} must be one of {}{suffix}", allowed.join(", ")),
+    )
+}
+
 impl ApiError {
     /// HTTP status and machine code only; never carries message text (safe for audit details).
     pub fn status_and_code(&self) -> (StatusCode, &'static str) {

@@ -156,7 +156,7 @@ impl GateClient {
 
     /// [`Self::from_vars`] over the process environment.
     pub fn from_env() -> Result<Option<Self>> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// `CAREBUS_GATES=off`: `None`, gates disabled (logged as a WARN). Otherwise `CAREBUS_API_URL` and

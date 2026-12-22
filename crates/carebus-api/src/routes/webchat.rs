@@ -286,15 +286,6 @@ async fn authenticate(s: &AppState, channel: &str, headers: &HeaderMap) -> ApiRe
     Ok((scope, bus))
 }
 
-async fn exists(bus: &Bus, id: &str) -> ApiResult<()> {
-    let alive: bool = bus.conn().exists(chat::conv_key(bus, id)).await?;
-    if alive {
-        Ok(())
-    } else {
-        Err(ApiError::NotFound(format!("conversation {id}")))
-    }
-}
-
 /// One conversation per `session_key`, race-safe across replicas (Telegram's `SET NX` shape). The
 /// customer id is a pseudonym of the session, never the external front end's own identity.
 async fn conversation_for(bus: &Bus, session_key: &str) -> ApiResult<String> {
@@ -405,7 +396,7 @@ async fn messages(
     }
     let id = match m.conversation_id.as_deref().map(str::trim) {
         Some(id) if !id.is_empty() => {
-            exists(&bus, id).await?;
+            super::conversations::exists(&bus, id).await?;
             id.to_string()
         }
         _ => conversation_for(&bus, session_key).await?,
@@ -477,7 +468,7 @@ async fn events(
     ApiQuery(q): ApiQuery<EventsQuery>,
 ) -> ApiResult<Json<Value>> {
     let (_scope, bus) = authenticate(&s, &p.channel, &headers).await?;
-    exists(&bus, &p.id).await?;
+    super::conversations::exists(&bus, &p.id).await?;
     let log = chat::log_key(&bus, &p.id);
     let after = q.after.unwrap_or(0);
     let wait = q.wait_ms.unwrap_or(0).min(WAIT_MAX_MS);
@@ -526,7 +517,7 @@ async fn state(
     ApiPath(p): ApiPath<ConvPath>,
 ) -> ApiResult<Json<Value>> {
     let (_scope, bus) = authenticate(&s, &p.channel, &headers).await?;
-    exists(&bus, &p.id).await?;
+    super::conversations::exists(&bus, &p.id).await?;
     let conv = chat::conv_key(&bus, &p.id);
     let mut c = bus.conn();
     let customer: Option<String> = c.hget(&conv, "customer_id").await?;

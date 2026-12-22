@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::audit;
 use crate::auth::{Caller, CallerKind};
-use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
+use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult, bad};
 use crate::gates::{
     self, EvalInput, Evaluation, MAX_STATE_CHARS, POINTS, Question, RequestParts, request_text,
 };
@@ -160,10 +160,6 @@ pub struct VerdictView {
 #[derive(Serialize)]
 pub struct VerdictList {
     pub items: Vec<VerdictView>,
-}
-
-fn bad(code: &'static str, msg: impl Into<String>) -> ApiError {
-    ApiError::BadRequest(code, msg.into())
 }
 
 fn valid_key(k: &str) -> bool {

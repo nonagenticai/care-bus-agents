@@ -661,7 +661,7 @@ impl RigQualifier {
     /// three required, no default endpoint or model) and `SERVICE_ACTOR_ID` (optional; malformed is an error).
     /// API tenants never use this: carebus-api resolves the tenant's `llm_small` row through the contract adapter.
     pub fn from_env() -> Result<Self> {
-        Self::from_vars(|k| std::env::var(k).ok())
+        Self::from_vars(crate::env_lookup)
     }
 
     /// [`Self::from_env`] over any lookup, so tests never touch the process environment. An unset or blank
