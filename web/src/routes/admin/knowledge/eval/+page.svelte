@@ -38,9 +38,12 @@
 		StoreNode,
 	} from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
+	import LoadMoreButton from '$lib/ui/LoadMoreButton.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import ConfirmDeleteCallout from '$lib/ui/ConfirmDeleteCallout.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	const questions = new Resource<Paged<EvalQuestion>>(() => api().evalQuestions());
 	const stores = new Resource<Paged<StoreNode>>(() => api().stores());
@@ -391,25 +394,21 @@
 		</form>
 	{/if}
 	{#if confirmDel}
-		<div class="callout err" role="alertdialog" aria-label={t('knowledge.eval.delete_aria')}>
-			<strong dir="auto">{t('knowledge.eval.delete_confirm', { query: confirmDel.query })}</strong>
-			<span>{t('knowledge.eval.delete_body')}</span>
-			<span>
-				<button class="btn sm" type="button" onclick={() => remove(confirmDel!)}>
-					{t('knowledge.eval.delete_button')}
-				</button>
-				<button class="btn sm" type="button" onclick={() => (confirmDel = null)}>
-					{t('common.keep_it')}
-				</button>
-			</span>
-		</div>
+		<ConfirmDeleteCallout
+			ariaLabel={t('knowledge.eval.delete_aria')}
+			title={t('knowledge.eval.delete_confirm', { query: confirmDel.query })}
+			body={t('knowledge.eval.delete_body')}
+			confirmLabel={t('knowledge.eval.delete_button')}
+			onconfirm={() => remove(confirmDel!)}
+			oncancel={() => (confirmDel = null)}
+		/>
 	{/if}
 	{#if questions.value.state === 'unavailable'}
 		<Unavailable reason={questions.value.reason} retry={questions.retry} />
 	{:else if questions.value.state === 'empty'}
 		<div class="empty">{t('knowledge.eval.empty')}</div>
 	{:else if questions.value.state === 'loading'}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else}
 		<div class="tbl-wrap">
 			<table class="tbl stack-phone" aria-label={t('knowledge.eval.questions_table')}>
@@ -594,7 +593,7 @@
 	{:else if runs.value.state === 'empty'}
 		<div class="empty">{t('knowledge.eval.runs_empty')}</div>
 	{:else if runs.value.state === 'loading'}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else}
 		<div class="tbl-wrap">
 			<table class="tbl dense stack-phone" aria-label={t('knowledge.eval.runs_table')}>
@@ -643,9 +642,7 @@
 			</table>
 		</div>
 		{#if runsNext}
-			<button class="btn sm" type="button" disabled={loadingMore} onclick={moreRuns}>
-				{loadingMore ? t('common.loading') : t('knowledge.load_more')}
-			</button>
+			<LoadMoreButton loading={loadingMore} onclick={moreRuns} label={t('knowledge.load_more')} small />
 		{/if}
 	{/if}
 </Card>

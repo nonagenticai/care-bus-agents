@@ -9,6 +9,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	/** routes::settings::setting_key: the job settings a release and a tenant may set, in the backend's order. */
 	const KEYS = [
@@ -51,7 +52,7 @@
 
 <Freshness resource={settings} />
 {#if settings.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if settings.value.state === 'unavailable'}
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else if settings.value.state === 'ok'}

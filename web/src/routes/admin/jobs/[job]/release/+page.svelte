@@ -5,6 +5,7 @@
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import {
 		CONFLICT_ACTION_LABEL,
 		CONFLICT_KIND_LABEL,
@@ -21,6 +22,7 @@
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Seg from '$lib/ui/Seg.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	/** null = the job never had a release (404 `release`). */
 	const release = new Resource<ReleaseReport | null>(
@@ -73,12 +75,7 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('jobs_content.release.title')}</h1>
-		<p>{t('jobs_content.release.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('jobs_content.release.title')} sub={t('jobs_content.release.intro')} />
 {#if !canWrite}
 	<Callout kind="info" title={t('jobs_content.release.read_only')}>
 		{t('jobs_content.release.read_only_body')}
@@ -87,7 +84,7 @@
 
 <Freshness resource={release} />
 {#if release.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if release.value.state === 'unavailable'}
 	<Unavailable reason={release.value.reason} retry={release.retry} />
 {:else if release.value.state === 'empty'}
@@ -132,7 +129,7 @@
 		/>
 	{/snippet}
 	{#if conflicts.value.state === 'loading'}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else if conflicts.value.state === 'unavailable'}
 		<Unavailable reason={conflicts.value.reason} retry={conflicts.retry} />
 	{:else if conflicts.value.state === 'empty'}

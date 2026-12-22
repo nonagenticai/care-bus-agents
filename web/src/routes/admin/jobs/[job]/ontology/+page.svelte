@@ -16,11 +16,13 @@
 	import { t } from '$lib/i18n/locale.svelte';
 	import type { StringKey } from '$lib/i18n/messages';
 	import Freshness from '$lib/ui/Freshness.svelte';
+	import Callout from '$lib/ui/Callout.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import Seg from '$lib/ui/Seg.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import OntologyGraph from '$lib/ontology/OntologyGraph.svelte';
 	import {
 		CARDINALITIES,
@@ -374,7 +376,7 @@
 {:else if entities.value.state === 'empty'}
 	<div class="empty">{t('ontology.empty')}</div>
 {:else if entities.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if view === 'graph'}
 	{#if relations.value.state === 'unavailable'}
 		<Unavailable reason={relations.value.reason} retry={() => relations.refresh()} />
@@ -432,7 +434,7 @@
 		{:else if relations.value.state === 'empty'}
 			<div class="empty">{t('ontology.relations.none')}</div>
 		{:else}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{/if}
 	</Card>
 
@@ -474,7 +476,7 @@
 		{:else if spaces.value.state === 'empty'}
 			<div class="empty">{t('ontology.spaces.none')}</div>
 		{:else}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{/if}
 	</Card>
 {/if}
@@ -547,9 +549,9 @@
 			</div>
 		</section>
 		{#if relError}
-			<div class="callout err" role="alert">
-				<strong>{t('ontology.err.not_deleted')}</strong><span dir="auto">{relError}</span>
-			</div>
+			<Callout kind="err" role="alert" plain dir="auto" title={t('ontology.err.not_deleted')}>
+				{relError}
+			</Callout>
 		{/if}
 		<section>
 			<div class="sec-head">

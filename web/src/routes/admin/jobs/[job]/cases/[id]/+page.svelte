@@ -21,6 +21,7 @@
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { agentName, caseAnswer, caseProcedure, spaceLabels, traceRows } from '../lanes';
 	import type { BusEvent, CaseDetail, ContextSpace, Outcome, Paged } from '$lib/api/types';
 	import type { StringKey } from '$lib/i18n/messages';
@@ -80,7 +81,7 @@
 </script>
 
 {#if detail.value.state === 'loading' || spaces.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if detail.value.state === 'unavailable'}
 	<Unavailable reason={detail.value.reason} retry={() => detail.refresh()} />
 {:else if c}

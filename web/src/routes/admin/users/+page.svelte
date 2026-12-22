@@ -4,11 +4,13 @@
 	import { Resource } from '$lib/load.svelte';
 	import { isLastAdmin } from '$lib/tenants';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import type { Paged, TenantRole, TenantUser } from '$lib/api/types';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	/** The tenant the page acts in: a super_admin's chosen tenant, else the caller's own. */
 	const tenant = app.activeTenant ?? session.me?.active_tenant ?? session.me?.tenant?.id ?? '';
@@ -70,12 +72,7 @@
 	const when = (iso: string) => new Date(iso).toLocaleString('en-GB');
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('admin.users.title')}</h1>
-		<p>{t('admin.users.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('admin.users.title')} sub={t('admin.users.intro')} />
 {#if !canWrite}
 	<Callout kind="info" title={t('admin.users.read_only')}>
 		{t('admin.users.read_only_body')}
@@ -84,7 +81,7 @@
 
 <Freshness resource={users} />
 {#if users.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if users.value.state === 'unavailable'}
 	<Unavailable reason={users.value.reason} retry={users.retry} />
 {:else if users.value.state === 'empty'}

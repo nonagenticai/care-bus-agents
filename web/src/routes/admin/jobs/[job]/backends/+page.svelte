@@ -26,6 +26,7 @@
 	import FilterInput from '$lib/ui/FilterInput.svelte';
 	import SortTh from '$lib/ui/SortTh.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import ReconcileStatus from '$lib/ui/ReconcileStatus.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
 	import { nextSort, sortRows, type SortState } from '$lib/sort';
@@ -268,7 +269,7 @@
 <Freshness resource={conns} />
 
 {#if conns.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if conns.value.state === 'unavailable'}
 	<Unavailable reason={conns.value.reason} retry={() => conns.refresh()} />
 {:else if conns.value.state === 'empty' && !search}

@@ -29,6 +29,7 @@
 		StoreNode,
 	} from '$lib/api/types';
 	import Callout from '$lib/ui/Callout.svelte';
+	import ConfirmDeleteActions from '$lib/ui/ConfirmDeleteActions.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 	import { t, tp } from '$lib/i18n/locale.svelte';
 	import MappingEditor from './MappingEditor.svelte';
@@ -553,12 +554,11 @@
 			<input type="checkbox" bind:checked={purge} />
 			{t('knowledge.source.delete_also_docs')}
 		</label>
-		<span>
-			<button class="btn sm" type="button" onclick={remove}>{t('knowledge.source.delete_button')}</button>
-			<button class="btn sm" type="button" onclick={() => (confirmDelete = false)}>
-				{t('common.keep_it')}
-			</button>
-		</span>
+		<ConfirmDeleteActions
+			confirmLabel={t('knowledge.source.delete_button')}
+			onconfirm={remove}
+			oncancel={() => (confirmDelete = false)}
+		/>
 	</div>
 {/if}
 

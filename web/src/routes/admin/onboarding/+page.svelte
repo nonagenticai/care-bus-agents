@@ -57,6 +57,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Chip from '$lib/ui/Chip.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
+	import LoadMoreButton from '$lib/ui/LoadMoreButton.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 
@@ -755,9 +756,7 @@
 				</div>
 			</Card>
 			{#if list.page.next}
-				<button class="btn" type="button" disabled={loadingMore} onclick={more}>
-					{loadingMore ? t('common.loading') : t('admin.onboarding.load_more')}
-				</button>
+				<LoadMoreButton loading={loadingMore} onclick={more} label={t('admin.onboarding.load_more')} />
 			{/if}
 		{:else}
 			<Card>
@@ -773,9 +772,12 @@
 								: t('admin.onboarding.empty.filtered', { filter })}
 				</p>
 				{#if filter === 'failed' && list.page.next}
-					<button class="btn sm" type="button" disabled={loadingMore} onclick={more}>
-						{loadingMore ? t('common.loading') : t('admin.onboarding.look_further')}
-					</button>
+					<LoadMoreButton
+						loading={loadingMore}
+						onclick={more}
+						label={t('admin.onboarding.look_further')}
+						small
+					/>
 				{/if}
 			</Card>
 		{/if}

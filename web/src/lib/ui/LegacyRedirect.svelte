@@ -3,6 +3,7 @@
 	import { page } from '$app/state';
 	import { app } from '$lib/app.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import { jobPath, legacyAdminTarget } from '$lib/scope';
 
 	// Pre-W3 admin URLs name no job: send them to the same page of the current job (plan 14). Rendered only once
@@ -14,11 +15,10 @@
 </script>
 
 {#if !target}
-	<header class="page-head">
-		<div>
-			<h1>{t('ui.not_found.title')}</h1>
-			<p dir="auto">{t('ui.not_found.body', { path: page.url.pathname })}</p>
-		</div>
-	</header>
+	<PageHead
+		title={t('ui.not_found.title')}
+		sub={t('ui.not_found.body', { path: page.url.pathname })}
+		subDir="auto"
+	/>
 	<p><a href={jobPath(app.job)}>{t('ui.not_found.dashboard')}</a></p>
 {/if}

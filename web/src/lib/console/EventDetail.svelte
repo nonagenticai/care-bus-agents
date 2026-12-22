@@ -6,7 +6,9 @@
 	// the case page can show an event beside the trace without dragging the console stylesheet along. The data
 	// half is shared, not copied: `summary`/`plain`/`links`/`clock` all come from $lib/console/bus.
 	import type { BusEvent } from '$lib/api/types';
-	import { clock, links, plain, summary } from '$lib/console/bus';
+	import { clock, links } from '$lib/console/bus';
+	import EventLinks from '$lib/console/EventLinks.svelte';
+	import EventSummary from '$lib/console/EventSummary.svelte';
 	import { laneOf } from '$lib/console/console.svelte';
 	import type { StringKey } from '$lib/i18n/messages';
 	import { t } from '$lib/i18n/locale.svelte';
@@ -47,10 +49,7 @@
 		</div>
 		<div class="body">
 			{#if view === 'summary'}
-				<p class="plain" dir="auto">
-					{plain(event) || t('console.event_detail.no_summary')}
-				</p>
-				{#if summary(event)}<p dir="auto">{summary(event)}</p>{/if}
+				<EventSummary {event} noSummaryKey="console.event_detail.no_summary" dir="auto" />
 				<p class="muted" dir="auto">
 					{event.envelope.from} → {event.consumer_group ?? t('console.event_detail.no_consumer_group')} · {clock(
 						event.envelope.published_at_ms,
@@ -59,15 +58,13 @@
 							'console.event_detail.not_acked',
 						)}{/if}
 				</p>
-				{#if found.length}
-					<div class="links">
-						{#each found as l (l.kind + l.label)}
-							<a href={l.href} dir="auto">{l.kind}: {l.label}</a>
-						{/each}
-					</div>
-				{:else}
-					<p class="muted">{t('console.event_detail.no_links')}</p>
-				{/if}
+				<EventLinks
+					{found}
+					emptyKey="console.event_detail.no_links"
+					cls="links"
+					dir="auto"
+					emptyCls="muted"
+				/>
 			{:else if view === 'payload'}
 				<JsonView value={event.envelope.payload} />
 			{:else}
@@ -152,14 +149,14 @@
 		text-transform: uppercase;
 		color: var(--muted);
 	}
-	.body p {
+	.body :global(p) {
 		margin: 0;
 		overflow-wrap: anywhere;
 	}
-	.body .plain {
+	.body :global(.plain) {
 		color: var(--fg);
 	}
-	.links {
+	.body :global(.links) {
 		display: flex;
 		flex-wrap: wrap;
 		gap: 10px;

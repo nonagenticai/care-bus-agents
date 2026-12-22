@@ -50,6 +50,7 @@
 	import Seg from '$lib/ui/Seg.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import AnswerView from './AnswerView.svelte';
 	import CriteriaEditor from './CriteriaEditor.svelte';
 
@@ -325,7 +326,7 @@
 </header>
 
 {#if gates.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if gates.value.state === 'unavailable'}
 	<Unavailable reason={gates.value.reason} retry={gates.retry} />
 {:else if view}

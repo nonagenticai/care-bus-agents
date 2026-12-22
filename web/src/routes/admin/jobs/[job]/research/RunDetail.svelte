@@ -30,6 +30,7 @@
 	import KeyValues from '$lib/ui/KeyValues.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	let {
 		id,
@@ -158,7 +159,7 @@
 {#if loadError}
 	<Unavailable reason={loadError} retry={start} />
 {:else if !detail}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else}
 	{const r = $derived(detail.run)}
 	{#if r.profile === 'legal'}

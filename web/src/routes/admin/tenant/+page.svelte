@@ -4,10 +4,12 @@
 	import { LANGUAGES } from '$lib/languages';
 	import { Resource } from '$lib/load.svelte';
 	import { languageNameOf, setLocale, t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import type { TenantSettings } from '$lib/api/types';
 	import Card from '$lib/ui/Card.svelte';
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	/** routes::tenant_settings: the tenant-wide language default; null means English. */
 	const settings = new Resource<TenantSettings>(() => api().tenantSettings());
@@ -38,16 +40,11 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('admin.tenant.title')}</h1>
-		<p>{t('admin.tenant.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('admin.tenant.title')} sub={t('admin.tenant.intro')} />
 
 <Freshness resource={settings} />
 {#if settings.value.state === 'loading'}
-	<p class="muted">{t('common.loading')}</p>
+	<Loading />
 {:else if settings.value.state === 'unavailable'}
 	<Unavailable reason={settings.value.reason} retry={settings.retry} />
 {:else}

@@ -98,6 +98,8 @@ mod api {
     use anyhow::{Context, Result};
     use serde::de::DeserializeOwned;
 
+    use crate::scope::Scope;
+
     /// `CAREBUS_API_URL` (required) and `CAREBUS_API_TOKEN` (empty means none), from any lookup.
     pub(crate) fn from_vars(
         get: impl Fn(&str) -> Option<String>,
@@ -113,6 +115,41 @@ mod api {
             .timeout(Duration::from_secs(5))
             .build()
             .expect("reqwest client")
+    }
+
+    /// One carebus-api endpoint: the shared HTTP client, URL and optional service token, unscoped until
+    /// [`ApiEndpoint::for_scope`] derives a scoped copy.
+    pub(crate) struct ApiEndpoint {
+        pub(crate) http: reqwest::Client,
+        pub(crate) base_url: String,
+        pub(crate) token: Option<String>,
+        pub(crate) scope: Option<Scope>,
+    }
+
+    impl ApiEndpoint {
+        /// The unscoped endpoint for `base_url` (trailing `/` removed) and `token`.
+        pub(crate) fn new(base_url: String, token: Option<String>) -> Self {
+            Self {
+                http: build_api_client(),
+                base_url: base_url.trim_end_matches('/').to_string(),
+                token,
+                scope: None,
+            }
+        }
+
+        /// The same HTTP client, URL and token for scope `s`.
+        pub(crate) fn for_scope(&self, s: &Scope) -> Self {
+            Self {
+                http: self.http.clone(),
+                base_url: self.base_url.clone(),
+                token: self.token.clone(),
+                scope: Some(s.clone()),
+            }
+        }
+
+        pub(crate) fn scope(&self) -> Option<&Scope> {
+            self.scope.as_ref()
+        }
     }
 
     /// Send `req` and read its JSON body as `T`; `what` names the lookup in the error context.

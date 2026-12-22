@@ -96,6 +96,12 @@ impl SourceKey {
         let (nonce, ciphertext) = raw.split_at(12);
         self.open(aad, nonce, ciphertext)
     }
+
+    /// Open a value sealed by [`SourceKey::seal_b64`] under the same `aad`, as UTF-8 text.
+    pub fn open_b64_string(&self, aad: &[u8], encoded: &str) -> Result<String, Unreadable> {
+        let plain = self.open_b64(aad, encoded)?;
+        String::from_utf8(plain).map_err(|_| Unreadable)
+    }
 }
 
 #[cfg(test)]

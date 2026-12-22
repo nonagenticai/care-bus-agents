@@ -26,6 +26,7 @@
 	import Drawer from '$lib/ui/Drawer.svelte';
 	import JsonView from '$lib/ui/JsonView.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import type { StringKey } from '$lib/i18n/messages';
 	import { t, tp } from '$lib/i18n/locale.svelte';
 
@@ -135,7 +136,7 @@
 >
 	{#if tab === 'streams'}
 		{#if streams.value.state === 'loading'}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{:else if streams.value.state === 'unavailable'}
 			<Unavailable reason={streams.value.reason} retry={() => streams.refresh()} />
 		{:else if streams.value.state === 'empty'}
@@ -213,7 +214,7 @@
 			</Card>
 		{/if}
 	{:else if dead.value.state === 'loading'}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else if dead.value.state === 'unavailable'}
 		<Unavailable reason={dead.value.reason} retry={() => dead.refresh()} />
 	{:else if dead.value.state === 'empty'}
@@ -366,7 +367,7 @@
 		{/if}
 		<h3>{t('jobs.buses.recent_entries')}</h3>
 		{#if entriesLoading}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{:else if entriesError}
 			<Unavailable reason={entriesError} retry={() => openStream(stream)} />
 		{:else if entries.length === 0}

@@ -2,6 +2,7 @@
 	import { api } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import type { ContextSpace, KnowledgeStoreItem, ReleaseConflict } from '$lib/api/types';
 	import type { SideRow } from '$lib/refinements';
 	import Callout from '$lib/ui/Callout.svelte';
@@ -62,12 +63,7 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('jobs_content.refinements.title')}</h1>
-		<p>{t('jobs_content.refinements.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('jobs_content.refinements.title')} sub={t('jobs_content.refinements.intro')} />
 {#if !canWrite}
 	<Callout kind="info" title={t('jobs_content.refinements.read_only')}>
 		{t('jobs_content.refinements.read_only_body')}

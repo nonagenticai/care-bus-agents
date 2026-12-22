@@ -9,7 +9,9 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import { t, tp } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import TaskCard from './TaskCard.svelte';
 
 	const canWrite = $derived(session.can('tenant_user'));
@@ -86,12 +88,7 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('jobs.tasks.title')}</h1>
-		<p>{t('jobs.tasks.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('jobs.tasks.title')} sub={t('jobs.tasks.intro')} />
 
 {#if !canWrite}
 	<Callout kind="info" title={t('jobs.tasks.read_only')}>{t('jobs.tasks.read_only_body')}</Callout>
@@ -113,7 +110,7 @@
 		</label>
 	{/snippet}
 	{#if phase === 'loading'}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{:else if phase === 'unavailable'}
 		<Unavailable reason={loadError} retry={reload} />
 	{:else if tasks.length === 0}

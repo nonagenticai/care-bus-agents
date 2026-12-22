@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { jobPath } from '$lib/scope';
 	import { api, app, guard } from '$lib/app.svelte';
 	import { session } from '$lib/auth/session.svelte';
 	import { Latest, Resource } from '$lib/load.svelte';
@@ -11,9 +10,14 @@
 	import Freshness from '$lib/ui/Freshness.svelte';
 	import Card from '$lib/ui/Card.svelte';
 	import KeyValues from '$lib/ui/KeyValues.svelte';
+	import LoadMoreButton from '$lib/ui/LoadMoreButton.svelte';
 	import Meter from '$lib/ui/Meter.svelte';
 	import Seg from '$lib/ui/Seg.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import KnowledgeSourcesLink from '$lib/ui/KnowledgeSourcesLink.svelte';
+	import ConfirmDeleteCallout from '$lib/ui/ConfirmDeleteCallout.svelte';
+	import ConfirmDeleteActions from '$lib/ui/ConfirmDeleteActions.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 
 	const stores = new Resource<Paged<StoreNode>>(() => api().stores());
 	stores.refresh();
@@ -155,7 +159,7 @@
 	</div>
 	<div class="actions">
 		<Freshness resource={stores} />
-		<a class="btn" href={jobPath(app.job, '/knowledge')}>{t('knowledge.sources.title')}</a>
+		<KnowledgeSourcesLink job={app.job} />
 	</div>
 </header>
 
@@ -185,7 +189,7 @@
 		{:else if stores.value.state === 'empty'}
 			<div class="empty">{t('knowledge.stores.tree_empty')}</div>
 		{:else}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{/if}
 		<form
 			class="form-grid new-store"
@@ -263,33 +267,28 @@
 							? t('knowledge.stores.delete_recursive')
 							: t('knowledge.stores.delete_plain')}
 					</span>
-					<span>
-						<button class="btn sm" type="button" onclick={removeStore}>{t('knowledge.stores.delete')}</button>
-						<button class="btn sm" type="button" onclick={() => (confirmStore = false)}>
-							{t('common.keep_it')}
-						</button>
-					</span>
+					<ConfirmDeleteActions
+						confirmLabel={t('knowledge.stores.delete')}
+						onconfirm={removeStore}
+						oncancel={() => (confirmStore = false)}
+					/>
 				</div>
 			{/if}
 		{/if}
 		{#if confirmDoc}
-			<div class="callout err" role="alertdialog" aria-label={t('knowledge.stores.delete_doc_aria')}>
-				<strong dir="auto">{t('knowledge.stores.delete_doc_confirm', { name: docName(confirmDoc) })}</strong>
-				<span>{t('knowledge.stores.delete_doc_body')}</span>
-				<span>
-					<button class="btn sm" type="button" onclick={() => removeDoc(confirmDoc!)}>
-						{t('knowledge.stores.delete_doc_button')}
-					</button>
-					<button class="btn sm" type="button" onclick={() => (confirmDoc = null)}>
-						{t('common.keep_it')}
-					</button>
-				</span>
-			</div>
+			<ConfirmDeleteCallout
+				ariaLabel={t('knowledge.stores.delete_doc_aria')}
+				title={t('knowledge.stores.delete_doc_confirm', { name: docName(confirmDoc) })}
+				body={t('knowledge.stores.delete_doc_body')}
+				confirmLabel={t('knowledge.stores.delete_doc_button')}
+				onconfirm={() => removeDoc(confirmDoc!)}
+				oncancel={() => (confirmDoc = null)}
+			/>
 		{/if}
 		{#if docs.s === 'idle'}
 			<div class="empty">{t('knowledge.stores.pick')}</div>
 		{:else if docs.s === 'loading'}
-			<p class="muted">{t('common.loading')}</p>
+			<Loading />
 		{:else if docs.s === 'err'}
 			<Unavailable reason={docs.err} retry={() => sel && pick(sel)} />
 		{:else if docs.items.length === 0}
@@ -323,9 +322,7 @@
 				{/each}
 			</ul>
 			{#if docs.next}
-				<button class="btn sm" type="button" disabled={loadingMore} onclick={more}>
-					{loadingMore ? t('common.loading') : t('knowledge.load_more')}
-				</button>
+				<LoadMoreButton loading={loadingMore} onclick={more} label={t('knowledge.load_more')} small />
 			{/if}
 		{/if}
 	</Card>

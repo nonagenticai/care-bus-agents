@@ -9,6 +9,7 @@
 	import { Resource } from '$lib/load.svelte';
 	import { fmt } from '$lib/format';
 	import { t } from '$lib/i18n/locale.svelte';
+	import PageHead from '$lib/ui/PageHead.svelte';
 	import { toast } from '$lib/ui/toaster.svelte';
 	import type { KnowledgeStoreItem, Paged } from '$lib/api/types';
 	import {
@@ -36,6 +37,7 @@
 	import Card from '$lib/ui/Card.svelte';
 	import Callout from '$lib/ui/Callout.svelte';
 	import Drawer from '$lib/ui/Drawer.svelte';
+	import LoadMoreButton from '$lib/ui/LoadMoreButton.svelte';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import RunDetail from './RunDetail.svelte';
@@ -222,12 +224,7 @@
 	}
 </script>
 
-<header class="page-head">
-	<div>
-		<h1>{t('jobs_content.research.title')}</h1>
-		<p>{t('jobs_content.research.intro')}</p>
-	</div>
-</header>
+<PageHead title={t('jobs_content.research.title')} sub={t('jobs_content.research.intro')} />
 
 <Card title={t('jobs_content.research.new_run')} sub={t('jobs_content.research.new_run_sub')}>
 	{#if !canWrite}
@@ -236,7 +233,7 @@
 		</Callout>
 	{/if}
 	<form onsubmit={start} aria-label={t('jobs_content.research.form_aria')}>
-		<fieldset class="rs-form" disabled={!canWrite || starting}>
+		<fieldset class="fieldset-reset" disabled={!canWrite || starting}>
 			<div class="form-grid">
 				<label class="field">
 					<span class="label">{t('jobs_content.research.profile')}</span>
@@ -285,7 +282,7 @@
 					aria-describedby={msg('question') ? 'rs-err-question' : undefined}></textarea>
 				{#if msg('question')}<span class="field-err" id="rs-err-question">{msg('question')}</span>{/if}
 			</label>
-			<fieldset class="rs-stores">
+			<fieldset class="fieldset-reset gap-6">
 				<legend class="label">{t('jobs_content.research.stores_legend')}</legend>
 				{#if stores.value.state === 'loading'}
 					<span class="muted">{t('jobs_content.research.stores_loading')}</span>
@@ -369,7 +366,7 @@
 		</label>
 	{/snippet}
 	{#if listState === 'loading'}
-		<p class="muted rs-pad">{t('common.loading')}</p>
+		<p class="muted pad-12">{t('common.loading')}</p>
 	{:else if listState === 'unavailable'}
 		<Unavailable reason={listError} retry={loadRuns} />
 	{:else if rows.length === 0}
@@ -416,10 +413,8 @@
 			</table>
 		</div>
 		{#if next}
-			<div class="actions rs-pad">
-				<button class="btn" type="button" disabled={loadingMore} onclick={more}>
-					{loadingMore ? t('common.loading') : t('jobs_content.research.load_more')}
-				</button>
+			<div class="actions pad-12">
+				<LoadMoreButton loading={loadingMore} onclick={more} label={t('jobs_content.research.load_more')} />
 			</div>
 		{/if}
 	{/if}
@@ -432,25 +427,8 @@
 </Drawer>
 
 <style>
-	.rs-form {
-		display: grid;
-		gap: 12px;
-		border: 0;
-		padding: 0;
-		margin: 0;
-	}
-	.rs-stores {
-		display: grid;
-		gap: 6px;
-		border: 0;
-		padding: 0;
-		margin: 0;
-	}
 	.rs-limits summary {
 		cursor: pointer;
 		font-weight: 600;
-	}
-	.rs-pad {
-		padding: 12px 16px;
 	}
 </style>

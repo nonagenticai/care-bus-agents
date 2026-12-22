@@ -7,6 +7,7 @@
 	import type { Paged, Source, SourceRun } from '$lib/api/types';
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
+	import Loading from '$lib/ui/Loading.svelte';
 	import FilterInput from '$lib/ui/FilterInput.svelte';
 	import { debounce } from '$lib/debounce';
 
@@ -166,7 +167,7 @@
 			</button>
 		</div>
 	{:else}
-		<p class="muted">{t('common.loading')}</p>
+		<Loading />
 	{/if}
 </section>
 
