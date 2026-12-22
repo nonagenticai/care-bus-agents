@@ -7,6 +7,7 @@
 	import './shell.css';
 	import Avatar from './Avatar.svelte';
 	import ComposerInput from './ComposerInput.svelte';
+	import MessageText from './MessageText.svelte';
 	import MessageTime from './MessageTime.svelte';
 	import PendingState from './PendingState.svelte';
 	import SendButton from './SendButton.svelte';
@@ -79,7 +80,7 @@
 										<MessageTime cls="sk-ts" at={m.at} {lang} />
 										<PendingState cls="sk-state" status={m.status} {lang} />
 									</div>
-									<div class="sk-text" dir="auto">{m.text || ''}</div>
+									<MessageText cls="sk-text" text={m.text} />
 								</div>
 							</div>
 						{/if}
@@ -230,7 +231,7 @@
 							>
 								<div class="wa-bubble">
 									<span class="wa-sr">{you ? customerName : agentName}:</span>
-									<span class="wa-txt" dir="auto">{m.text || ''}</span>
+									<MessageText cls="wa-txt" text={m.text} />
 									<span class="wa-stamp">
 										<MessageTime at={m.at} {lang} />
 										{#if m.at === null && (m.status === 'queued' || m.status === 'failed' || m.status === 'unknown')}<span>
@@ -351,9 +352,6 @@
 		align-items: baseline;
 		gap: 7px;
 		flex-wrap: wrap;
-	}
-	.sk-line.failed .sk-text {
-		color: var(--sk-muted);
 	}
 	.sk-compose {
 		margin: 4px 20px 20px;

@@ -1,8 +1,8 @@
-/* Shared chat-shell styles. Imported by SlackShell, TeamsShell and WhatsAppShell: Vite bundles it once as
-   global CSS, so it is also the home of the rules that style DOM rendered by the shared shell components
-   (Avatar, ShellStatus, SenderName, MessageTime, PendingState, ShellNotice, SystemLine, SendButton,
-   ComposerInput, TypingDots). Class names stay per look (.sk-, .tm-, .wa-) so markup and tests keep matching;
-   each look's palette variables (--sk-*, --tm-*, --wa-*) are declared in its own shell. */
+/* Shared chat-shell styles. Imported by ChatShell.svelte: Vite bundles it once as global CSS, so it is also
+   the home of the rules that style DOM rendered by the shared shell components (Avatar, MessageText,
+   ShellStatus, SenderName, MessageTime, PendingState, ShellNotice, SystemLine, SendButton, ComposerInput,
+   TypingDots). Class names stay per look (.sk-, .tm-, .wa-) so markup and tests keep matching; each look's
+   palette variables (--sk-*, --tm-*, --wa-*) are declared in its own shell. */
 
 /* Host: each look is its own inline-size container, so its width drives the <=720px layout. */
 .sk-host,
@@ -82,10 +82,17 @@
 .wa-txt {
 	white-space: pre-wrap;
 }
+/* MessageText is a div; WhatsApp's floated timestamp sits beside inline text, so keep wa-txt inline. */
+.wa-txt {
+	display: inline;
+}
 .sk-text {
 	overflow-wrap: anywhere;
 	line-height: 1.46;
 	min-width: 0;
+}
+.sk-line.failed .sk-text {
+	color: var(--sk-muted);
 }
 
 /* Screen-reader-only text (the typing status and WhatsApp's sender prefix). */

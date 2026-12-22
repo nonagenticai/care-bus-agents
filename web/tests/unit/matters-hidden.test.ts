@@ -9,8 +9,7 @@ import { session } from '../../src/lib/auth/session.svelte';
 import { MATTERS_ENABLED, RESEARCH_ENABLED } from '../../src/lib/features';
 import { meAs } from './me';
 import ResearchPage from '../../src/routes/admin/jobs/[job]/research/+page.svelte';
-import { load as researchLoad } from '../../src/routes/admin/jobs/[job]/research/+page';
-import { load as mattersLoad } from '../../src/routes/admin/jobs/[job]/matters/+page';
+import { load as jobLayoutLoad } from '../../src/routes/admin/jobs/[job]/+layout';
 
 afterEach(() => {
 	cleanup();
@@ -24,10 +23,15 @@ describe('legal matters hidden, research visible', () => {
 	});
 
 	it('the research page loads; the matters page redirects to the job dashboard', () => {
-		expect(() => researchLoad({ params: { job: 'customer_care_agent' } })).not.toThrow();
+		const job = 'customer_care_agent';
+		const at = (page: string) => ({
+			params: { job },
+			url: new URL(`http://localhost/admin/jobs/${job}${page}`),
+		});
+		expect(() => jobLayoutLoad(at('/research'))).not.toThrow();
 		let thrown: unknown;
 		try {
-			mattersLoad({ params: { job: 'customer_care_agent' } });
+			jobLayoutLoad(at('/matters'));
 		} catch (e) {
 			thrown = e;
 		}

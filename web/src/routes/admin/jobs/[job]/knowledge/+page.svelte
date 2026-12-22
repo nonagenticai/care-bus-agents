@@ -16,6 +16,7 @@
 	import Status from '$lib/ui/Status.svelte';
 	import Unavailable from '$lib/ui/Unavailable.svelte';
 	import Loading from '$lib/ui/Loading.svelte';
+	import TextButton from '$lib/ui/TextButton.svelte';
 	import { nextSort, type SortState } from '$lib/sort';
 	import { debounce } from '$lib/debounce';
 	import { setQuery } from '$lib/query';
@@ -125,7 +126,7 @@
 	{#if search}
 		<div class="empty">
 			{t('knowledge.sources.empty_filtered')}
-			<button class="btn" type="button" onclick={clearSearch}>{t('knowledge.clear_search')}</button>
+			<TextButton label={t('knowledge.clear_search')} onclick={clearSearch} />
 		</div>
 	{:else}
 		<div class="empty">{t('knowledge.sources.empty')}</div>
