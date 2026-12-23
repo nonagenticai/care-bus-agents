@@ -31,7 +31,8 @@ const messages = [
 		case_id: 'CASE-1',
 		call_id: 'CASE-1:0:faq:1',
 	},
-	{ conversation_id: 'c1', role: 'human', text: 'Hi, George here.', at_ms: 4 },
+	{ conversation_id: 'c1', role: 'human', text: 'Hi, George here.', at_ms: 4, case_id: 'CASE-1' },
+	{ conversation_id: 'c1', role: 'system', text: 'case closed', at_ms: 5 },
 ];
 
 const api = {
@@ -74,6 +75,7 @@ describe('console chat bubbles', () => {
 	it('labels agent messages and previews with the agent name, humans with the human label, customers unlabeled', async () => {
 		const { container } = render(ConsolePage);
 		await screen.findByText('It ships today.');
+		await screen.findByText('case closed');
 
 		const bubbles = [...container.querySelectorAll('.bub')];
 		expect(bubbles.map((b) => b.querySelector('.bwho')?.textContent ?? null)).toEqual([
@@ -89,5 +91,9 @@ describe('console chat bubbles', () => {
 			['bub', 'agent'],
 			['bub', 'agent'],
 		]);
+		// The bubble text, the system note (outside the bubbles) and the published-case notes stay intact.
+		expect(bubbles[0]?.querySelector('.txt')?.textContent?.trim()).toBe('Where is my order?');
+		expect(container.querySelector('.note:not(.cust)')?.textContent?.trim()).toBe('case closed');
+		expect(container.querySelectorAll('.note.cust')).toHaveLength(2);
 	});
 });
