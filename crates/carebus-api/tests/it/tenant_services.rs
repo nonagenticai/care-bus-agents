@@ -784,6 +784,125 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
     }
 }
 
+/// A strata_rag stub recording every `PUT /api/tenant/providers` as `(authorization, body)`.
+async fn providers_stub() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
+    let puts: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
+    let p = puts.clone();
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |h: HeaderMap, Json(body): Json<Value>| {
+            let p = p.clone();
+            async move {
+                let auth = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                p.lock().unwrap().push((auth, body));
+                Json(json!({}))
+            }
+        }),
+    );
+    (crate::common::fakes::serve(app).await, puts)
+}
+
+/// A platform-internal destination is never pushed to strata (`provider_host_not_allowed`); the other slots
+/// of the same owner still sync and the full-set PUT omits the skipped slot.
+#[tokio::test]
+async fn local_slot_sync_skips_platform_internal_destinations() {
+    let (rag, puts) = providers_stub().await;
+    let e = crate::common::env_with("ts-slot-skip", |c| {
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    for dest in ["https://api.nonagentic.ai/embed", "https://10.0.0.5/v1"] {
+        let (s, v) = services_put(
+            &e,
+            "embedding",
+            &admin(),
+            json!({
+                "destination_url": dest,
+                "api_format": "openai_embeddings",
+                "model": "embed-internal",
+                "token": "emb-secret",
+                "settings": {"dimensions": 1024}
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{dest}: {v}");
+        for (_, body) in puts.lock().unwrap().iter() {
+            assert!(
+                body.get("embed").is_none(),
+                "{dest} pushed the skipped slot: {body}"
+            );
+        }
+    }
+
+    // A public slot in the same owner still syncs, and its PUT omits the skipped embed slot.
+    let (s, v) = services_put(
+        &e,
+        "reranker",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "cohere_rerank",
+            "model": "rerank-1",
+            "token": "rerank-secret"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let got = puts.lock().unwrap();
+    let (auth, body) = got.last().expect("the reranker sync put");
+    assert_eq!(auth, &format!("Bearer {}", crate::common::fakes::RAG_TOKEN));
+    assert_eq!(body["rerank"]["dialect"], "cohere");
+    assert_eq!(body["rerank"]["model"], "rerank-1");
+    assert_eq!(body["rerank"]["api_key"], "rerank-secret");
+    assert!(body.get("embed").is_none(), "{body}");
+}
+
+/// Chat always pushes strata_rag's only accepted chat dialect (`openai`), whatever care-bus format the row
+/// saved.
+#[tokio::test]
+async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
+    let (rag, puts) = providers_stub().await;
+    let e = crate::common::env_with("ts-slot-chat-dialect", |c| {
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    for (api_format, model) in [
+        ("anthropic_messages", "claude-1"),
+        ("google_generate_content", "gemini-1"),
+    ] {
+        let (s, v) = services_put(
+            &e,
+            "llm_medium",
+            &admin(),
+            json!({
+                "destination_url": "https://93.184.216.34/v1",
+                "provider": "acme",
+                "api_format": api_format,
+                "model": model,
+                "token": "chat-secret"
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{api_format}: {v}");
+        let got = puts.lock().unwrap();
+        let (_, body) = got.last().expect("the chat sync put");
+        assert_eq!(body["chat"]["dialect"], "openai", "{api_format}: {body}");
+        assert_eq!(body["chat"]["model"], model, "{api_format}: {body}");
+        assert_eq!(
+            body["chat"]["api_key"], "chat-secret",
+            "{api_format}: {body}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn migration_0044_backfills_and_0045_drops_legacy_provider_tables() {
     // Initialise the shared test server + role, then take a fresh database.

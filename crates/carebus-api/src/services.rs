@@ -1715,14 +1715,36 @@ fn slot_dialect(slot: &str, api_format: Option<&str>) -> String {
         "embed" => "openai".to_string(),
         "rerank" => "cohere".to_string(),
         "ocr" => "mistral".to_string(),
-        "chat" => match api_format {
-            Some("openai_chat" | "inference_router") | None => "openai".to_string(),
-            Some(other) => other.to_string(),
-        },
+        // strata_rag implements only `openai` for `Capability::Chat`; every chat api_format maps to it.
+        "chat" => "openai".to_string(),
         "vision" => "openai".to_string(),
         "transcribe" => "openai".to_string(),
         _ => api_format.unwrap_or("openai").to_string(),
     }
+}
+
+/// Why a slot destination must not be pushed to strata: strata only accepts a public host
+/// (`provider_host_not_allowed`), and one refused row would fail the whole owner's full-set PUT.
+fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)> {
+    let parsed = reqwest::Url::parse(destination_url.trim()).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_end_matches('.')
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .to_ascii_lowercase();
+    let reason = if host == "api.nonagentic.ai" {
+        "platform_internal_destination"
+    } else if netguard::internal_hostname(&host) {
+        "internal_destination"
+    } else if let Ok(ip) = host.parse::<std::net::IpAddr>()
+        && !netguard::is_public(ip)
+    {
+        "non_public_destination"
+    } else {
+        return None;
+    };
+    Some((reason, host))
 }
 
 /// Push the tenant's current local registrations for one strata owner as a full set to
@@ -1776,6 +1798,10 @@ async fn sync_slot_owner(
         let Some(base_url) = destination_url else {
             continue;
         };
+        if let Some((reason, host)) = slot_sync_skip_reason(&base_url) {
+            tracing::info!(service = %service, host = %host, reason = %reason, "slot_sync_skipped");
+            continue;
+        }
         let Some(model) = model else { continue };
         let mut obj = json!({
             "base_url": base_url,
@@ -1925,6 +1951,55 @@ mod tests {
         .unwrap();
         let e = check_write_fields(llm, conflict, None).unwrap_err();
         assert_eq!(e[0].code, "clear_token_conflict", "{e:?}");
+    }
+
+    #[test]
+    fn slot_dialect_matches_what_strata_accepts() {
+        for fmt in [
+            "openai_chat",
+            "inference_router",
+            "anthropic_messages",
+            "google_generate_content",
+        ] {
+            assert_eq!(slot_dialect("chat", Some(fmt)), "openai", "{fmt}");
+        }
+        assert_eq!(slot_dialect("chat", None), "openai");
+        assert_eq!(slot_dialect("embed", Some("openai_embeddings")), "openai");
+        assert_eq!(slot_dialect("rerank", Some("cohere_rerank")), "cohere");
+        assert_eq!(slot_dialect("ocr", Some("/v1/ocr")), "mistral");
+        assert_eq!(slot_dialect("vision", Some("openai_chat")), "openai");
+        assert_eq!(
+            slot_dialect("transcribe", Some("/v1/audio/transcriptions")),
+            "openai"
+        );
+    }
+
+    #[test]
+    fn slot_sync_skip_reason_covers_platform_internal_hosts() {
+        for (url, reason) in [
+            (
+                "https://api.nonagentic.ai/v1",
+                "platform_internal_destination",
+            ),
+            ("https://minio.internal:9000/v1", "internal_destination"),
+            (
+                "https://carebus-api.ns.svc.cluster.local/v1",
+                "internal_destination",
+            ),
+            ("https://localhost:8080/v1", "internal_destination"),
+            ("https://printer.local/v1", "internal_destination"),
+            ("https://10.0.0.5/v1", "non_public_destination"),
+            ("https://100.64.0.7/v1", "non_public_destination"),
+            ("https://127.0.0.1/v1", "non_public_destination"),
+            ("https://[fd12:3456::10]/v1", "non_public_destination"),
+            ("https://[::1]/v1", "non_public_destination"),
+        ] {
+            let got = slot_sync_skip_reason(url);
+            assert_eq!(got.map(|(r, _)| r), Some(reason), "{url}");
+        }
+        for url in ["https://93.184.216.34/v1", "https://api.example.com/v1"] {
+            assert!(slot_sync_skip_reason(url).is_none(), "{url}");
+        }
     }
 
     #[test]
