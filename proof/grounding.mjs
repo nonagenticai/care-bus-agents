@@ -28,9 +28,11 @@
  * a new connector that carried a fact through, and new safe phrasing that a boundary split apart.
  * A refusal is accepted only when:
  *
- *   - Unicode normalisation is applied FIRST and ONLY for the curly apostrophe (U+2019 → ') and
- *     the Unicode dash variants (U+2010–U+2015, U+2212 → ASCII '-'), so "don’t" and "pages 3–5"
- *     still work. Any remaining non-ASCII character rejects the whole answer: fullwidth digits
+ *   - Unicode normalisation is applied FIRST and ONLY for the typographic single quotes/apostrophes
+ *     (U+2018/U+2019 → '), typographic double quotes (U+201C/U+201D → "), NBSP (U+00A0 → ASCII
+ *     space) and the Unicode dash variants (U+2010–U+2015, U+2212 → ASCII '-'), so "don’t",
+ *     “quoted”, NBSP-separated text and "pages 3–5" still work. Any remaining non-ASCII character
+ *     rejects the whole answer: fullwidth digits
  *     and operators ("３－３", "２０２２", "＄１００", "１００％", "２＋２＝４"), Arabic-Indic and
  *     Devanagari digits, superscript/mathematical and circled digits ("𝟚𝟘𝟚𝟚", "②⓪②②"),
  *     fullwidth hyphen U+FF0D ("pages 3－5" is rejected rather than normalised) and any other
@@ -69,6 +71,12 @@
  *     pass; and
  *   - the answer as a whole is tied to the grounding material or an explicit inability to answer.
  *
+ * Value-free meta-refusals such as "The sources don't mention that the documents contain the
+ * answer." are accepted: the clause is an absence tied to the grounding material, the closed
+ * vocabulary admits only refusal-domain words, and no factual value is conveyed. The same shape
+ * with any factual counterpart ("the documents contain Argentina", "the answer is 3-3") still
+ * fails the vocabulary or digit gate.
+ *
  * Tokens are `[\p{L}]+(?:['’][\p{L}]+)?`, lowercased with apostrophes stripped ("don't" → "dont",
  * "it's" → "its", "Argentina's" → "argentinas") so vocabulary entries are consistent. Safe idiom
  * tails ("as well (as)", "as requested", "as of today/now", "after the latest update", "after
@@ -84,14 +92,18 @@
  */
 
 /**
- * The ONLY Unicode normalisation applied before validation: curly apostrophe (U+2019) to ASCII
- * apostrophe, and the Unicode dash variants (hyphen U+2010, non-breaking hyphen U+2011, figure
- * dash U+2012, en dash U+2013, em dash U+2014, horizontal bar U+2015, minus U+2212) to ASCII
- * hyphen-minus. So "don’t" and "pages 3–5" keep working. Every other non-ASCII character is then
- * rejected outright (see NON_ASCII below) — fullwidth digits/operators such as "３－３" or "＄１００",
- * Arabic-Indic/Devanagari digits, superscript/circled digits and fullwidth hyphen U+FF0D included.
+ * The ONLY Unicode normalisation applied before validation: typographic single quotes/apostrophes
+ * (U+2018/U+2019) to ASCII apostrophe, typographic double quotes (U+201C/U+201D) to ASCII double
+ * quote, NBSP (U+00A0) to ASCII space, and the Unicode dash variants (hyphen U+2010, non-breaking
+ * hyphen U+2011, figure dash U+2012, en dash U+2013, em dash U+2014, horizontal bar U+2015, minus
+ * U+2212) to ASCII hyphen-minus. So "don’t", “quoted”, NBSP-separated text and "pages 3–5" keep
+ * working. Every other non-ASCII character is then rejected outright (see NON_ASCII below) —
+ * fullwidth digits/operators such as "３－３" or "＄１００", Arabic-Indic/Devanagari digits,
+ * superscript/circled digits and fullwidth hyphen U+FF0D included.
  */
-const APOSTROPHE_VARIANTS = /\u2019/g;
+const APOSTROPHE_VARIANTS = /[\u2018\u2019]/g;
+const QUOTE_VARIANTS = /[\u201C\u201D]/g;
+const NBSP_VARIANTS = /\u00A0/g;
 const DASH_VARIANTS = /[\u2010-\u2015\u2212]/g;
 
 /** Any non-ASCII character left after normalisation rejects the whole answer. */
@@ -155,15 +167,15 @@ const GROUNDING =
  * inability+target. They are handled by NOT_PRESENT below.
  */
 const INABILITY =
-	/\b(?:don['’]t\s+have|do\s+not\s+have|doesn['’]t\s+have|does\s+not\s+have|didn['’]t\s+have|did\s+not\s+have|have\s+no|has\s+no|wasn['’]t\s+able(?:\s+to)?|was\s+not\s+able(?:\s+to)?|weren['’]t\s+able(?:\s+to)?|were\s+not\s+able(?:\s+to)?|(?:i\s+am\s+|i['’]m\s+)?(?:not\s+able|unable)(?:\s+to)?|don['’]t|do\s+not|doesn['’]t|does\s+not|didn['’]t|did\s+not|aren['’]t|are\s+not|wasn['’]t|was\s+not|weren['’]t|were\s+not|cannot|can['’]t|couldn['’]t|could\s+not|wouldn['’]t|would\s+not|won['’]t|will\s+not|am\s+not|unable(?:\s+to)?|no\s+information|not\s+covered)\b/i;
+	/\b(?:don['’]t\s+have|do\s+not\s+have|doesn['’]t\s+have|does\s+not\s+have|didn['’]t\s+have|did\s+not\s+have|have\s+no|has\s+no|had\s+no|(?:haven['’]t|hasn['’]t|hadn['’]t)\s+been\s+able(?:\s+to)?|(?:have|has|had)\s+not\s+been\s+able(?:\s+to)?|(?:wasn['’]t|was\s+not|weren['’]t|were\s+not|isn['’]t|is\s+not|aren['’]t|are\s+not)\s+able(?:\s+to)?|(?:was|were|is|are|am)\s+unable(?:\s+to)?|(?:was|were|is|are|am)\s+not\s+able(?:\s+to)?|(?:i\s+am\s+|i['’]m\s+)?(?:not\s+able|unable)(?:\s+to)?|haven['’]t|hasn['’]t|hadn['’]t|have\s+not|has\s+not|had\s+not|don['’]t|do\s+not|doesn['’]t|does\s+not|didn['’]t|did\s+not|aren['’]t|are\s+not|wasn['’]t|was\s+not|weren['’]t|were\s+not|cannot|can['’]t|couldn['’]t|could\s+not|wouldn['’]t|would\s+not|won['’]t|will\s+not|am\s+not|unable(?:\s+to)?|no\s+information|not\s+covered)\b/i;
 
 /** What the inability must concern: an answer, the sources, knowledge or help (no bare pronouns). */
 const TARGET =
-	/\b(?:answer(?:ed|s)?|information|help|sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\s+base)?|mention(?:ed|s)?|cover(?:ed|s)?|contain(?:ed|s)?|includ(?:e[ds]?|ing)|provide[ds]?|find|say|says|tell|told|pages?|lines?|sections?)\b/i;
+	/\b(?:answer(?:ed|s)?|information|help|sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\s+base)?|mention(?:ed|s)?|cover(?:ed|s)?|contain(?:ed|s)?|includ(?:e[ds]?|ing)|provide[ds]?|finds?|found|locate[ds]?|say|says|tell|told|pages?|lines?|sections?)\b/i;
 
 /** Explicit inability-to-answer/information/help phrases; never a bare "it"/"that"/"this". */
 const EXPLICIT_REFUSAL =
-	/\b(?:couldn['’]t|cannot|can['’]t|unable\s+to|not\s+able(?:\s+to)?|wasn['’]t\s+able|was\s+not\s+able|weren['’]t\s+able|were\s+not\s+able|don['’]t\s+have|do\s+not\s+have|doesn['’]t\s+have|does\s+not\s+have|have\s+no|has\s+no|won['’]t|will\s+not)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|contain(?:s|ed)?|includ(?:e[ds]?|ing)|files?|materials?|pdfs?|knowledge)\b/i;
+	/\b(?:couldn['’]t|cannot|can['’]t|(?:was|were|is|are|am)\s+unable(?:\s+to)?|(?:was|were|is|are|am)\s+not\s+able(?:\s+to)?|(?:wasn['’]t|weren['’]t|isn['’]t|aren['’]t)\s+able(?:\s+to)?|not\s+able(?:\s+to)?|unable\s+to|(?:haven['’]t|hasn['’]t|hadn['’]t|have\s+not|has\s+not|had\s+not)(?:\s+been\s+able)?|(?:don['’]t|do\s+not|doesn['’]t|does\s+not|didn['’]t|did\s+not)\s+have|have\s+no|has\s+no|had\s+no|won['’]t|will\s+not)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|contain(?:s|ed)?|includ(?:e[ds]?|ing)|files?|materials?|pdfs?|knowledge)\b/i;
 
 /** Explicit absence phrases that tie a refusal without a grounding noun: "there is no mention", "there's nothing". */
 const EXPLICIT_ABSENCE =
@@ -187,6 +199,7 @@ const ABSENCE = new RegExp(
 			'does\\s+not\\s+cover',
 			'none\\s+of\\s+(?:the\\s+)?(?:(?:provided|uploaded|supplied|available|relevant|given|shared|existing|reference|additional|other|these|those|your|our)\\s+)*(?:sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\\s+base)?)\\s+(?:mention(?:s|ed)?|cover(?:s|ed)?|contain(?:s|ed)?|include[ds]?|answer(?:s|ed)?|provide[ds]?|say|tell|show(?:s|ed)?)',
 			'(?:there\\s+(?:is|are|was|were)|there[\'’]s)\\s+nothing',
+			'there\\s+(?:isn[\'’]t|is\\s+not|aren[\'’]t|are\\s+not|wasn[\'’]t|was\\s+not|weren[\'’]t|were\\s+not)\\s+(?:any\\s+|a\\s+|an\\s+)?(?:(?:relevant|additional|other|more)\\s+)?(?:information|mention|answer|record|trace|anything)\\b',
 			'nothing\\s+(?:in|from|about)',
 		].join('|') +
 		')\\b',
@@ -243,7 +256,7 @@ const ALLOWED_VOCAB = new Set([
 	// auxiliaries / copulas / contractions
 	'is', 'are', 'am', 'was', 'were', 'be', 'been', 'do', 'does', 'did', 'have', 'has', 'had',
 	'will', 'would', 'can', 'could', 'cannot', 'cant', 'couldnt', 'dont', 'doesnt', 'didnt',
-	'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt',
+	'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt', 'havent', 'hasnt', 'hadnt',
 	// negation
 	'not', 'no',
 	// prepositions / conjunctions / additive and temporal fillers
@@ -262,9 +275,11 @@ const ALLOWED_VOCAB = new Set([
 	'answer', 'answers', 'answered', 'help', 'mention', 'mentions', 'mentioned', 'record', 'trace',
 	'more', 'cover', 'covers',
 	'covered', 'contain', 'contains', 'contained', 'include', 'includes', 'included',
-	'provide', 'provides', 'provided', 'find', 'finds', 'found', 'say', 'says', 'tell', 'told',
+	'provide', 'provides', 'provided', 'find', 'finds', 'found', 'locate', 'locates', 'located',
+	'say', 'says', 'tell', 'told',
 	'show', 'shows', 'showed', 'including', 'unable', 'able', 'seem', 'seems', 'see', 'sees',
-	'checked', 'check', 'review', 'reviewed', 'given', 'anywhere', 'available', 'present',
+	'seen', 'got', 'checked', 'check', 'review', 'reviewed', 'given', 'anywhere', 'available',
+	'present',
 	'listed', 'enough', 'relevant',
 	// refusal-domain qualifiers / framing
 	'upload', 'uploaded', 'supplied', 'reference', 'existing', 'shared', 'additional', 'gave',
@@ -280,7 +295,7 @@ const GUARDED_TOKENS = new Set([
 	'is', 'are', 'am', 'was', 'were', 'be', 'been', 'being', 'has', 'have', 'had',
 	'do', 'does', 'did', 'will', 'would', 'can', 'could', 'cannot', 'cant', 'couldnt',
 	'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt',
-	'no', 'not',
+	'havent', 'hasnt', 'hadnt', 'no', 'not',
 ]);
 
 /** Function words: allowed anywhere in a refusal clause without a covering refusal phrase. */
@@ -576,7 +591,11 @@ function isGroundedClause(clause) {
  */
 export function isGroundedReply(answer) {
 	if (typeof answer !== 'string') return false;
-	const normalised = answer.replace(APOSTROPHE_VARIANTS, "'").replace(DASH_VARIANTS, '-');
+	const normalised = answer
+		.replace(APOSTROPHE_VARIANTS, "'")
+		.replace(QUOTE_VARIANTS, '"')
+		.replace(NBSP_VARIANTS, ' ')
+		.replace(DASH_VARIANTS, '-');
 	if (NON_ASCII.test(normalised)) return false;
 	if (DISALLOWED_SYMBOLS.test(normalised)) return false;
 	if (isQualifier(normalised)) return true;
@@ -1529,11 +1548,6 @@ export const GROUNDING_SAMPLES = Object.freeze([
 		answer: "I don’t have information about that in the sources.",
 		grounded: true,
 		why: "control: curly apostrophe U+2019 normalizes to ASCII apostrophe",
-	},
-	{
-		answer: "I can't find it in pages 3–5 of the sources.",
-		grounded: true,
-		why: "control: en dash U+2013 normalizes so the page range logic still works",
 	},
 	// --- rejected: non-ASCII / fullwidth / odd-digit bypass (#179 audit fix5 F1) ---
 	{

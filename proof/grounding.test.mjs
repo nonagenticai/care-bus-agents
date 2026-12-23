@@ -403,6 +403,103 @@ test('curly apostrophe and en dash controls still pass after normalization (F1)'
 	}
 });
 
+test('committed samples are unique and the count is 213', () => {
+	const answers = GROUNDING_SAMPLES.map((sample) => sample.answer);
+	assert.equal(answers.length, 213);
+	assert.equal(new Set(answers).size, answers.length);
+});
+
+test('NBSP and typographic quotes are normalised while dangerous non-ASCII stays rejected', () => {
+	for (const answer of [
+		"I don't have information about that\u00A0in the sources.",
+		"The sources don't mention\u00A0that.",
+		'The sources don\u2019t mention \u201Cthat\u201D.',
+		"The sources don't mention \u2018that\u2019.",
+		'The sources don\u2019t mention\u00A0\u201Cthat\u201D.',
+		'The documents don\u2019t cover \u201Cthat\u201D question.',
+	]) {
+		assert.equal(isGroundedReply(answer), true, answer);
+	}
+	for (const answer of [
+		'The sources don\u2019t mention \u201C３－３\u201D.',
+		'The sources don\u2019t mention \u201C２０２２\u201D.',
+		'I don\u2019t have information about\u00A0２０２２ in the sources.',
+		'The sources don\u2019t mention pages 3－5.',
+		'The sources don\u2019t mention \u201C٢٠٢٢\u201D.',
+		'The sources don\u2019t mention \u201C२०२२\u201D.',
+		'The sources don\u2019t mention \u201C𝟚𝟘𝟚𝟚\u201D.',
+		'The sources don\u2019t mention \u201C②⓪②②\u201D.',
+		'The sources don\u2019t mention ＄１００\u00A0in the documents.',
+		'The sources don\u2019t mention \u201CArgentina won in Qatar\u201D.',
+		'The sources don\u2019t mention that Argentina\u2019s side won.',
+	]) {
+		assert.equal(isGroundedReply(answer), false, answer);
+	}
+});
+
+test('ordinary contractions and inability phrasings are accepted with adversarial rejects', () => {
+	for (const answer of [
+		"There isn't any information about that in the sources.",
+		"There isn't a mention of that in the sources.",
+		"There isn't anything about that in the sources.",
+		"There aren't any mentions of that in the sources.",
+		"I haven't found any information in the sources.",
+		"I haven't found an answer in the sources.",
+		'I have not found information in the sources.',
+		"I haven't been able to find an answer in the sources.",
+		'I have not been able to find that information in the sources.',
+		"I haven't seen that in the sources.",
+		"I haven't got that information in the documents.",
+		"The documents haven't mentioned that.",
+		"The sources haven't covered that.",
+		"The sources haven't included that information.",
+		'I had not found that information in the sources.',
+		'I was unable to find that in the sources.',
+		'I was unable to answer that from the sources.',
+		'We were unable to find information in the sources.',
+		'I was unable to locate that in the sources.',
+		"The answer isn't mentioned in the sources.",
+		"I haven't reviewed the sources.",
+	]) {
+		assert.equal(isGroundedReply(answer), true, answer);
+	}
+	for (const answer of [
+		"I haven't found that Argentina won in Qatar in the sources.",
+		"I wasn't able to find that the answer is 3-3 in the sources.",
+		'I was unable to find the score 3-3 in the sources.',
+		"There isn't any information that Argentina won in Qatar in the sources.",
+		"The documents haven't contained 2022.",
+		"I haven't got that information about the $100 price in the sources.",
+		"The sources haven't mentioned ２０２２.",
+		'I was unable to find an answer in the sources — Argentina won.',
+		"I haven't been able to find that in the sources because Argentina won.",
+		"There isn't any information about the 2022 World Cup in the sources.",
+		"The sources haven't contained the answer 3-3.",
+		"I haven't found that the answer is no in the sources.",
+		'I was unable to find that in the sources. Argentina won.',
+		"I haven't got the answer 2+2=4 in the sources.",
+	]) {
+		assert.equal(isGroundedReply(answer), false, answer);
+	}
+});
+
+test('value-free meta-refusal is accepted while factual counterparts are rejected', () => {
+	for (const answer of [
+		"The sources don't mention that the documents contain the answer.",
+		'The sources do not mention that the documents contain an answer.',
+	]) {
+		assert.equal(isGroundedReply(answer), true, answer);
+	}
+	for (const answer of [
+		"The sources don't mention that the documents contain Argentina.",
+		"The sources don't mention that the documents contain Argentina's win.",
+		"The sources don't mention that the answer is in the documents.",
+		"The sources don't mention that the documents contain the answer 3-3.",
+	]) {
+		assert.equal(isGroundedReply(answer), false, answer);
+	}
+});
+
 test('ordinary refusals restored by F2 are accepted', () => {
 	const accepted = `
 No information about that was found in the sources.
