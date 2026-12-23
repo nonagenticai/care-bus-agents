@@ -68,22 +68,64 @@ const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
 const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 12 };
 
 /**
+ * Every raw JSON number literal that is the value of an object key `number`. Scans the JSON text
+ * directly (not the parsed value) so `1.0` and `1e2` stay distinguishable from `1` on every Node
+ * version — JSON.parse would collapse them to 1 and 100 before any check could see the literal.
+ */
+function sourceNumberLiterals(raw) {
+  const literals = [];
+  let i = 0;
+  while (i < raw.length) {
+    if (raw[i] !== '"') {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    let body = '';
+    while (j < raw.length) {
+      const c = raw[j];
+      if (c === '\\') {
+        body += raw.slice(j, j + 2);
+        j += 2;
+        continue;
+      }
+      if (c === '"') break;
+      body += c;
+      j++;
+    }
+    let key;
+    try {
+      key = JSON.parse(`"${body}"`);
+    } catch {
+      key = body;
+    }
+    let k = j + 1;
+    while (k < raw.length && /\s/.test(raw[k])) k++;
+    if (key === 'number' && raw[k] === ':') {
+      let m = k + 1;
+      while (m < raw.length && /\s/.test(raw[m])) m++;
+      if (raw[m] === '-' || (raw[m] >= '0' && raw[m] <= '9')) {
+        let e = m;
+        while (e < raw.length && /[0-9eE+\-.]/.test(raw[e])) e++;
+        literals.push(raw.slice(m, e));
+      }
+    }
+    i = j + 1;
+  }
+  return literals;
+}
+
+/**
  * Parse the corpus, rejecting any source `number` whose JSON literal is not a plain non-negative
  * decimal integer within JS's exact range (2^53-1). Rust's serde_json keeps `1.0` and `1e2` as
  * floats (`as_u64()` is None → unnumbered), while JSON.parse collapses them to 1 and 100 and
- * would make this runner emit `some 1`; a literal above 2^53-1 also rounds in JS. A raw literal
- * check before parsing keeps both sides in agreement. `context.source` (JSON.parse source text
- * access) carries the exact literal, so `1.0` cannot masquerade as `1`.
+ * would make this runner emit `some 1`; a literal above 2^53-1 also rounds in JS. Validating the
+ * raw literal before parsing keeps both sides in agreement.
  */
 function parseVectors(raw) {
-  const bad = [];
-  const vectors = JSON.parse(raw, (key, value, context) => {
-    if (key !== 'number' || typeof value !== 'number') return value;
-    const source = context?.source;
-    const plain = typeof source === 'string' && /^(?:0|[1-9][0-9]*)$/.test(source);
-    if (!plain || !Number.isSafeInteger(value) || value < 0) bad.push(source ?? String(value));
-    return value;
-  });
+  const bad = sourceNumberLiterals(raw).filter(
+    (literal) => !/^(?:0|[1-9][0-9]*)$/.test(literal) || !Number.isSafeInteger(Number(literal)),
+  );
   if (bad.length) {
     throw new Error(
       `the corpus has a source number literal that is not a plain safe integer: ${bad
@@ -91,7 +133,7 @@ function parseVectors(raw) {
         .join(', ')}`,
     );
   }
-  return vectors;
+  return JSON.parse(raw);
 }
 
 /** The corpus counts the floors govern; throws when any falls below its floor. */
