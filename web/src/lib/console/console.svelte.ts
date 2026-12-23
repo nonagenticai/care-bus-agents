@@ -100,7 +100,7 @@ export class ConsoleStore {
 		if (!e.consumer_group) return null;
 		return this.acked.has(busKey(e)) ? 'acked' : 'pending';
 	}
-	/** Deduped on conversation_id|role|at_ms: SSE and the server log both deliver the same event. */
+	/** Deduped on conversation_id|role|at_ms|case_id|text: SSE and the server log both deliver the same event. */
 	addChat(e: ChatEvent) {
 		const k = chatKey(e);
 		if (this.seenChat.has(k)) return;

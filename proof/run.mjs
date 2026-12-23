@@ -67,6 +67,33 @@ const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
 // fails the Job in seconds. Raising a floor is a deliberate act; lowering one is a finding.
 const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 12 };
 
+/**
+ * Parse the corpus, rejecting any source `number` whose JSON literal is not a plain non-negative
+ * decimal integer within JS's exact range (2^53-1). Rust's serde_json keeps `1.0` and `1e2` as
+ * floats (`as_u64()` is None → unnumbered), while JSON.parse collapses them to 1 and 100 and
+ * would make this runner emit `some 1`; a literal above 2^53-1 also rounds in JS. A raw literal
+ * check before parsing keeps both sides in agreement. `context.source` (JSON.parse source text
+ * access) carries the exact literal, so `1.0` cannot masquerade as `1`.
+ */
+function parseVectors(raw) {
+  const bad = [];
+  const vectors = JSON.parse(raw, (key, value, context) => {
+    if (key !== 'number' || typeof value !== 'number') return value;
+    const source = context?.source;
+    const plain = typeof source === 'string' && /^(?:0|[1-9][0-9]*)$/.test(source);
+    if (!plain || !Number.isSafeInteger(value) || value < 0) bad.push(source ?? String(value));
+    return value;
+  });
+  if (bad.length) {
+    throw new Error(
+      `the corpus has a source number literal that is not a plain safe integer: ${bad
+        .slice(0, 5)
+        .join(', ')}`,
+    );
+  }
+  return vectors;
+}
+
 /** The corpus counts the floors govern; throws when any falls below its floor. */
 function assertVectorFloors(vectors) {
   const counts = {
@@ -412,13 +439,13 @@ function leanChars(text) {
   return `[${parts.join(',')}]`;
 }
 
-/** A Lean `Option Nat` literal for a JSON source number: finite positive integers only, matching
- * the Rust `as_u64` + `> 0` gate. Zero, negatives, fractions, NaN/Infinity and non-numbers are
- * unnumbered (`none`) so the generated theorem cannot disagree with the model. */
+/** A Lean `Option Nat` literal for a JSON source number: safe positive integers only, matching
+ * the Rust `as_u64` + `> 0` gate for values JSON can carry exactly. Zero, negatives, fractions,
+ * values above 2^53-1 (e.g. 1e21, which JSON.parse rounds), NaN/Infinity and non-numbers are
+ * unnumbered (`none`); the corpus validator rejects non-plain literals such as `1.0`/`1e2`
+ * before they can collapse into an integer here. */
 function leanOptNat(n) {
-  return typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n) && n > 0
-    ? `some ${n}`
-    : 'none';
+  return Number.isSafeInteger(n) && n > 0 ? `some ${n}` : 'none';
 }
 
 /**
@@ -543,7 +570,7 @@ async function leanProof(work) {
   };
 
   const rawVectors = await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8');
-  const vectors = JSON.parse(rawVectors);
+  const vectors = parseVectors(rawVectors);
   const counts = assertVectorFloors(vectors);
   const model = await readFile(path.join(PROOF_ROOT, 'CareBusModel.lean'), 'utf8');
   const assembled = assembleLean(model, vectors);
@@ -572,7 +599,7 @@ async function main() {
   // The corpus is the proof's input: a weakened one stops the run before any service is called,
   // so a deleted vector costs seconds and can never be mistaken for a BDD or prover failure.
   try {
-    assertVectorFloors(JSON.parse(await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8')));
+    assertVectorFloors(parseVectors(await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8')));
   } catch (error) {
     failures.push(error.message);
     attestation.finished_at = new Date().toISOString();
@@ -659,4 +686,4 @@ if (invokedDirectly) {
   });
 }
 
-export { assembleLean, axiomReport, leanChars, leanOptNat };
+export { assembleLean, axiomReport, leanChars, leanOptNat, parseVectors };

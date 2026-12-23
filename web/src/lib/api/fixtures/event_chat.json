@@ -3,5 +3,6 @@
   "role": "agent",
   "text": "Thanks, I have everything I need. Checking this for you now.",
   "case_id": "CASE-5eed0001",
+  "ack": true,
   "at_ms": 1792058400000
 }

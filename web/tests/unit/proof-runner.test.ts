@@ -22,10 +22,10 @@ type Kind = keyof typeof FLOORS;
 
 type Corpus = Record<Kind, unknown[]> & Record<string, unknown>;
 
-/** Run the proof runner against `corpus` in a throwaway PROOF_ROOT. */
-function runProof(corpus: Corpus) {
+/** Run the proof runner against raw corpus JSON in a throwaway PROOF_ROOT. */
+function runProofRaw(raw: string) {
 	const dir = mkdtempSync(join(tmpdir(), 'carebus-proof-'));
-	writeFileSync(join(dir, 'carebus-vectors.json'), JSON.stringify(corpus));
+	writeFileSync(join(dir, 'carebus-vectors.json'), raw);
 	const started = Date.now();
 	const run = spawnSync('node', [join(REPO, 'proof', 'run.mjs')], {
 		encoding: 'utf8',
@@ -43,6 +43,11 @@ function runProof(corpus: Corpus) {
 		},
 	});
 	return { ...run, elapsedMs: Date.now() - started };
+}
+
+/** Run the proof runner against `corpus` in a throwaway PROOF_ROOT. */
+function runProof(corpus: Corpus) {
+	return runProofRaw(JSON.stringify(corpus));
 }
 
 describe('the proof runner refuses a weakened corpus', () => {
@@ -68,7 +73,7 @@ describe('the proof runner refuses a weakened corpus', () => {
 		});
 	}
 
-	it('emits only finite positive integer source numbers as Lean `some n`', () => {
+	it('emits only safe positive integer source numbers as Lean `some n`', () => {
 		const runner = pathToFileURL(join(REPO, 'proof', 'run.mjs')).href;
 		const script = `
 			import { assembleLean } from ${JSON.stringify(runner)};
@@ -81,6 +86,8 @@ describe('the proof runner refuses a weakened corpus', () => {
 						{ number: 0 },
 						{ number: -1 },
 						{ number: 1.5 },
+						{ number: 1e21 },
+						{ number: 9007199254740993 },
 						{ number: NaN },
 						{ number: Infinity },
 						{ number: null },
@@ -104,6 +111,26 @@ describe('the proof runner refuses a weakened corpus', () => {
 			},
 		});
 		expect(run.status, run.stderr).toBe(0);
-		expect(run.stdout).toContain('CareBus.composeFaq [some 2, none, none, none, none, none, none, none] [1]');
+		// 1e21 and 2^53+1 are not safe integers in JS; they must not become `some` (1e21 would
+		// otherwise have produced invalid Lean `some 1e+21`).
+		expect(run.stdout).toContain(
+			'CareBus.composeFaq [some 2, none, none, none, none, none, none, none, none, none] [1]',
+		);
+	});
+
+	it('refuses raw float, exponent and unsafe source number literals before any service call', () => {
+		const raw = readFileSync(VECTORS, 'utf8');
+		for (const literal of ['1.0', '1e2', '1e21', '9007199254740992', '9007199254740993', '-1']) {
+			const corpus = raw.replace('"number": 1', `"number": ${literal}`);
+			expect(corpus, `the real corpus carries an integer number to replace with ${literal}`).not.toBe(raw);
+			const run = runProofRaw(corpus);
+			expect(run.status, `${literal}: ${run.stderr}`).toBe(1);
+			expect(run.stdout).toContain('"verdict":"FAIL"');
+			expect(run.stdout).toContain('not a plain safe integer');
+			// No prover, no BDD: the raw corpus literal is rejected first.
+			expect(run.stdout).not.toContain('"lean"');
+			expect(run.stdout).not.toContain('"bdd"');
+			expect(run.elapsedMs).toBeLessThan(15_000);
+		}
 	});
 });

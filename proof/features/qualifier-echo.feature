@@ -14,7 +14,7 @@ Feature: A direct answer fills the field the agent asked for
     When the interaction reads the extraction
     Then the language slot is "nl"
     And the wrapper keys are not slots
-    # Verify: crates/carebus/src/interaction.rs (test a_wrapped_extraction_is_unwrapped)
+    # Verify: crates/carebus/src/interaction.rs (test a_wrapped_extraction_is_unwrapped_and_the_wrapper_is_removed)
 
   @verify=carebus-qualifier-echoed-answer
   Scenario: the answer to the question fills the field

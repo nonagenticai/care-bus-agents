@@ -342,6 +342,93 @@ describe('ConsoleStore', () => {
 		expect(s.chat.at(-1)).toMatchObject({ role: 'agent_delta', text: 'partial answer' });
 	});
 
+	it('replaces a retried attempt preview instead of concatenating it', () => {
+		const s = new ConsoleStore();
+		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({
+			conversation_id: 'c1',
+			...m,
+		});
+		for (const m of [
+			say({ role: 'agent', text: 'Checking this for you now.', at_ms: 1, case_id: 'CASE-1', ack: true }),
+			say({
+				role: 'agent_delta',
+				text: 'first attempt ',
+				at_ms: 2,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:1',
+			}),
+			say({
+				role: 'agent_delta',
+				text: 'partial',
+				at_ms: 2,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:1',
+			}),
+			say({
+				role: 'agent_delta',
+				text: 'second attempt',
+				at_ms: 3,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:2',
+			}),
+		]) {
+			s.addChat(m);
+		}
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['agent', 'Checking this for you now.'],
+			['agent_delta', 'second attempt'],
+		]);
+	});
+
+	it('keeps a live preview when the acknowledgement races after it or the final reply is empty', () => {
+		const s = new ConsoleStore();
+		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({
+			conversation_id: 'c1',
+			...m,
+		});
+		for (const m of [
+			say({
+				role: 'agent_delta',
+				text: 'part ',
+				at_ms: 1,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:1',
+			}),
+			say({ role: 'agent', text: 'Checking this for you now.', at_ms: 2, case_id: 'CASE-1', ack: true }),
+			say({ role: 'agent', text: '', at_ms: 3, case_id: 'CASE-1', ack: false }),
+			say({
+				role: 'agent_delta',
+				text: 'two',
+				at_ms: 4,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:1',
+			}),
+		]) {
+			s.addChat(m);
+		}
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['agent_delta', 'part two'],
+			['agent', 'Checking this for you now.'],
+			['agent', ''],
+		]);
+		// Only a non-empty marked final reply supersedes the live preview; late deltas are dropped.
+		s.addChat(say({ role: 'agent', text: 'Final answer.', at_ms: 5, case_id: 'CASE-1', ack: false }));
+		s.addChat(
+			say({
+				role: 'agent_delta',
+				text: 'late',
+				at_ms: 6,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:1',
+			}),
+		);
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['agent', 'Checking this for you now.'],
+			['agent', ''],
+			['agent', 'Final answer.'],
+		]);
+	});
+
 	it('keeps same-text messages that differ in role or time', () => {
 		const s = new ConsoleStore();
 		s.addChat(msg('customer', 'ok', 1));

@@ -379,8 +379,8 @@ async fn set_key(bus: &Bus, key: &str, value: &str) {
         .unwrap();
 }
 
-/// Every `agent_delta` text in a conversation's log, in log order.
-async fn preview_texts(bus: &Bus, conv: &str) -> Vec<String> {
+/// Every `agent_delta` event in a conversation's log, in log order.
+async fn previews(bus: &Bus, conv: &str) -> Vec<carebus::chat::ChatEvent> {
     let log: Vec<String> = redis::cmd("LRANGE")
         .arg(carebus::chat::log_key(bus, conv))
         .arg(0)
@@ -391,7 +391,6 @@ async fn preview_texts(bus: &Bus, conv: &str) -> Vec<String> {
     log.iter()
         .map(|raw| serde_json::from_str::<carebus::chat::ChatEvent>(raw).unwrap())
         .filter(|e| e.role == carebus::chat::AGENT_DELTA)
-        .map(|e| e.text)
         .collect()
 }
 
@@ -440,10 +439,15 @@ async fn a_streamed_answer_previews_in_order_from_the_one_executor() {
     .await;
     let _ = wait_entries(&bus, &bus.streams.tool("faq"), 1, is_response).await;
     task.abort();
+    let deltas = previews(&bus, "conv-1").await;
     assert_eq!(
-        preview_texts(&bus, "conv-1").await,
+        deltas.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
         vec!["Conveyor ", "is a game ", "of life."],
         "the deltas are appended in the order the model produced them"
+    );
+    assert!(
+        deltas.iter().all(|e| e.call_id.as_deref() == Some("C-P")),
+        "every delta carries the call that produced it: {deltas:?}"
     );
 }
 
@@ -477,7 +481,7 @@ async fn a_stopping_verdict_suppresses_the_preview() {
     let _ = wait_entries(&bus, &bus.streams.tool("faq"), 1, is_response).await;
     task.abort();
     assert!(
-        preview_texts(&bus, "conv-2").await.is_empty(),
+        previews(&bus, "conv-2").await.is_empty(),
         "a failed-closed gate previews nothing"
     );
 }
