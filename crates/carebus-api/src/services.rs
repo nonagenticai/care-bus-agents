@@ -2277,7 +2277,7 @@ pub struct SlotSyncDrained {
 pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncDrained> {
     let due: Vec<(i64, String, i32, bool, i64)> = {
         let mut tx = begin_scoped(&st.db, tenant, None).await?;
-        let rows = sqlx::query_as(
+        sqlx::query_as(
             "SELECT id, service, attempts, force_push, revision
                FROM slot_sync_outbox
               WHERE status <> 'succeeded' AND next_attempt_at <= now()
@@ -2286,8 +2286,7 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
         )
         .bind(SLOT_SYNC_BATCH)
         .fetch_all(&mut *tx)
-        .await?;
-        rows
+        .await?
     };
     let mut out = SlotSyncDrained::default();
     for (id, service, attempts, force_push, revision) in due {
