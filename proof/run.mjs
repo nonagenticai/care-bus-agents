@@ -68,50 +68,99 @@ const VECTORS_FILE = env('VECTORS_FILE', 'carebus-vectors.json');
 const VECTOR_FLOORS = { strip: 24, newlines: 8, faq: 12 };
 
 /**
- * Every raw JSON number literal that is the value of an object key `number`. Scans the JSON text
- * directly (not the parsed value) so `1.0` and `1e2` stay distinguishable from `1` on every Node
- * version — JSON.parse would collapse them to 1 and 100 before any check could see the literal.
+ * Every raw JSON number literal that is the value of `faq[*].sources[*].number` — the only field
+ * Rust's `validate_vector_source_numbers` checks (a `number` key anywhere else is ignored by both
+ * sides). Scans the JSON text directly (not the parsed value) so `1.0` and `1e2` stay
+ * distinguishable from `1` on every Node version — JSON.parse would collapse them to 1 and 100
+ * before any check could see the literal.
  */
 function sourceNumberLiterals(raw) {
   const literals = [];
   let i = 0;
-  while (i < raw.length) {
-    if (raw[i] !== '"') {
-      i++;
-      continue;
-    }
-    let j = i + 1;
-    let body = '';
-    while (j < raw.length) {
-      const c = raw[j];
+  const skip = () => {
+    while (i < raw.length && (raw[i] === ' ' || raw[i] === '\n' || raw[i] === '\r' || raw[i] === '\t')) i++;
+  };
+  const readString = () => {
+    const start = i;
+    i++;
+    while (i < raw.length) {
+      const c = raw[i];
       if (c === '\\') {
-        body += raw.slice(j, j + 2);
-        j += 2;
+        i += 2;
         continue;
       }
+      i++;
       if (c === '"') break;
-      body += c;
-      j++;
     }
-    let key;
-    try {
-      key = JSON.parse(`"${body}"`);
-    } catch {
-      key = body;
-    }
-    let k = j + 1;
-    while (k < raw.length && /\s/.test(raw[k])) k++;
-    if (key === 'number' && raw[k] === ':') {
-      let m = k + 1;
-      while (m < raw.length && /\s/.test(raw[m])) m++;
-      if (raw[m] === '-' || (raw[m] >= '0' && raw[m] <= '9')) {
-        let e = m;
-        while (e < raw.length && /[0-9eE+\-.]/.test(raw[e])) e++;
-        literals.push(raw.slice(m, e));
+    return JSON.parse(raw.slice(start, i));
+  };
+  const isSourceNumber = (path) =>
+    path.length === 5 &&
+    path[0] === 'faq' &&
+    typeof path[1] === 'number' &&
+    path[2] === 'sources' &&
+    typeof path[3] === 'number' &&
+    path[4] === 'number';
+  const readValue = (path) => {
+    skip();
+    const c = raw[i];
+    if (c === '{') {
+      i++;
+      skip();
+      if (raw[i] === '}') {
+        i++;
+        return;
+      }
+      for (;;) {
+        skip();
+        const key = readString();
+        skip();
+        i++; // ':'
+        skip();
+        const child = [...path, key];
+        if (isSourceNumber(child) && (raw[i] === '-' || (raw[i] >= '0' && raw[i] <= '9'))) {
+          const start = i;
+          while (i < raw.length && /[0-9eE+\-.]/.test(raw[i])) i++;
+          literals.push(raw.slice(start, i));
+        } else {
+          readValue(child);
+        }
+        skip();
+        if (raw[i] === ',') {
+          i++;
+          continue;
+        }
+        i++; // '}'
+        return;
       }
     }
-    i = j + 1;
-  }
+    if (c === '[') {
+      i++;
+      skip();
+      if (raw[i] === ']') {
+        i++;
+        return;
+      }
+      let index = 0;
+      for (;;) {
+        readValue([...path, index]);
+        skip();
+        if (raw[i] === ',') {
+          i++;
+          index++;
+          continue;
+        }
+        i++; // ']'
+        return;
+      }
+    }
+    if (c === '"') {
+      readString();
+      return;
+    }
+    while (i < raw.length && !/[\s,\]}]/.test(raw[i])) i++;
+  };
+  readValue([]);
   return literals;
 }
 
@@ -728,4 +777,4 @@ if (invokedDirectly) {
   });
 }
 
-export { assembleLean, axiomReport, leanChars, leanOptNat, parseVectors };
+export { assembleLean, axiomReport, leanChars, leanOptNat, parseVectors, sourceNumberLiterals };

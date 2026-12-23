@@ -29,18 +29,19 @@ const FEATURE_PAGES: readonly [string, boolean][] = [
 ];
 
 /**
- * Percent-decoded path segments, decoding each segment once (so `%5F`/`%5f` is `_`), with every empty segment
- * dropped. Dropping empties collapses leading, trailing and internal repeated slashes — deliberately looser than
- * SvelteKit routing, which allows only a trailing slash and matches no route for `//matters`. That
- * over-normalisation is bounded: it can only redirect a URL whose route does not exist (it 404s anyway), never
- * skip a real page. Malformed encoding cannot match a route, so it returns null instead of throwing.
+ * Percent-decoded path segments, decoding each segment once (so `%5F`/`%5f` is `_`). Mirrors SvelteKit routing
+ * exactly: a path starts with `/`, allows at most one trailing slash, and has no internal empty segment
+ * (`/admin/jobs/x//matters` and `/admin/jobs/x/matters//` match no route, so they are left untouched instead of
+ * being redirected). Malformed encoding cannot match a route, so it returns null instead of throwing.
  */
 function decodedSegments(pathname: string): string[] | null {
+	if (!pathname.startsWith('/')) return null;
+	const body = pathname.endsWith('/') ? pathname.slice(0, -1) : pathname;
+	if (body === '') return [];
+	const raw = body.slice(1).split('/');
+	if (raw.some((segment) => segment === '')) return null;
 	try {
-		return pathname
-			.split('/')
-			.filter((segment) => segment !== '')
-			.map((segment) => decodeURIComponent(segment));
+		return raw.map((segment) => decodeURIComponent(segment));
 	} catch {
 		return null;
 	}

@@ -30,13 +30,13 @@ serde_json = "1.0.157"
 sha2 = "0.11.3"
 subtle = "2.6.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "chrono", "migrate", "macros", "json"] }
-thiserror = "2.0.21"
+thiserror = "2.0.23"
 tokio = { version = "1.55.0", features = ["full"] }
 tower-http = { version = "0.7.1", features = ["cors", "trace"] }
 tracing = "0.1.45"
-uuid = { version = "1.29.3", features = ["v4", "serde"] }
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
 # XLSX column preview. Read-only deflate via zlib-rs; zip <9.0.3 is yanked (security advisories).
-zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
 carebus = { path = "../carebus", features = ["test-support"] }
