@@ -18,6 +18,7 @@ use crate::page::{
     Page, Paged, descending, offset_next, search_tokens, sort_expr, sort_offset, ts_cursor,
 };
 use crate::runs::{self, SourceDeleted, SourceRun, Upload};
+use crate::secrets::MAX_JSON_BODY_BYTES;
 use crate::sources::{self, CredentialsChange, SealedChange, SourceType, SourceView};
 use crate::state::AppState;
 use crate::tabular::{self, ColumnPreview, PreviewError, TableFormat};
@@ -243,6 +244,9 @@ async fn update(
 
 /// A test body as a JSON object; an empty body is `{}` (the no-override test of a saved source).
 fn test_body(body: &[u8]) -> ApiResult<serde_json::Map<String, Value>> {
+    if body.len() > MAX_JSON_BODY_BYTES {
+        return Err(ApiError::PayloadTooLarge("The request body is too large."));
+    }
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(serde_json::Map::new());
     }
@@ -897,6 +901,17 @@ async fn preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_body_validates_size_before_parsing() {
+        assert!(test_body(b"").unwrap().is_empty());
+        assert!(test_body(b"{}").is_ok());
+        let big = format!("{{\"x\":\"{}\"}}", "x".repeat(MAX_JSON_BODY_BYTES));
+        assert!(matches!(
+            test_body(big.as_bytes()),
+            Err(ApiError::PayloadTooLarge(_))
+        ));
+    }
 
     #[tokio::test]
     async fn a_parse_that_outruns_its_limit_is_table_too_complex() {

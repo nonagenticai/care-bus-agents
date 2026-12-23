@@ -152,8 +152,91 @@ pub fn check_secret_ref(r: Option<&str>) -> ApiResult<()> {
     }
 }
 
+/// Maximum JSON request-body size accepted before typed deserialization. Matches axum's default
+/// 2 MiB `DefaultBodyLimit` for the `Bytes`/`Json` extractors, so normal inputs are unaffected.
+pub const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+/// Encoded JSON byte length of `s` (including quotes), matching serde_json's escaping.
+fn encoded_string_len(s: &str) -> usize {
+    let mut n: usize = 2;
+    for ch in s.chars() {
+        n = n.saturating_add(match ch {
+            '"' | '\\' => 2,
+            '\u{08}' | '\u{0c}' | '\n' | '\r' | '\t' => 2,
+            c if (c as u32) < 0x20 => 6,
+            c => c.len_utf8(),
+        });
+    }
+    n
+}
+
+/// True when the encoded form of `v` would exceed `limit` bytes; saturates and stops early so an
+/// oversized value is rejected without building its encoding or walking the rest of it.
+fn json_size_exceeds(v: &Value, limit: usize) -> bool {
+    fn walk(v: &Value, total: &mut usize, limit: usize) -> bool {
+        let add = match v {
+            Value::Null => 4,
+            Value::Bool(true) => 4,
+            Value::Bool(false) => 5,
+            Value::Number(n) => n.to_string().len(),
+            Value::String(s) => encoded_string_len(s),
+            Value::Array(_) | Value::Object(_) => 2,
+        };
+        *total = total.saturating_add(add);
+        if *total > limit {
+            return true;
+        }
+        match v {
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        *total = total.saturating_add(1);
+                        if *total > limit {
+                            return true;
+                        }
+                    }
+                    if walk(item, total, limit) {
+                        return true;
+                    }
+                }
+                false
+            }
+            Value::Object(map) => {
+                for (i, (key, item)) in map.iter().enumerate() {
+                    if i > 0 {
+                        *total = total.saturating_add(1);
+                        if *total > limit {
+                            return true;
+                        }
+                    }
+                    *total = total
+                        .saturating_add(encoded_string_len(key))
+                        .saturating_add(1);
+                    if *total > limit {
+                        return true;
+                    }
+                    if walk(item, total, limit) {
+                        return true;
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+    let mut total = 0usize;
+    walk(v, &mut total, limit)
+}
+
 /// Typed deserialize with a fixed 400 message: serde's own text echoes the offending value.
+/// The input size is validated before deserialization, as CodeQL guidance requires.
 pub fn parse_body<T: serde::de::DeserializeOwned>(raw: Value, schema: &str) -> ApiResult<T> {
+    if json_size_exceeds(&raw, MAX_JSON_BODY_BYTES) {
+        return Err(ApiError::BadRequest(
+            "invalid_body",
+            format!("The request body does not match the {schema} schema."),
+        ));
+    }
     serde_json::from_value(raw).map_err(|_| {
         ApiError::BadRequest(
             "invalid_body",
@@ -266,6 +349,22 @@ mod tests {
         }
         // an allowed path is still allowed
         assert!(reject_secret_fields(&json!({"token": "x"}), &["token"]).is_ok());
+    }
+
+    #[test]
+    fn parse_body_rejects_oversized_json_before_deserializing() {
+        let ok: Value = parse_body(json!({"a": 1}), "test").expect("normal body parses");
+        assert_eq!(ok["a"].as_i64(), Some(1));
+        let big = json!({"big": "x".repeat(MAX_JSON_BODY_BYTES)});
+        match parse_body::<Value>(big, "test") {
+            Err(ApiError::BadRequest("invalid_body", msg)) => {
+                assert!(
+                    msg.contains("test schema"),
+                    "message did not name the schema"
+                );
+            }
+            other => panic!("oversized body was not refused as invalid_body: {other:?}"),
+        }
     }
 
     #[test]

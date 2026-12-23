@@ -40,6 +40,7 @@ use uuid::Uuid;
 
 use crate::auth::ServiceClaims;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiQuery, ApiResult};
+use crate::secrets::MAX_JSON_BODY_BYTES;
 use crate::signup::provisioning::{self, Decision, TenantInput};
 use crate::signup::removal;
 use crate::signup::store::{self, Approval, NewSignup, StepRow};
@@ -372,6 +373,9 @@ async fn removal_retry(
 
 /// An optional JSON body: none, `null` and `{}` all mean the defaults.
 fn optional_body<T: Default + serde::de::DeserializeOwned>(body: &Bytes) -> ApiResult<T> {
+    if body.len() > MAX_JSON_BODY_BYTES {
+        return Err(ApiError::PayloadTooLarge("The request body is too large."));
+    }
     if body.iter().all(u8::is_ascii_whitespace) {
         return Ok(T::default());
     }

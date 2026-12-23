@@ -9,11 +9,12 @@ type Row = { ev: ChatEvent; dropped?: boolean };
  * The conversation as the web surfaces should draw it.
  *
  * Streamed preview chunks (`agent_delta`) for one case collapse into a single preview bubble.
- * A chunk from a new tool call (`call_id` differs from the preview's call) replaces the
- * preview text, so a retried attempt never concatenates with the failed attempt. The same
- * applies across a deploy boundary: a marked chunk (has `call_id`) replaces an unmarked legacy
- * preview (written before `call_id` existed), so an old preview never concatenates with a new
- * retry. Legacy chunks with no `call_id` still concatenate with each other.
+ * A chunk whose `call_id` differs from the preview's `call_id` replaces the preview text, so a
+ * retried attempt never concatenates with the failed attempt. Both directions of a deploy
+ * boundary follow that rule: a marked chunk (has `call_id`) replaces an unmarked legacy preview
+ * (written before `call_id` existed), and an unmarked legacy chunk arriving after a marked preview
+ * replaces it too — old legacy text is never concatenated onto a new marked attempt. Chunks with
+ * the same `call_id` (including two unmarked legacy chunks, both `undefined`) still concatenate.
  * The preview is dropped only when the case's final `agent` reply arrives: the published
  * acknowledgement (`ack: true`) that races ahead of a preview, an empty-text event, and every
  * other role leave live preview text intact. The final reply is the agent event marked
@@ -38,7 +39,7 @@ export function visibleChat(chat: ChatEvent[]): ChatEvent[] {
 			if (finalized.has(c)) continue;
 			const existing = previews.get(c);
 			if (existing) {
-				if (m.call_id !== undefined && m.call_id !== existing.ev.call_id) {
+				if (m.call_id !== existing.ev.call_id) {
 					existing.ev = { ...m };
 				} else {
 					existing.ev = { ...existing.ev, text: existing.ev.text + m.text };

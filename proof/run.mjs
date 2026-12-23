@@ -26,7 +26,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const env = (name, fallback) => {
   const value = process.env[name];
@@ -334,6 +334,12 @@ async function bddProof(work) {
   await writeFile(
     path.join(pkg, 'steps/website-chat.steps.ts'),
     await readFile(path.join(PROOF_ROOT, 'website-chat.steps.ts')),
+  );
+  // The steps import `../grounding.mjs`; keep the module beside the package root so the
+  // generated project resolves the same predicate the runner self-tests.
+  await writeFile(
+    path.join(pkg, 'grounding.mjs'),
+    await readFile(path.join(PROOF_ROOT, 'grounding.mjs')),
   );
 
   // The Job runs as a non-root user under the restricted Pod Security profile,
@@ -691,6 +697,15 @@ async function main() {
   // so a deleted vector costs seconds and can never be mistaken for a BDD or prover failure.
   try {
     assertVectorFloors(parseVectors(await readFile(path.join(PROOF_ROOT, VECTORS_FILE), 'utf8')));
+    // The grounding predicate's committed samples run before any service is called: a predicate
+    // regression fails the Job in seconds, not after generation and a live Playwright run.
+    const grounding = await import(
+      pathToFileURL(path.join(PROOF_ROOT, 'grounding.mjs')).href
+    );
+    if (typeof grounding.runGroundingSelfTest !== 'function') {
+      throw new Error('grounding module exports no runGroundingSelfTest');
+    }
+    attestation.grounding = { ok: true, samples: grounding.runGroundingSelfTest() };
   } catch (error) {
     failures.push(error.message);
     attestation.finished_at = new Date().toISOString();
