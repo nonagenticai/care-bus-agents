@@ -146,6 +146,20 @@ enum ResolvedHost {
     Answers(String, Vec<SocketAddr>),
 }
 
+/// Resolve a host name's socket addresses once (bounded by [`FETCH_TIMEOUT`]). `Err(UNRESOLVED)`
+/// when the lookup fails, times out or returns no address.
+pub(crate) async fn resolve_host_addrs(host: &str, port: u16) -> Result<Vec<SocketAddr>, Refused> {
+    let addrs: Vec<SocketAddr> =
+        match tokio::time::timeout(FETCH_TIMEOUT, tokio::net::lookup_host((host, port))).await {
+            Ok(Ok(a)) => a.collect(),
+            _ => return Err(UNRESOLVED),
+        };
+    if addrs.is_empty() {
+        return Err(UNRESOLVED);
+    }
+    Ok(addrs)
+}
+
 /// Resolve `url`'s host exactly once (bounded by [`FETCH_TIMEOUT`]); a literal IP needs no lookup.
 /// `Err(UNRESOLVED)` when the name has no address or the lookup timed out.
 async fn resolve_host(url: &reqwest::Url) -> Result<ResolvedHost, Refused> {
@@ -159,18 +173,7 @@ async fn resolve_host(url: &reqwest::Url) -> Result<ResolvedHost, Refused> {
         return Ok(ResolvedHost::Literal);
     }
     let port = url.port_or_known_default().unwrap_or(443);
-    let addrs: Vec<SocketAddr> = match tokio::time::timeout(
-        FETCH_TIMEOUT,
-        tokio::net::lookup_host((host.as_str(), port)),
-    )
-    .await
-    {
-        Ok(Ok(a)) => a.collect(),
-        _ => return Err(UNRESOLVED),
-    };
-    if addrs.is_empty() {
-        return Err(UNRESOLVED);
-    }
+    let addrs = resolve_host_addrs(&host, port).await?;
     Ok(ResolvedHost::Answers(host, addrs))
 }
 
@@ -338,8 +341,8 @@ pub fn service_allow_reason(host: &str, ip: IpAddr, allow_loopback: bool) -> &'s
     service_ip_decision(ip, allow_loopback).unwrap_or("allowed_public_unicast")
 }
 
-/// Service-policy URL checks: https only, no userinfo, no fragment/query, and a literal address must pass
-/// [`service_ip_decision`]. Host names are checked after resolution (every answer).
+/// Service-policy URL checks: https only, no userinfo, no fragment (a query string is allowed), and a
+/// literal address must pass [`service_ip_decision`]. Host names are checked after resolution (every answer).
 pub fn service_check_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Url, ServiceDenied> {
     let url = reqwest::Url::parse(raw.trim()).map_err(|_| SVC_INVALID_URL)?;
     if !url.username().is_empty() || url.password().is_some() {
@@ -348,7 +351,7 @@ pub fn service_check_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Url
     if url.scheme() != "https" && !(allow_loopback && url.scheme() == "http") {
         return Err(SVC_INSECURE_SCHEME);
     }
-    if url.fragment().is_some() || url.query().is_some() {
+    if url.fragment().is_some() {
         return Err(SVC_INVALID_URL);
     }
     let host = url.host_str().ok_or(SVC_INVALID_URL)?;
@@ -429,6 +432,23 @@ pub async fn service_check_and_pin(
         Err(_) => return Err(SVC_UNRESOLVED),
     }
     Ok((url, builder))
+}
+
+/// [`service_check_and_pin`] built into a client: URL policy, resolved and pinned connect, redirects
+/// refused, no proxy, with an optional default timeout. Every outbound call to a tenant-chosen service
+/// destination (including strata overrides and the deployment strata URL) goes through this or its
+/// equivalent.
+pub async fn service_client(
+    raw: &str,
+    allow_loopback: bool,
+    timeout: Option<std::time::Duration>,
+) -> Result<reqwest::Client, ServiceDenied> {
+    let (_, builder) = service_check_and_pin(raw, allow_loopback).await?;
+    let builder = match timeout {
+        Some(t) => builder.timeout(t),
+        None => builder,
+    };
+    builder.build().map_err(|_| SVC_INVALID_URL)
 }
 
 /// After DNS: every answer must be allowed (one private answer refuses the host). Returns the address to pin.
@@ -755,6 +775,16 @@ mod tests {
         assert!(check_addrs(&[], false).is_err());
         assert!(check_addrs(&[a("127.0.0.1:80")], true).is_ok());
         assert!(check_addrs(&[a("192.168.1.1:80")], true).is_err());
+    }
+
+    #[test]
+    fn service_destination_allows_query_and_still_refuses_fragment() {
+        assert!(
+            service_check_url("https://api.example.com/v1?api-version=2024-01-01", false).is_ok(),
+            "a query-bearing https destination is allowed by the destination policy"
+        );
+        let denied = service_check_url("https://api.example.com/v1#frag", false).unwrap_err();
+        assert_eq!(denied.reason_code, "invalid_url");
     }
 
     #[test]

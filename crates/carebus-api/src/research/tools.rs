@@ -256,6 +256,9 @@ pub struct LiveTools {
     /// conveyor (`CONVEYOR_URL`): `drawing_vectorise`. `None` = the tool is not offered and refuses visibly.
     pub conveyor: Option<ConveyorCfg>,
     pub http: reqwest::Client,
+    /// Test-only: allow http and loopback destinations through the service destination guard
+    /// (mirrors `RunnerConfig::allow_loopback`; production tools keep false; never settable from env).
+    pub allow_loopback: bool,
     /// Long-running MCP tools (`MCP_TASK_TOOLS`) and the database their tasks are kept in; `None` = none.
     pub tasks: Option<TaskTools>,
     listed: Mutex<Option<(Instant, Vec<McpTool>)>>,
@@ -282,10 +285,17 @@ impl LiveTools {
             strata_targets: None,
             conveyor: None,
             http,
+            allow_loopback: false,
             listed: Mutex::new(None),
             warned: Mutex::new(HashSet::new()),
             tasks: None,
         }
+    }
+
+    /// Test-only: allow loopback/http stub destinations through the service destination guard.
+    pub fn with_allow_loopback(mut self, allow: bool) -> Self {
+        self.allow_loopback = allow;
+        self
     }
 
     /// Resolve strata_rag per tenant from `tenant_service_endpoint` (override row, else the deployment standard
@@ -365,7 +375,10 @@ impl LiveTools {
             && (self.strata_targets.is_some() || (self.strata.is_some() && self.mcp.is_some()))
     }
 
-    /// One strata_rag call with explicit endpoint and credentials.
+    /// One strata_rag call with explicit endpoint and credentials, through the pinned service
+    /// destination guard: URL and resolved-address policy, connection pinned to a checked address,
+    /// no redirects and no proxy. A refusal is `destination_not_allowed`; an answered redirect is
+    /// refused, never followed.
     async fn strata_once(
         &self,
         base: &str,
@@ -375,14 +388,32 @@ impl LiveTools {
         body: Option<Value>,
     ) -> StrataAttempt {
         let name = crate::strata::NAME;
+        let refused = crate::error::ApiError::Upstream(name).to_string();
+        let client = match crate::netguard::service_client(
+            base,
+            self.allow_loopback,
+            Some(Duration::from_secs(30)),
+        )
+        .await
+        {
+            Ok(c) => c,
+            Err(denied) if denied.reason_code == "unresolved_host" => {
+                return StrataAttempt::Failed(refused);
+            }
+            Err(denied) => {
+                return StrataAttempt::Failed(format!(
+                    "destination_not_allowed: {}",
+                    denied.detail()
+                ));
+            }
+        };
         let url = format!("{}{path}", base.trim_end_matches('/'));
         // `X-App-Id: care-bus` and `X-Actor-Id` (the run's creator, else the service account): strata relays both
         // to its metering and to inference-router.
-        let mut req = auth.apply(self.http.request(method, url));
+        let mut req = auth.apply(client.request(method, url));
         if let Some(b) = body {
             req = req.json(&b);
         }
-        let refused = crate::error::ApiError::Upstream(name).to_string();
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
@@ -393,6 +424,12 @@ impl LiveTools {
         let raw = resp.status();
         if raw == reqwest::StatusCode::UNAUTHORIZED {
             return StrataAttempt::Unauthorized;
+        }
+        if raw.is_redirection() {
+            return StrataAttempt::Failed(
+                "destination_not_allowed: the destination answered a redirect, which is not followed"
+                    .to_string(),
+            );
         }
         if raw.is_server_error() || raw == reqwest::StatusCode::FORBIDDEN {
             tracing::warn!(

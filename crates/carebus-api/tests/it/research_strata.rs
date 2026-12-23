@@ -134,7 +134,8 @@ async fn tools_as(with_mcp: bool, service_actor: Option<Uuid>) -> (LiveTools, Sh
             mcp,
             Some(StrataCfg { url, service_actor }),
             reqwest::Client::new(),
-        ),
+        )
+        .with_allow_loopback(true),
         m,
     )
 }
@@ -344,7 +345,9 @@ async fn a_tenant_strata_override_row_drives_research_search() {
         strata_tenant: None,
         service_actor: None,
     };
-    let t = LiveTools::new(None, None, reqwest::Client::new()).with_strata_targets(Some(targets));
+    let t = LiveTools::new(None, None, reqwest::Client::new())
+        .with_strata_targets(Some(targets))
+        .with_allow_loopback(true);
     let stores = vec![Uuid::new_v4().to_string()];
     let ctx = ToolCtx {
         tenant,
@@ -443,7 +446,9 @@ async fn research_does_not_send_the_deployment_token_to_a_tenant_url_without_a_t
             .code(),
         "unconfigured"
     );
-    let t = LiveTools::new(None, None, reqwest::Client::new()).with_strata_targets(Some(targets));
+    let t = LiveTools::new(None, None, reqwest::Client::new())
+        .with_strata_targets(Some(targets))
+        .with_allow_loopback(true);
     let stores = vec![Uuid::new_v4().to_string()];
     let ctx = ToolCtx {
         tenant,
@@ -465,5 +470,83 @@ async fn research_does_not_send_the_deployment_token_to_a_tenant_url_without_a_t
     assert!(
         seen.lock().unwrap().is_empty(),
         "the deployment token must never reach a tenant-chosen host"
+    );
+}
+
+/// G1: the researcher's `strata_search` goes through the pinned destination guard; an override
+/// answering 302 to another host is not followed and fails closed as destination_not_allowed.
+#[tokio::test]
+async fn research_strata_override_refuses_redirect() {
+    let target_hits: Arc<Mutex<usize>> = Arc::default();
+    let th = target_hits.clone();
+    let target_app = Router::new().fallback(move || {
+        let th = th.clone();
+        async move {
+            *th.lock().unwrap() += 1;
+            (StatusCode::OK, axum::Json(json!({"results": []})))
+        }
+    });
+    let target_url = crate::common::fakes::serve(target_app).await;
+    let location =
+        axum::http::header::HeaderValue::from_str(&format!("{target_url}/api/query")).unwrap();
+    let redirect_app = Router::new().fallback(move || {
+        let loc = location.clone();
+        async move { (StatusCode::FOUND, [(axum::http::header::LOCATION, loc)]).into_response() }
+    });
+    let redirect_url = crate::common::fakes::serve(redirect_app).await;
+    let e = crate::common::env_with("research-strata-redirect", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let admin = crate::common::admin();
+    let (status, body) = crate::common::send(
+        &e.app,
+        crate::common::json(
+            "PUT",
+            "/api/services/strata_rag",
+            Some(&admin),
+            json!({"destination_url": redirect_url, "token": "tenant-strata-token"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tenant = Uuid::parse_str(crate::common::BOOT_TENANT).unwrap();
+    let targets = StrataTargetConfig {
+        db: e.state.db.clone(),
+        source_key: e.state.cfg.source_key.clone(),
+        provider_keyring: e.state.cfg.provider_keyring.clone(),
+        tokens: Arc::new(StrataTokens::new(None, reqwest::Client::new())),
+        strata_rag_url: None,
+        strata_rag_token: None,
+        strata_ingest_url: None,
+        strata_ingest_token: None,
+        strata_tenant: None,
+        service_actor: None,
+    };
+    let t = LiveTools::new(None, None, reqwest::Client::new())
+        .with_strata_targets(Some(targets))
+        .with_allow_loopback(true);
+    let stores = vec![Uuid::new_v4().to_string()];
+    let ctx = ToolCtx {
+        tenant,
+        profile: Profile::Research,
+        store_ids: &stores,
+        actor: None,
+        run: None,
+        created_by: "",
+    };
+    let out = t
+        .call(&ctx, STRATA_SEARCH, &json!({"query": "override"}))
+        .await;
+    assert_eq!(out.status, StepStatus::Error, "{}", out.text);
+    assert!(
+        out.text.contains("destination_not_allowed"),
+        "the redirect must fail closed as destination_not_allowed: {}",
+        out.text
+    );
+    assert_eq!(
+        *target_hits.lock().unwrap(),
+        0,
+        "the redirect target must not be followed"
     );
 }

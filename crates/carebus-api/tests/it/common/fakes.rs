@@ -1571,6 +1571,7 @@ pub async fn sources_env(test: &str) -> (TestEnv, Shared) {
 pub async fn sources_env_with(test: &str, tweak: impl FnOnce(&mut Config)) -> (TestEnv, Shared) {
     let (url, fake) = start().await;
     let e = super::env_with(test, |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(url.clone());
         c.strata_rag_token = Some(RAG_TOKEN.into());
         c.strata_ingest_url = Some(url.clone());

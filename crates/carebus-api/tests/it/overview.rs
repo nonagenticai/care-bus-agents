@@ -94,6 +94,7 @@ async fn overview_requires_a_token() {
 async fn overview_reports_down_dependencies_without_failing() {
     let dead = dead_url();
     let e = crate::common::env_with("overview_down", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(dead.clone());
         c.demo_backends_url = Some(dead.clone());
         c.mcp_url = Some(format!("{dead}/mcp"));

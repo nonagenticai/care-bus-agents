@@ -1,6 +1,7 @@
-//! Laya gates (spec 2026-10-18 §3): the engine every gate point runs through. carebus-api owns the questions, the
-//! laya provider (the tenant's `gates` binding) and its token; the worker and the interaction daemon reach it over
-//! `POST /api/internal/gates/evaluate` (crate::routes::gates), the chat turn in-process ([`TurnGate`]).
+//! Laya gates (spec 2026-10-18 §3): the engine every gate point runs through. carebus-api owns the questions and
+//! resolves the tenant's `decision_model` service row (`tenant_service_endpoint`) and its token; the worker and the
+//! interaction daemon reach it over `POST /api/internal/gates/evaluate` (crate::routes::gates), the chat turn
+//! in-process ([`TurnGate`]).
 //!
 //! One evaluation: load the enabled questions of (tenant, job, point) (tool point: only those covering the tool),
 //! give each its text (`input`: the customer's own words this turn, or the request text / state), drop those whose
@@ -8,13 +9,12 @@
 //! ask the rest in ONE laya call per distinct text (1500 ms, concurrently; usually one or two), apply each question's
 //! firing rule, pick the strongest action of the fired ones (`handoff` > `block` > `annotate`), and write one
 //! `gate_verdicts` row. A failed call (timeout, non-2xx, bad body, unreadable token) is `failed_closed` (action
-//! `handoff`) when any of the questions asked is fail-closed, else `failed_open` (passes). No `gates` binding:
-//! `skipped`.
+//! `handoff`) when any of the questions asked is fail-closed, else `failed_open` (passes). A missing
+//! `decision_model` row when a call is needed: typed `unconfigured` (503); there is no platform model fallback.
 //!
-//! The laya bearer: the binding's stored token when it has one (the tenant's own laya); else, with the licences
-//! bundle minter on (crate::strata_tokens), the tenant's own platform laya licence (`app=laya&bundle=care-bus`,
-//! never a shared token), minted per tenant, cached, and on a laya 401 dropped, re-minted and the call retried once.
-//! A refused mint is a failed call (its `laya_*` code in `error`). Minter off and no stored token: no bearer.
+//! The model bearer is the tenant's stored `decision_model` service token (BYO, tenant-services v1). The
+//! destination is checked and pinned by the service destination guard; `systemone_jev` uses Laya System-1 and the
+//! other decision formats use the shared chat adapter.
 pub mod laya;
 
 use std::time::{Duration, Instant};
@@ -39,7 +39,7 @@ pub const LAYA_TIMEOUT: Duration = Duration::from_millis(LAYA_TIMEOUT_MS);
 pub const GATE_BUDGET: Duration = Duration::from_secs(GATE_BUDGET_SECS);
 /// Of [`GATE_BUDGET`], what reading the questions and asking laya may use; the rest is for the verdict row.
 const DECIDE_BUDGET: Duration = Duration::from_millis(GATE_BUDGET_SECS * 1000 - 500);
-/// The model asked when the `gates` binding names none.
+/// The model asked when the `decision_model` service row names none for `systemone_jev`.
 pub const DEFAULT_LAYA_MODEL: &str = "jev-latest";
 /// At most this many characters of state go to laya.
 pub const MAX_STATE_CHARS: usize = 20_000;
@@ -300,7 +300,7 @@ pub async fn evaluate(st: &AppState, i: &EvalInput<'_>) -> ApiResult<Evaluation>
     Ok(ev)
 }
 
-/// The enabled questions of the point and the `gates` binding.
+/// The enabled questions of the point and the tenant's `decision_model` service row.
 async fn load(st: &AppState, i: &EvalInput<'_>) -> ApiResult<(Vec<Question>, Option<Binding>)> {
     let (questions, row) = {
         let mut tx = begin_scoped(&st.db, i.tenant, Some(i.job_id)).await?;
