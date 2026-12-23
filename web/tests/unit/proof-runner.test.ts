@@ -118,6 +118,40 @@ describe('the proof runner refuses a weakened corpus', () => {
 		);
 	});
 
+	it('checks raw number literals only at faq[].sources[].number, matching the Rust validator', () => {
+		const runner = pathToFileURL(join(REPO, 'proof', 'run.mjs')).href;
+		const script = `
+			import { parseVectors, sourceNumberLiterals } from ${JSON.stringify(runner)};
+			const ok = '{"meta":{"number":1.0},"faq":[{"number":2.5,"sources":[{"number":1},{"number":0},{"number":null,"chunk_id":"a"},{}]}]}';
+			console.log(JSON.stringify({
+				literals: sourceNumberLiterals(ok),
+				parsed: parseVectors(ok).faq[0].sources[0].number,
+			}));
+			for (const bad of [
+				'{"faq":[{"sources":[{"number":1.0}]}]}',
+				'{"faq":[{"sources":[{"number":1e2}]}]}',
+				'{"faq":[{"sources":[{"number":-1}]}]}',
+			]) {
+				let threw = false;
+				try { parseVectors(bad); } catch { threw = true; }
+				if (!threw) { console.error('accepted ' + bad); process.exit(3); }
+			}
+		`;
+		const run = spawnSync('node', ['--input-type=module', '-e', script], {
+			encoding: 'utf8',
+			timeout: 30_000,
+			env: {
+				...process.env,
+				BDD_URL: 'http://127.0.0.1:9',
+				LEAN_URL: 'http://127.0.0.1:9',
+				KEYCLOAK_TOKEN_URL: 'http://127.0.0.1:9',
+				LICENSES_URL: 'http://127.0.0.1:9',
+			},
+		});
+		expect(run.status, run.stderr).toBe(0);
+		expect(JSON.parse(run.stdout.trim())).toEqual({ literals: ['1', '0'], parsed: 1 });
+	});
+
 	it('refuses raw float, exponent and unsafe source number literals before any service call', () => {
 		const raw = readFileSync(VECTORS, 'utf8');
 		for (const literal of ['1.0', '1e2', '1e21', '9007199254740992', '9007199254740993', '-1']) {

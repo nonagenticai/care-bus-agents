@@ -380,6 +380,50 @@ describe('ConsoleStore', () => {
 		]);
 	});
 
+	it('a marked preview replaces an unmarked legacy preview across a deploy boundary; legacy chunks still concatenate', () => {
+		const s = new ConsoleStore();
+		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({
+			conversation_id: 'c1',
+			...m,
+		});
+		// Legacy log: chunks written before call_id existed.
+		for (const m of [
+			say({ role: 'agent_delta', text: 'old ', at_ms: 1, case_id: 'CASE-1' }),
+			say({ role: 'agent_delta', text: 'attempt', at_ms: 2, case_id: 'CASE-1' }),
+		]) {
+			s.addChat(m);
+		}
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([['agent_delta', 'old attempt']]);
+		// New deploy retries the tool call with a call_id: it replaces the legacy preview, never concatenates.
+		s.addChat(
+			say({ role: 'agent_delta', text: 'new ', at_ms: 3, case_id: 'CASE-1', call_id: 'CASE-1:0:faq:2' }),
+		);
+		s.addChat(
+			say({ role: 'agent_delta', text: 'attempt', at_ms: 4, case_id: 'CASE-1', call_id: 'CASE-1:0:faq:2' }),
+		);
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([['agent_delta', 'new attempt']]);
+	});
+
+	it('documents the legacy unmarked acknowledgement-after-delta race: a non-empty unmarked agent event after a preview is treated as final', () => {
+		const s = new ConsoleStore();
+		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({
+			conversation_id: 'c1',
+			...m,
+		});
+		for (const m of [
+			say({ role: 'agent_delta', text: 'partial answer', at_ms: 1, case_id: 'CASE-1' }),
+			// A log written before `ack` existed carries no marker, so this acknowledgement looks like the final reply.
+			say({ role: 'agent', text: 'Checking this for you now.', at_ms: 2, case_id: 'CASE-1' }),
+			say({ role: 'agent', text: 'Final answer.', at_ms: 3, case_id: 'CASE-1' }),
+		]) {
+			s.addChat(m);
+		}
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['agent', 'Checking this for you now.'],
+			['agent', 'Final answer.'],
+		]);
+	});
+
 	it('keeps a live preview when the acknowledgement races after it or the final reply is empty', () => {
 		const s = new ConsoleStore();
 		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({

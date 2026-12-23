@@ -2259,6 +2259,14 @@ mod tests {
             validate_vector_source_numbers(ok).is_ok(),
             "plain integers, zero, null and absent numbers are allowed"
         );
+        // A literal `number` key outside faq[].sources[] is not a source number: both this validator and
+        // proof/run.mjs's raw-literal scanner ignore it (a float there must not fail the corpus).
+        let non_source =
+            r#"{"meta":{"number":1.0},"faq":[{"number":2.5,"sources":[{"number":1}]}]}"#;
+        assert!(
+            validate_vector_source_numbers(non_source).is_ok(),
+            "non-source `number` keys are outside the validator's scope"
+        );
         let max = r#"{"faq":[{"sources":[{"number":9007199254740991}]}]}"#;
         assert!(
             validate_vector_source_numbers(max).is_ok(),

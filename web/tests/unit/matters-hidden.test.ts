@@ -45,8 +45,6 @@ describe('legal matters hidden, research visible', () => {
 			`/admin/jobs/${JOB}/matters/`,
 			'/admin/jobs/customer%5Fcare_agent/matters/',
 			'/admin/jobs/customer%5fcare_agent/matters/',
-			// Deliberately over-normalised: SvelteKit does not collapse internal slashes and 404s this URL.
-			`/admin/jobs/${JOB}//matters/`,
 		]) {
 			expect(redirectOf(path), path).toMatchObject({ status: 307, location: `/admin/jobs/${JOB}` });
 		}
@@ -105,6 +103,12 @@ describe('legal matters hidden, research visible', () => {
 			['/admin/jobs/customer%20care_agent/matters', JOB],
 			['/admin/jobs/CUSTOMER_CARE_AGENT/matters', JOB],
 			['/admin/jobs/x%2Fmatters', 'x/matters'],
+			// SvelteKit does not collapse internal slashes or accept a second trailing slash: these URLs match
+			// no route and are left to 404, not redirected.
+			[`/admin/jobs/${JOB}//matters`, JOB],
+			[`/admin/jobs/${JOB}//matters/`, JOB],
+			[`/admin/jobs/${JOB}/matters//`, JOB],
+			[`//admin/jobs/${JOB}/matters`, JOB],
 		] as const) {
 			expect(() => jobLayoutLoad(at(path, job)), path).not.toThrow();
 		}
