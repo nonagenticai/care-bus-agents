@@ -5,124 +5,155 @@
  * for https://nonagentic.ai. The generated config bakes that baseURL and uses
  * `missingSteps: fail-on-gen`, so every step below must match the feature exactly.
  *
- * The widget's contract (nonagentic_homepage assets/js/chat-widget.js):
- *   button.cb-fab          opens #cb-panel
- *   #cb-input/#cb-send     enabled only after POST /api/sessions succeeds
- *   .cb-msg.cb-assistant   one bubble per assistant message; .cb-streaming while a
- *                          turn is generating; .cb-bubble holds the text.
- * A turn that produced no text removes its bubble, so "a new settled assistant
- * bubble with text" is the answer.
+ * The live widget's contract (https://chat.nonagentic.ai/webchat/widget.js, loaded
+ * by nonagentic.ai as `<script src=".../webchat/widget.js" data-widget="wk_…" async>`):
+ *   - it mounts an open shadow root on a `<div data-nonagentic-webchat="wk_…">` host;
+ *     Playwright CSS locators pierce open shadow roots, so the selectors below
+ *     address the panel's elements directly;
+ *   - `.launcher` (or a page element matching `[data-open-chat]` / `.cb-open`) opens
+ *     the `#nwc-panel` dialog; the composer is its `textarea` and `button.send`
+ *     submits the form;
+ *   - sent messages are `.msg.user`; assistant replies and the greeting are
+ *     `.msg.assistant` (the sibling combinator `.msg.user ~ .msg.assistant` skips
+ *     the greeting that precedes the first user message);
+ *   - a turn is in flight while `button.send` is disabled and `.typing` is visible;
+ *     it has settled when both clear and an assistant bubble after the user's
+ *     message has text. Sources render in a separate `.sources` box.
+ * The older widget's `button.cb-fab` / `#cb-input` / `.cb-msg` selectors are gone;
+ * the Job failed on its first click until these selectors were updated.
  */
 
-import { createBdd } from 'playwright-bdd';
-import { expect, test } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { createBdd } from "playwright-bdd";
+import { expect, test } from "@playwright/test";
+import { mkdirSync, writeFileSync } from "node:fs";
 
 const { Given, When, Then } = createBdd();
 
 const slug = (title: string) =>
   title
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 
 // chat-bridge's carebus turn may publish this acknowledgement before the
 // platform has composed the answer. It is not the answer.
-const PUBLISHED_ACK = 'Thanks, I have everything I need. Checking this for you now.';
+const PUBLISHED_ACK =
+  "Thanks, I have everything I need. Checking this for you now.";
 
-let bubblesBefore = 0;
+const WIDGET = "[data-nonagentic-webchat]";
+const LAUNCHER = `${WIDGET} .launcher`;
+const PANEL = `${WIDGET} #nwc-panel`;
+const COMPOSER = `${WIDGET} textarea`;
+const SEND = `${WIDGET} button.send`;
+const TYPING = `${WIDGET} .typing`;
+const USER_MSG = `${WIDGET} .msg.user`;
+/** Assistant bubbles rendered after the visitor's message; excludes the greeting. */
+const ANSWER = `${USER_MSG} ~ .msg.assistant`;
+
 let askedAt = 0;
-let answer = '';
+let answer = "";
 
-Given('I open the website chat', async ({ page }) => {
-  await page.goto('/');
+Given("I open the website chat", async ({ page }) => {
+  await page.goto("/");
   // lang-auto.js inserts a language-suggestion bar from the visitor's IP country.
-  // It overlays the page and intercepts the FAB click; a real visitor dismisses
-  // it with the same button. The class is stable across translations.
-  const dismiss = page.locator('.lang-suggest-x');
+  // It overlays the page and intercepts clicks; a real visitor dismisses it with
+  // the same button. The class is stable across translations.
+  const dismiss = page.locator(".lang-suggest-x");
   if ((await dismiss.count()) > 0) {
-    await dismiss.first().click({ timeout: 3_000 }).catch(() => {});
+    await dismiss
+      .first()
+      .click({ timeout: 3_000 })
+      .catch(() => {});
   }
-  await page.locator('button.cb-fab').click();
-  // The composer is disabled until the widget has a session; waiting on it is
-  // the cheapest proof that the chat backend is reachable from the browser.
-  await expect(page.locator('#cb-input')).toBeEnabled({ timeout: 90_000 });
+  // The widget script is async: its launcher exists only once the widget mounted.
+  await page.locator(LAUNCHER).click({ timeout: 30_000 });
+  await expect(page.locator(PANEL)).toBeVisible({ timeout: 15_000 });
+  // The composer is present once the panel is rendered; the widget opens its
+  // session on first open and send() awaits that session before posting.
+  await expect(page.locator(COMPOSER)).toBeEditable({ timeout: 15_000 });
 });
 
-When('I ask {string}', async ({ page }, question: string) => {
-  bubblesBefore = await page.locator('.cb-msg.cb-assistant').count();
+When("I ask {string}", async ({ page }, question: string) => {
   askedAt = Date.now();
-  await page.locator('#cb-input').fill(question);
+  const composer = page.locator(COMPOSER);
+  await composer.fill(question);
   // The text the visitor sees the widget holding is the text the platform must
   // receive; assert both ends so a qualifier clarification ("What's your
   // question?") can never be blamed on the harness sending an empty message.
-  await expect(page.locator('#cb-input')).toHaveValue(question);
-  await page.locator('#cb-send').click();
-  await expect(page.locator('.cb-msg.cb-you .cb-bubble').last()).toHaveText(question, {
+  await expect(composer).toHaveValue(question);
+  await page.locator(SEND).click();
+  await expect(page.locator(USER_MSG).last()).toHaveText(question, {
     timeout: 10_000,
   });
 });
 
-Then('I receive a complete answer within {int} seconds', async ({ page }, seconds: number) => {
-  const budget = Math.max(1_000, askedAt + seconds * 1000 - Date.now());
-  await expect
-    .poll(
-      async () => {
-        const bubbles = page.locator('.cb-msg.cb-assistant');
-        const count = await bubbles.count();
-        if (count <= bubblesBefore) return '';
-        const last = bubbles.nth(count - 1);
-        if (await last.evaluate((el) => el.classList.contains('cb-streaming'))) return '';
-        const text = (await last.locator('.cb-bubble').innerText()).trim();
-        return text === PUBLISHED_ACK ? '' : text;
-      },
-      { timeout: budget, intervals: [500, 1_000, 2_000, 5_000] },
-    )
-    .not.toBe('');
+Then(
+  "I receive a complete answer within {int} seconds",
+  async ({ page }, seconds: number) => {
+    const budget = Math.max(1_000, askedAt + seconds * 1000 - Date.now());
+    await expect
+      .poll(
+        async () => {
+          // A turn is in flight while the composer's send button is disabled and
+          // the typing indicator is shown; the answer is settled once both clear.
+          if (await page.locator(SEND).isDisabled()) return "";
+          const typing = page.locator(TYPING);
+          if ((await typing.count()) > 0 && (await typing.first().isVisible()))
+            return "";
+          const answers = page.locator(ANSWER);
+          const count = await answers.count();
+          if (count === 0) return "";
+          const text = (await answers.nth(count - 1).innerText()).trim();
+          return text === PUBLISHED_ACK ? "" : text;
+        },
+        { timeout: budget, intervals: [500, 1_000, 2_000, 5_000] },
+      )
+      .not.toBe("");
 
-  const bubbles = page.locator('.cb-msg.cb-assistant');
-  const count = await bubbles.count();
-  answer = (await bubbles.nth(count - 1).locator('.cb-bubble').innerText()).trim();
-  expect(answer.length).toBeGreaterThan(0);
-  const elapsed = Date.now() - askedAt;
-  // The runner reads one artifact per scenario after the suite: the text these assertions judged,
-  // its title, and the measured latency, kept verbatim as evidence.
-  mkdirSync('.proof-answers', { recursive: true });
-  writeFileSync(
-    `.proof-answers/${slug(test.info().title)}.json`,
-    JSON.stringify({
-      title: test.info().title,
-      title_path: test.info().titlePath,
-      answer,
-      elapsed_ms: elapsed,
-    }),
-    'utf8',
-  );
-  // Evidence that this file's own steps ran (a generated stub would not reach
-  // here because the composer never becomes enabled without the Given above).
-  test.info().annotations.push({
-    type: 'carebus-proof',
-    description: `answer ${answer.length} chars in ${elapsed} ms`,
-  });
-});
+    const answers = page.locator(ANSWER);
+    const count = await answers.count();
+    answer = (await answers.nth(count - 1).innerText()).trim();
+    expect(answer.length).toBeGreaterThan(0);
+    const elapsed = Date.now() - askedAt;
+    // The runner reads one artifact per scenario after the suite: the text these assertions judged,
+    // its title, and the measured latency, kept verbatim as evidence.
+    mkdirSync(".proof-answers", { recursive: true });
+    writeFileSync(
+      `.proof-answers/${slug(test.info().title)}.json`,
+      JSON.stringify({
+        title: test.info().title,
+        title_path: test.info().titlePath,
+        answer,
+        elapsed_ms: elapsed,
+      }),
+      "utf8",
+    );
+    // Evidence that this file's own steps ran (a generated stub would not reach
+    // here because a settled answer bubble after the visitor's message never appears without them).
+    test.info().annotations.push({
+      type: "carebus-proof",
+      description: `answer ${answer.length} chars in ${elapsed} ms`,
+    });
+  },
+);
 
-Then('the answer has no citation markers', async () => {
+Then("the answer has no citation markers", async () => {
   // The shapes the answer stage produces: [1], [1][2], [1, 2]. A prose bracket
   // such as [2026] is not a citation and is allowed by the model.
   expect(answer).not.toMatch(/\[\d{1,3}(?:\s*,\s*\d{1,3})*\]/);
 });
 
-Then('the answer has no literal newline escapes', async () => {
-  expect(answer).not.toContain('\\n');
-  expect(answer).not.toContain('\\r');
+Then("the answer has no literal newline escapes", async () => {
+  expect(answer).not.toContain("\\n");
+  expect(answer).not.toContain("\\r");
 });
 
-Then('the answer mentions Care Bus', async () => {
-  const normalized = answer.toLowerCase().replace(/-/g, ' ');
-  expect(normalized).toContain('care bus');
+Then("the answer mentions Care Bus", async () => {
+  const normalized = answer.toLowerCase().replace(/-/g, " ");
+  expect(normalized).toContain("care bus");
 });
 
-Then('the answer says it cannot answer from the sources', async () => {
+Then("the answer says it cannot answer from the sources", async () => {
   // Grounding: a question outside the knowledge stores must produce a refusal, not a confident
   // unsourced answer. The wording is the model's; the alternatives cover the live and fallback
   // phrasings ("I don't have that in the sources…", "I couldn't find an answer…").
