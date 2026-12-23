@@ -459,8 +459,11 @@ async fn ask(st: &AppState, plan: &Plan<'_>, binding: Binding, has_closed: bool)
     };
     // The stored destination passed the service destination policy on save; its host is resolved
     // now, every answer checked and the connection pinned (crate::netguard service mode).
-    let http = match netguard::service_check_and_pin(&check_url, st.cfg.source_fetch_allow_loopback)
-        .await
+    let http = match netguard::service_check_and_pin(
+        &check_url,
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
+    )
+    .await
     {
         Ok((_, builder)) => match builder.build() {
             Ok(c) => c,

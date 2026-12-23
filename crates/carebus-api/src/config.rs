@@ -103,6 +103,10 @@ pub struct Config {
     /// Test-only: the api test-connection may reach 127.0.0.0/8 and ::1 (the in-process stub). No environment
     /// variable can set it; `from_lookup` always writes `false`.
     pub source_fetch_allow_loopback: bool,
+    /// Test-only: service-destination calls (models, strata, probes) may reach 127.0.0.0/8 and ::1
+    /// (the in-process stub). No environment variable can set it; `from_lookup` always writes `false`.
+    /// Separate from `source_fetch_allow_loopback`, which keeps the source fetch/connection guard strict.
+    pub service_allow_loopback: bool,
     /// Licence gate 2 (`LICENSE_*`, crate::licence). Off by default.
     pub licence: crate::licence::LicenceConfig,
     /// Usage ledger + metering outbox (`METERING_*`, crate::metering). Off by default.
@@ -260,6 +264,7 @@ impl Config {
                 opt("PROVIDER_SECRET_KEY_CURRENT"),
             )?,
             source_fetch_allow_loopback: false,
+            service_allow_loopback: false,
             licence: crate::licence::LicenceConfig::from_lookup(&get)?,
             metering: crate::metering::MeteringConfig::from_lookup(&get)?,
             telegram: crate::telegram::TelegramConfig::from_lookup(&get)?,
@@ -555,5 +560,6 @@ mod tests {
         );
         assert_eq!(c.strata_ingest_token.as_deref(), Some("t"));
         assert!(!c.source_fetch_allow_loopback);
+        assert!(!c.service_allow_loopback);
     }
 }

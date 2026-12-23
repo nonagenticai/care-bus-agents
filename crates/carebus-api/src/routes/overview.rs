@@ -118,19 +118,22 @@ async fn probe_strata(s: &AppState, tenant: Uuid) -> Value {
         };
     // The same pinned service destination guard every strata call uses (tenant override or
     // deployment URL): resolved-address checks, pinned connect, no redirects, no proxy.
-    let client =
-        match crate::netguard::service_client(&base, s.cfg.source_fetch_allow_loopback, Some(STEP))
-            .await
-        {
-            Ok(c) => c,
-            Err(denied) if denied.reason_code == "unresolved_host" => {
-                return entry(NAME, "down", Some("unreachable"));
-            }
-            Err(denied) => {
-                let detail = denied.detail();
-                return entry(NAME, "down", Some(detail.as_str()));
-            }
-        };
+    let client = match crate::netguard::service_client(
+        &base,
+        s.cfg.source_fetch_allow_loopback || s.cfg.service_allow_loopback,
+        Some(STEP),
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(denied) if denied.reason_code == "unresolved_host" => {
+            return entry(NAME, "down", Some("unreachable"));
+        }
+        Err(denied) => {
+            let detail = denied.detail();
+            return entry(NAME, "down", Some(detail.as_str()));
+        }
+    };
     let Some(url) = crate::services::join_url(&base, "/health") else {
         return entry(NAME, "down", Some("destination_not_allowed"));
     };

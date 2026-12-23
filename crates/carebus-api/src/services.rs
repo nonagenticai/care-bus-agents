@@ -1095,7 +1095,7 @@ pub async fn set(
     if dest_supplied {
         check_destination(
             checked.destination_url.as_deref(),
-            st.cfg.source_fetch_allow_loopback,
+            st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
         )
         .await?;
     }
@@ -1459,29 +1459,32 @@ pub async fn test(
     let probe_url = join_endpoint(&dest, &path);
 
     let started = Instant::now();
-    let (url, builder) =
-        match netguard::service_check_and_pin(&probe_url, st.cfg.source_fetch_allow_loopback).await
-        {
-            Ok(pair) => pair,
-            Err(denied) => {
-                let state = if denied.reason_code == "unresolved_host" {
-                    "unreachable"
-                } else {
-                    "destination_not_allowed"
-                };
-                audit_probe(st, ctx, &spec.key, source.as_str(), state, None).await;
-                return Ok(ServiceProbeOut {
-                    service: spec.key.clone(),
-                    source,
-                    destination_url: response_destination.clone(),
-                    state: state.to_string(),
-                    http_status: None,
-                    status_class: None,
-                    latency_ms: None,
-                    detail: Some(denied.detail()),
-                });
-            }
-        };
+    let (url, builder) = match netguard::service_check_and_pin(
+        &probe_url,
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(denied) => {
+            let state = if denied.reason_code == "unresolved_host" {
+                "unreachable"
+            } else {
+                "destination_not_allowed"
+            };
+            audit_probe(st, ctx, &spec.key, source.as_str(), state, None).await;
+            return Ok(ServiceProbeOut {
+                service: spec.key.clone(),
+                source,
+                destination_url: response_destination.clone(),
+                state: state.to_string(),
+                http_status: None,
+                status_class: None,
+                latency_ms: None,
+                detail: Some(denied.detail()),
+            });
+        }
+    };
     let client = match builder.build() {
         Ok(c) => c,
         Err(_) => {
@@ -1729,7 +1732,7 @@ pub(crate) async fn strata_send(
         path,
         payload,
         extra,
-        s.cfg.source_fetch_allow_loopback,
+        s.cfg.source_fetch_allow_loopback || s.cfg.service_allow_loopback,
     )
     .await
 }
@@ -2042,7 +2045,7 @@ async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
             timeout: Some(SLOT_SYNC_TIMEOUT),
             ..Extra::default()
         },
-        st.cfg.source_fetch_allow_loopback,
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
     )
     .await
     {
