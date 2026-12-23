@@ -1396,10 +1396,11 @@ async fn slot_sync_drain_does_not_block_a_concurrent_save() {
 
     // The drain is stalled on the first push; a save for the same tenant/service must complete
     // promptly (no row lock or pool connection is held across the HTTP call).
+    let admin_token = admin();
     let save = services_put(
         &e,
         "embedding",
-        &admin(),
+        &admin_token,
         json!({
             "destination_url": "https://93.184.216.34/v1",
             "api_format": "openai_embeddings",
