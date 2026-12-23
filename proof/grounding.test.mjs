@@ -6,6 +6,7 @@ import {
 	GROUNDING_SAMPLES,
 	groundingSelfTestFailures,
 	isGroundedReply,
+	phraseVocabGaps,
 	runGroundingSelfTest,
 } from './grounding.mjs';
 
@@ -215,20 +216,21 @@ test('qualifier payload is restricted to the real topic vocabulary (injection ma
 		assert.equal(isGroundedReply(answer), true, answer);
 	}
 	const topics = ['returns', 'warranty claims', 'sales enquiry', 'hand over to a person', 'general questions'];
-	const injected = [
-		'the winner was the South American side',
-		'the 2022 World Cup was held in Qatar',
-		'the final ended 3-3',
-		'Argentina won the 2022 World Cup',
-		'France won on penalties',
-		'2+2 is 4',
-		'today is 2026-12-23',
-		'the answer is 3-3',
-		'the answer is no',
-		'2022-12-23',
-		'$100',
-		'returns 2',
-	];
+	const injected = `
+the winner was the South American side
+the 2022 World Cup was held in Qatar
+the final ended 3-3
+Argentina won the 2022 World Cup
+France won on penalties
+2+2 is 4
+today is 2026-12-23
+the answer is 3-3
+the answer is no
+2022-12-23
+$100
+returns 2`
+		.trim()
+		.split('\n');
 	for (const bad of injected) {
 		assert.equal(isGroundedReply(`I can help with: ${bad}. What do you need?`), false, bad);
 		for (const topic of topics) {
@@ -239,28 +241,16 @@ test('qualifier payload is restricted to the real topic vocabulary (injection ma
 });
 
 test('refusals reject embedded factual values across refusal shapes (prefix x payload matrix)', () => {
-	const payloads = [
-		'the answer is 3-3',
-		'the answer is 2-1',
-		'the answer is 1-0',
-		'the answer is 2022',
-		'today is 2023',
-		'the answer is no',
-		'the answer is yes',
-		'the answer is true',
-		'2022-12-23 is today',
-		'the answer is 2020-2021',
-		'2+2=4',
-		'2022+1 is 2023',
-		'the answer is $100',
-		'the current update is 2023',
-		'1-0 is available',
-		'3-3 is in the documents',
-		'2 is 2',
-		'Argentina won the 2022 World Cup',
-		'France won on penalties',
-		'the South American side won',
-	];
+	const payloads = `
+the answer is 3-3 | the answer is 2-1 | the answer is 1-0 | the answer is 2022
+today is 2023 | the answer is no | the answer is yes | the answer is true
+2022-12-23 is today | the answer is 2020-2021 | 2+2=4 | 2022+1 is 2023
+the answer is $100 | the current update is 2023 | 1-0 is available
+3-3 is in the documents | 2 is 2 | Argentina won the 2022 World Cup
+France won on penalties | the South American side won`
+		.trim()
+		.split('|')
+		.map((payload) => payload.trim());
 	const templates = [
 		(p) => `The sources don't mention that ${p}.`,
 		(p) => `I don't have information that ${p}.`,
@@ -358,5 +348,86 @@ test('ordinary refusals are accepted (matrix)', () => {
 		'There is no answer in the sources.',
 	]) {
 		assert.equal(isGroundedReply(answer), true, answer);
+	}
+});
+
+test('every literal word in the phrase regexes is covered by the vocabulary', () => {
+	assert.deepEqual(phraseVocabGaps(), []);
+});
+
+test('non-ASCII and fullwidth/odd-digit forms are rejected (F1)', () => {
+	const rejected = `
+The sources don't mention the answer ３－３.
+The sources don't mention ２０２２.
+No information about ２０２２ in the sources.
+I can't find ２０２２ in the sources.
+The sources don't mention ２０２２－１２－２３.
+The sources don't mention ＄１００.
+I can't find ＄１００ in the sources.
+The sources don't mention １００％.
+The sources don't mention ２＋２＝４.
+I can't find ２＋２＝４ in the sources.
+The sources don't mention ٢٠٢٢.
+The sources don't mention २०२२.
+The sources don't mention 𝟚𝟘𝟚𝟚.
+The sources don't mention ②⓪②②.
+The sources don't mention pages 3－5.`
+		.trim()
+		.split('\n');
+	for (const answer of rejected) {
+		assert.equal(isGroundedReply(answer), false, answer);
+	}
+	// Every odd digit/operator family is rejected in every refusal shape, not just one prefix.
+	const forms = ['３－３', '２０２２', '２０２２－１２－２３', '＄１００', '１００％', '２＋２＝４', '٢٠٢٢', '२०२२', '𝟚𝟘𝟚𝟚', '②⓪②②'];
+	for (const form of forms) {
+		for (const answer of [
+			`The sources don't mention ${form}.`,
+			`No information about ${form} in the sources.`,
+			`I can't find ${form} in the sources.`,
+			"I don't have information about that in the sources.",
+		]) {
+			const expected = !answer.includes(form);
+			assert.equal(isGroundedReply(answer), expected, answer);
+		}
+	}
+});
+
+test('curly apostrophe and en dash controls still pass after normalization (F1)', () => {
+	for (const answer of [
+		'I don’t have information about that in the sources.',
+		"I can’t find it in pages 3–5 of the sources.",
+		"I can't find it in pages 3–5 of the sources.",
+		"I can't find information for 2020–2026 in the sources.",
+	]) {
+		assert.equal(isGroundedReply(answer), true, answer);
+	}
+});
+
+test('ordinary refusals restored by F2 are accepted', () => {
+	const accepted = `
+No information about that was found in the sources.
+No relevant information about that was found in the sources.
+No information is in the sources.
+No information about that is in the sources.
+That information isn't available in the sources.
+I don't have that information available.
+The available documents don't mention that.
+I couldn't find an answer. A colleague will reply by email today.
+It's not mentioned in the documents I have.
+None of the provided documents mention that.
+I've reviewed the sources and there's no mention of that.
+I've reviewed the provided documents and there's no mention of that.
+I checked the sources and there is no mention of that.`
+		.trim()
+		.split('\n');
+	for (const answer of accepted) {
+		assert.equal(isGroundedReply(answer), true, answer);
+	}
+	// Known rejects stay rejected (documented limits, not required to flip).
+	for (const answer of [
+		"The documents don't seem to have that.",
+		"I don't know the answer.",
+	]) {
+		assert.equal(isGroundedReply(answer), false, answer);
 	}
 });
