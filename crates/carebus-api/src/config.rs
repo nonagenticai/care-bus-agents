@@ -168,7 +168,13 @@ pub fn parse_strata_tenant(raw: Option<String>) -> Result<Option<Uuid>> {
 
 impl Config {
     /// The static strata tokens act for `strata_tenant` only; any other tenant is a 409, never a call.
-    fn strata_auth<'a>(&self, token: Option<&'a str>, tenant: Uuid) -> ApiResult<Auth<'a>> {
+    /// strata_rag is sent `X-Tenant-Id`; strata_ingest is Authorization Bearer only (contract).
+    fn strata_auth<'a>(
+        &self,
+        token: Option<&'a str>,
+        tenant: Uuid,
+        app: crate::strata_tokens::StrataApp,
+    ) -> ApiResult<Auth<'a>> {
         if self.strata_tenant != Some(tenant) {
             return Err(ApiError::Conflict(
                 "strata_not_provisioned_for_tenant",
@@ -177,19 +183,30 @@ impl Config {
         }
         Ok(Auth {
             token,
-            tenant: Some(tenant),
+            tenant: match app {
+                crate::strata_tokens::StrataApp::Rag => Some(tenant),
+                crate::strata_tokens::StrataApp::Ingest => None,
+            },
             ..Auth::default()
         })
     }
 
     /// strata_rag's bearer plus the tenant the call acts for.
     pub fn strata_rag_auth(&self, tenant: Uuid) -> ApiResult<Auth<'_>> {
-        self.strata_auth(self.strata_rag_token.as_deref(), tenant)
+        self.strata_auth(
+            self.strata_rag_token.as_deref(),
+            tenant,
+            crate::strata_tokens::StrataApp::Rag,
+        )
     }
 
-    /// strata_ingest's bearer plus the tenant the call acts for.
+    /// strata_ingest's bearer only (no tenant/app/actor header).
     pub fn strata_ingest_auth(&self, tenant: Uuid) -> ApiResult<Auth<'_>> {
-        self.strata_auth(self.strata_ingest_token.as_deref(), tenant)
+        self.strata_auth(
+            self.strata_ingest_token.as_deref(),
+            tenant,
+            crate::strata_tokens::StrataApp::Ingest,
+        )
     }
 
     pub fn from_env() -> Result<Self> {
@@ -507,7 +524,8 @@ mod tests {
         let t: uuid::Uuid = TENANT.parse().unwrap();
         assert_eq!(c.strata_tenant, Some(t));
         assert_eq!(c.strata_rag_auth(t).unwrap().tenant, Some(t));
-        assert_eq!(c.strata_ingest_auth(t).unwrap().tenant, Some(t));
+        // strata_ingest is Bearer only: no X-Tenant-Id.
+        assert_eq!(c.strata_ingest_auth(t).unwrap().tenant, None);
         let other: uuid::Uuid = "7f1c9a2e-0000-4000-8000-00000000fe12".parse().unwrap();
         for r in [c.strata_rag_auth(other), c.strata_ingest_auth(other)] {
             match r {

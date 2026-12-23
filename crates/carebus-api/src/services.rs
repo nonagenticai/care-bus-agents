@@ -1179,8 +1179,12 @@ pub async fn set(
     .await?;
     tx.commit().await?;
 
-    if let Some(slot) = &spec.slot_sync {
-        sync_slot_owner(st, ctx.tenant, &slot.owner).await;
+    if spec.slot_sync.is_some() {
+        // The endpoint trigger (migration 0046) enqueued the durable slot-sync row; attempt it
+        // inline, leaving a failure queued for the background drainer with backoff.
+        if let Err(e) = drain_slot_sync(st, ctx.tenant).await {
+            tracing::warn!(error = ?e, "inline slot sync drain failed");
+        }
     }
     Ok(view)
 }
@@ -1207,8 +1211,11 @@ pub async fn delete(st: &AppState, ctx: &TenantCtx, service: &str) -> ApiResult<
         .await?;
     }
     tx.commit().await?;
-    if let Some(slot) = &spec.slot_sync {
-        sync_slot_owner(st, ctx.tenant, &slot.owner).await;
+    if spec.slot_sync.is_some() {
+        // The endpoint trigger enqueued the removal; attempt it inline (a failure stays queued).
+        if let Err(e) = drain_slot_sync(st, ctx.tenant).await {
+            tracing::warn!(error = ?e, "inline slot sync drain failed");
+        }
     }
     Ok(absent_view(spec))
 }
@@ -1335,9 +1342,10 @@ fn parse_draft(spec: &ServiceSpec, body: &Value) -> Result<Draft, Vec<FieldIssue
 fn probe_auth(
     req: reqwest::RequestBuilder,
     def: &FormatDef,
+    api_format: &str,
     token: &str,
 ) -> reqwest::RequestBuilder {
-    match def.auth_header.as_str() {
+    let req = match def.auth_header.as_str() {
         "Authorization: Bearer" => req.bearer_auth(token),
         "x-api-key" => req.header("x-api-key", token),
         "x-goog-api-key" => req.header("x-goog-api-key", token),
@@ -1352,6 +1360,13 @@ fn probe_auth(
             }
             None => req,
         },
+    };
+    // The Anthropic Messages format requires its version header (the chat adapter sends the same
+    // constant, crate::chat_format::ANTHROPIC_VERSION).
+    if api_format == "anthropic_messages" {
+        req.header("anthropic-version", crate::chat_format::ANTHROPIC_VERSION)
+    } else {
+        req
     }
 }
 
@@ -1528,7 +1543,7 @@ pub async fn test(
     } else if let Some(t) = token.as_deref().filter(|t| !t.is_empty())
         && let Some(def) = format_def(&fmt)
     {
-        req = probe_auth(req, def, t);
+        req = probe_auth(req, def, &fmt, t);
     }
     let sent = req.send().await;
     let latency_ms = Some(started.elapsed().as_millis() as u64);
@@ -1849,26 +1864,69 @@ async fn resolve_strata_target(
     Ok(Some((resolved.base, cred)))
 }
 
-// ---- local slot sync ---------------------------------------------------------------------------
+// ---- local slot sync, durable outbox and drift reconcile ----------------------------------------
 
-fn slot_dialect(slot: &str, api_format: Option<&str>) -> String {
-    match slot {
-        "embed" => "openai".to_string(),
-        "rerank" => "cohere".to_string(),
-        "ocr" => "mistral".to_string(),
-        // strata_rag implements only `openai` for `Capability::Chat`; every chat api_format maps to it.
-        "chat" => "openai".to_string(),
-        "vision" => "openai".to_string(),
-        "transcribe" => "openai".to_string(),
-        _ => api_format.unwrap_or("openai").to_string(),
+/// The six canonical service keys whose registrations mirror into a strata provider slot.
+pub const SLOT_SERVICES: [&str; 6] = ["embedding", "reranker", "llm_medium", "ocr", "vlm", "asr"];
+/// Due outbox rows attempted per tenant per drain pass.
+const SLOT_SYNC_BATCH: i64 = 100;
+/// Tenants drained per background tick, and reconciled per reconcile pass (bounded).
+const SLOT_SYNC_TENANT_BATCH: i64 = 200;
+const SLOT_SYNC_RECONCILE_BATCH: i64 = 200;
+const SLOT_SYNC_INTERVAL: Duration = Duration::from_secs(30);
+const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(900);
+
+fn slot_owner_app(owner: &str) -> Option<StrataApp> {
+    match owner {
+        "strata_rag" => Some(StrataApp::Rag),
+        "strata_ingest" => Some(StrataApp::Ingest),
+        _ => None,
     }
 }
 
-/// Why a slot destination must not be pushed to strata: strata only accepts a public host
+fn strata_app_name(app: StrataApp) -> &'static str {
+    match app {
+        StrataApp::Rag => crate::strata::NAME,
+        StrataApp::Ingest => crate::ingest::NAME,
+    }
+}
+
+fn slot_owner_services(owner: &str) -> Vec<String> {
+    catalogue()
+        .services
+        .iter()
+        .filter_map(|s| {
+            s.slot_sync
+                .as_ref()
+                .filter(|sl| sl.owner == owner)
+                .map(|_| s.key.clone())
+        })
+        .collect()
+}
+
+/// The strata provider dialect for one slot and its `api_format`, or `None` when strata has no
+/// dialect for it. strata_rag's chat client posts `{base_url}/chat/completions` (the OpenAI
+/// dialect only), so only `openai_chat` maps to the `openai` chat dialect; the contract's other
+/// chat formats (`inference_router`, `anthropic_messages`, `google_generate_content`) are skipped
+/// instead of being pushed as `openai`.
+fn slot_dialect(slot: &str, api_format: Option<&str>) -> Option<&'static str> {
+    match slot {
+        "embed" => Some("openai"),
+        "rerank" => Some("cohere"),
+        "ocr" => Some("mistral"),
+        "chat" => (api_format == Some("openai_chat")).then_some("openai"),
+        "vision" => Some("openai"),
+        "transcribe" => Some("openai"),
+        _ => None,
+    }
+}
+
+/// Why a slot destination must not be pushed to strata: strata only accepts a public https host
 /// (`provider_host_not_allowed`), and one refused row would fail the whole owner's full-set PUT.
-/// A public-looking host name is resolved (the same resolver the service destination guard uses)
-/// and every resolved address must be public; any non-public answer skips the row.
-async fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)> {
+/// A malformed or non-https destination fails closed as `invalid_destination` (never treated as
+/// syncable); a public-looking host name is resolved (the same resolver the service destination
+/// guard uses) and every resolved address must be public; any non-public answer skips the row.
+pub async fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)> {
     slot_sync_skip_reason_with(destination_url, |host, port| async move {
         netguard::resolve_host_addrs(&host, port)
             .await
@@ -1886,9 +1944,20 @@ where
     F: FnOnce(String, u16) -> Fut,
     Fut: std::future::Future<Output = Option<Vec<std::net::IpAddr>>>,
 {
-    let parsed = reqwest::Url::parse(destination_url.trim()).ok()?;
-    let host = parsed
-        .host_str()?
+    let raw = destination_url.trim();
+    let Ok(parsed) = reqwest::Url::parse(raw) else {
+        return Some(("invalid_destination", "unparseable_url".to_string()));
+    };
+    let Some(host_str) = parsed.host_str().filter(|h| !h.trim().is_empty()) else {
+        return Some(("invalid_destination", "missing_host".to_string()));
+    };
+    if parsed.scheme() != "https" {
+        return Some(("invalid_destination", host_str.to_ascii_lowercase()));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Some(("invalid_destination", host_str.to_ascii_lowercase()));
+    }
+    let host = host_str
         .trim_end_matches('.')
         .trim_start_matches('[')
         .trim_end_matches(']')
@@ -1917,24 +1986,150 @@ where
     }
 }
 
+/// One slot's admission decision for the owner's full-set PUT.
+enum SlotDecision {
+    /// The slot is admissible: its provider entry plus what was pushed (for `slot_sync_state`).
+    Entry {
+        entry: Map<String, Value>,
+        state: SlotStateRow,
+    },
+    /// Never pushed to strata; skipped with a machine reason and a non-secret detail.
+    Skipped {
+        reason: &'static str,
+        detail: String,
+    },
+}
+
+/// What one local row contributed to the last successful provider PUT.
+struct SlotStateRow {
+    service: String,
+    base_url: String,
+    dialect: &'static str,
+    model: String,
+}
+
+/// Decide whether `row` for `service`/`slot` may be pushed to strata, and build its provider
+/// entry (including the stored tenant token as `api_key` when present).
+async fn slot_entry(
+    st: &AppState,
+    tenant: Uuid,
+    service: &str,
+    slot: &SlotSpec,
+    row: &EndpointRow,
+) -> SlotDecision {
+    let Some(base_url) = row.destination_url.clone() else {
+        return SlotDecision::Skipped {
+            reason: "missing_destination",
+            detail: String::new(),
+        };
+    };
+    if let Some((reason, host)) = slot_sync_skip_reason(&base_url).await {
+        return SlotDecision::Skipped {
+            reason,
+            detail: host,
+        };
+    }
+    let Some(model) = row.model.clone() else {
+        return SlotDecision::Skipped {
+            reason: "missing_model",
+            detail: String::new(),
+        };
+    };
+    // Strata-specific admission: embedding dimensions must be 1024 and a model must not carry '@'.
+    // A refused row would reject the owner's whole full-set PUT, so skip it with a reason while
+    // every admissible sibling still syncs.
+    if model.contains('@') {
+        return SlotDecision::Skipped {
+            reason: "model_contains_at",
+            detail: model,
+        };
+    }
+    let Some(dialect) = slot_dialect(&slot.slot, row.api_format.as_deref()) else {
+        return SlotDecision::Skipped {
+            reason: "unsupported_chat_format",
+            detail: row.api_format.clone().unwrap_or_default(),
+        };
+    };
+    let dims = if slot.slot == "embed" {
+        let dims = row
+            .settings
+            .get("dimensions")
+            .and_then(Value::as_i64)
+            .unwrap_or(1024);
+        if dims != 1024 {
+            return SlotDecision::Skipped {
+                reason: "dimensions_not_1024",
+                detail: dims.to_string(),
+            };
+        }
+        Some(dims)
+    } else {
+        None
+    };
+    let token = match open_row_token(st.cfg.secrets(), tenant, row) {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!(
+                service = %service,
+                code = e.code(),
+                reason = "token_unavailable",
+                "slot_sync_skipped"
+            );
+            return SlotDecision::Skipped {
+                reason: "token_unavailable",
+                detail: String::new(),
+            };
+        }
+    };
+    let pushed_base_url = base_url.clone();
+    let pushed_model = model.clone();
+    let mut obj = json!({
+        "base_url": base_url,
+        "dialect": dialect,
+        "model": model,
+        "model_id": null,
+        "regions": ["eu"],
+        "zdr": true,
+    });
+    if let Some(dims) = dims {
+        obj["dims"] = json!(dims);
+    }
+    if let Some(token) = token.filter(|t| !t.is_empty()) {
+        obj["api_key"] = json!(token);
+    }
+    let entry = obj.as_object().cloned().unwrap_or_default();
+    SlotDecision::Entry {
+        entry,
+        state: SlotStateRow {
+            service: service.to_string(),
+            base_url: pushed_base_url,
+            dialect,
+            model: pushed_model,
+        },
+    }
+}
+
 /// Push the tenant's current local registrations for one strata owner as a full set to
 /// `PUT /api/tenant/providers`. Every synced slot carries its stored tenant token as `api_key`:
 /// strata may not hold the secret for a first sync or a changed `base_url`, and omitting it would
 /// make strata reject the whole full-set PUT (`api_key_required`) or keep the old host's secret.
-async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
-    let app = match owner {
-        "strata_rag" => StrataApp::Rag,
-        "strata_ingest" => StrataApp::Ingest,
-        _ => return,
-    };
-    let name: &'static str = match app {
-        StrataApp::Rag => crate::strata::NAME,
-        StrataApp::Ingest => crate::ingest::NAME,
-    };
+///
+/// `force` pushes even when the set is empty (a reconcile repair where strata still holds a tenant
+/// registration). A set that is empty and was never pushed is not sent: a skipped row is never
+/// pushed and an owner with no tenant registration needs no PUT. On success the last-pushed state
+/// is recorded in `slot_sync_state`; on failure the error text (never a token) is returned.
+async fn sync_slot_owner(
+    st: &AppState,
+    tenant: Uuid,
+    owner: &str,
+    force: bool,
+) -> Result<(), String> {
+    let app = slot_owner_app(owner).ok_or_else(|| format!("unknown strata owner {owner}"))?;
+    let name = strata_app_name(app);
     let rows: Vec<ListedEndpoint> = {
-        let Ok(mut tx) = begin_scoped(&st.db, tenant, None).await else {
-            return;
-        };
+        let mut tx = begin_scoped(&st.db, tenant, None)
+            .await
+            .map_err(|e| format!("local rows unreadable ({})", e.code()))?;
         let fetched: Result<Vec<ListedEndpoint>, sqlx::Error> = sqlx::query_as(
             "SELECT service, destination_url, provider, api_format, model, settings,
                     secret_sealed, secret_enc, secret_id, version
@@ -1946,11 +2141,12 @@ async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
             Ok(r) => r,
             Err(e) => {
                 tracing::warn!(error = %e, owner, "tenant service slot sync could not read local rows");
-                return;
+                return Err("local rows unreadable".to_string());
             }
         }
     };
     let mut set: Map<String, Value> = Map::new();
+    let mut states: Vec<SlotStateRow> = Vec::new();
     for listed in rows {
         let service = listed.service;
         let row = listed.row;
@@ -1961,78 +2157,44 @@ async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
         if slot.owner != owner {
             continue;
         }
-        let Some(base_url) = row.destination_url.clone() else {
-            continue;
-        };
-        if let Some((reason, host)) = slot_sync_skip_reason(&base_url).await {
-            tracing::info!(service = %service, host = %host, reason = %reason, "slot_sync_skipped");
-            continue;
-        }
-        let Some(model) = row.model.clone() else {
-            continue;
-        };
-        // Strata-specific admission: embedding dimensions must be 1024 and a model must not carry
-        // '@'. A refused row would reject the owner's whole full-set PUT, so skip it with a reason
-        // while every admissible sibling still syncs.
-        if model.contains('@') {
-            tracing::info!(service = %service, model = %model, reason = "model_contains_at", "slot_sync_skipped");
-            continue;
-        }
-        let dims = if slot.slot == "embed" {
-            let dims = row
-                .settings
-                .get("dimensions")
-                .and_then(Value::as_i64)
-                .unwrap_or(1024);
-            if dims != 1024 {
-                tracing::info!(service = %service, dims, reason = "dimensions_not_1024", "slot_sync_skipped");
-                continue;
+        match slot_entry(st, tenant, &service, slot, &row).await {
+            SlotDecision::Skipped { reason, detail } => {
+                tracing::info!(service = %service, detail = %detail, reason = %reason, "slot_sync_skipped");
             }
-            Some(dims)
-        } else {
-            None
-        };
-        let token = match open_row_token(st.cfg.secrets(), tenant, &row) {
-            Ok(t) => t,
-            Err(e) => {
-                tracing::warn!(
-                    service = %service,
-                    code = e.code(),
-                    reason = "token_unavailable",
-                    "slot_sync_skipped"
-                );
-                continue;
+            SlotDecision::Entry { entry, state } => {
+                set.insert(slot.slot.clone(), Value::Object(entry));
+                states.push(state);
             }
-        };
-        let mut obj = json!({
-            "base_url": base_url,
-            "dialect": slot_dialect(&slot.slot, row.api_format.as_deref()),
-            "model": model,
-            "model_id": null,
-            "regions": ["eu"],
-            "zdr": true,
-        });
-        if let Some(dims) = dims {
-            obj["dims"] = json!(dims);
         }
-        if let Some(token) = token.filter(|t| !t.is_empty()) {
-            obj["api_key"] = json!(token);
-        }
-        set.insert(slot.slot.clone(), obj);
     }
-    let target = match strata_target(st, tenant, app).await {
+    let owner_services = slot_owner_services(owner);
+    let has_state: bool = {
+        let mut tx = begin_scoped(&st.db, tenant, None)
+            .await
+            .map_err(|e| format!("slot state unreadable ({})", e.code()))?;
+        sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS (SELECT 1 FROM slot_sync_state WHERE service = ANY($1))",
+        )
+        .bind(&owner_services)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|_| "slot state unreadable".to_string())?
+    };
+    if !force && set.is_empty() && !has_state {
+        return Ok(());
+    }
+    let (base, cred) = match strata_target(st, tenant, app).await {
         Ok(Some(t)) => t,
-        Ok(None) => return,
+        Ok(None) => return Ok(()),
         Err(e) => {
             tracing::warn!(
                 owner,
                 code = e.code(),
                 "tenant service slot sync has no strata target"
             );
-            return;
+            return Err(format!("strata target unavailable ({})", e.code()));
         }
     };
-    let (base, cred) = target;
     match upstream::call_pinned(
         name,
         &base,
@@ -2048,19 +2210,420 @@ async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
     )
     .await
     {
-        Ok(reply) if reply.status.is_success() => {}
-        Ok(reply) => tracing::warn!(
-            owner,
-            status = reply.status.as_u16(),
-            "tenant service slot sync was refused"
-        ),
-        Err(e) => tracing::warn!(
-            owner,
-            code = e.code(),
-            error = %e,
-            "tenant service slot sync failed"
-        ),
+        Ok(reply) if reply.status.is_success() => {
+            // Record what strata now holds for the owner: the pushed slots, or none when the
+            // full set is empty (the whole-set PUT removed every omitted slot).
+            let mut tx = begin_scoped(&st.db, tenant, None)
+                .await
+                .map_err(|e| format!("slot state write failed ({})", e.code()))?;
+            sqlx::query("DELETE FROM slot_sync_state WHERE service = ANY($1)")
+                .bind(&owner_services)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| "slot state write failed".to_string())?;
+            for s in &states {
+                sqlx::query(
+                    "INSERT INTO slot_sync_state (tenant_id, service, base_url, dialect, model, pushed_at)
+                     VALUES ($1, $2, $3, $4, $5, now())",
+                )
+                .bind(tenant)
+                .bind(&s.service)
+                .bind(&s.base_url)
+                .bind(s.dialect)
+                .bind(&s.model)
+                .execute(&mut *tx)
+                .await
+                .map_err(|_| "slot state write failed".to_string())?;
+            }
+            tx.commit()
+                .await
+                .map_err(|_| "slot state write failed".to_string())?;
+            Ok(())
+        }
+        Ok(reply) => {
+            tracing::warn!(
+                owner,
+                status = reply.status.as_u16(),
+                "tenant service slot sync was refused"
+            );
+            Err(format!(
+                "strata refused the provider sync (HTTP {})",
+                reply.status.as_u16()
+            ))
+        }
+        Err(e) => {
+            tracing::warn!(
+                owner,
+                code = e.code(),
+                error = %e,
+                "tenant service slot sync failed"
+            );
+            Err(format!("strata provider sync failed ({})", e.code()))
+        }
     }
+}
+
+/// What one [`drain_slot_sync`] pass did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotSyncDrained {
+    pub succeeded: usize,
+    pub failed: usize,
+}
+
+/// Drain the tenant's due slot-sync outbox rows: each due row pushes its strata owner's full
+/// provider set and is marked `succeeded`, or `failed` with `attempts`, a bounded error (never a
+/// token) and a doubling backoff (`next_attempt_at`). A row is due while `pending` or once a
+/// `failed` row's backoff elapsed; a save/delete before the drain folds into the same active row.
+pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncDrained> {
+    let due: Vec<(i64, String, i32, bool, i64)> = {
+        let mut tx = begin_scoped(&st.db, tenant, None).await?;
+        let rows = sqlx::query_as(
+            "SELECT id, service, attempts, force_push, revision
+               FROM slot_sync_outbox
+              WHERE status <> 'succeeded' AND next_attempt_at <= now()
+              ORDER BY created_at, id
+              LIMIT $1",
+        )
+        .bind(SLOT_SYNC_BATCH)
+        .fetch_all(&mut *tx)
+        .await?;
+        rows
+    };
+    let mut out = SlotSyncDrained::default();
+    for (id, service, attempts, force_push, revision) in due {
+        let owner = match spec(&service).and_then(|s| s.slot_sync.as_ref()) {
+            Some(slot) => slot.owner.clone(),
+            None => {
+                let mut tx = begin_scoped(&st.db, tenant, None).await?;
+                sqlx::query(
+                    "UPDATE slot_sync_outbox
+                        SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
+                            updated_at = now()
+                      WHERE tenant_id = $1 AND id = $2 AND revision = $3",
+                )
+                .bind(tenant)
+                .bind(id)
+                .bind(revision)
+                .execute(&mut *tx)
+                .await?;
+                tx.commit().await?;
+                continue;
+            }
+        };
+        let outcome = sync_slot_owner(st, tenant, &owner, force_push).await;
+        let mut tx = begin_scoped(&st.db, tenant, None).await?;
+        match outcome {
+            Ok(()) => {
+                let n = sqlx::query(
+                    "UPDATE slot_sync_outbox
+                        SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
+                            force_push = false, updated_at = now()
+                      WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status <> 'succeeded'",
+                )
+                .bind(tenant)
+                .bind(id)
+                .bind(revision)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                tx.commit().await?;
+                if n > 0 {
+                    out.succeeded += 1;
+                }
+            }
+            Err(message) => {
+                let attempts_next = attempts.saturating_add(1);
+                let backoff = crate::metering::backoff_secs(attempts_next) as i64;
+                let message: String = message.chars().take(500).collect();
+                let n = sqlx::query(
+                    "UPDATE slot_sync_outbox
+                        SET status = 'failed', attempts = $4, last_error = $5,
+                            next_attempt_at = now() + make_interval(secs => $6),
+                            updated_at = now()
+                      WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status <> 'succeeded'",
+                )
+                .bind(tenant)
+                .bind(id)
+                .bind(revision)
+                .bind(attempts_next)
+                .bind(&message)
+                .bind(backoff)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                tx.commit().await?;
+                if n > 0 {
+                    out.failed += 1;
+                    tracing::warn!(
+                        %tenant,
+                        service = %service,
+                        attempts = attempts_next,
+                        error = %message,
+                        "slot_sync_failed"
+                    );
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// What one [`reconcile_slot_sync`] pass did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SlotSyncReconcile {
+    pub tenants: usize,
+    pub drift_found: usize,
+    pub drift_cleared: usize,
+    pub unreachable: usize,
+    pub failed: usize,
+}
+
+/// The non-secret fields of strata's reported capability for a slot (never an api key).
+fn observed_capability(remote: &Value) -> Value {
+    let mut out = Map::new();
+    for key in ["source", "base_url", "dialect", "model"] {
+        if let Some(v) = remote.get(key).filter(|v| !v.is_null()) {
+            out.insert(key.to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+fn capability_is_tenant(remote: &Value) -> bool {
+    remote.get("source").and_then(Value::as_str) == Some("tenant")
+}
+
+/// Whether strata's reported capability for a slot matches what the local row expects (source,
+/// base_url, model, dialect); `None` expects no tenant registration at all.
+fn capability_matches(expected: Option<(&str, &str, &str)>, remote: &Value) -> bool {
+    match expected {
+        Some((base_url, dialect, model)) => {
+            capability_is_tenant(remote)
+                && remote
+                    .get("base_url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|u| u.trim_end_matches('/') == base_url.trim_end_matches('/'))
+                && remote.get("model").and_then(Value::as_str) == Some(model)
+                && remote.get("dialect").and_then(Value::as_str) == Some(dialect)
+        }
+        None => !capability_is_tenant(remote),
+    }
+}
+
+/// Reconcile one tenant's local slot rows against strata's current provider capabilities for
+/// both owners. Returns `(drift_found, drift_cleared, unreachable)`.
+async fn reconcile_slot_sync_tenant(
+    st: &AppState,
+    tenant: Uuid,
+) -> ApiResult<(usize, usize, usize)> {
+    let rows: Vec<ListedEndpoint> = {
+        let mut tx = begin_scoped(&st.db, tenant, None).await?;
+        sqlx::query_as(
+            "SELECT service, destination_url, provider, api_format, model, settings,
+                    secret_sealed, secret_enc, secret_id, version
+               FROM tenant_service_endpoint",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+    };
+    let mut found = 0;
+    let mut cleared = 0;
+    let mut unreachable = 0;
+    for app in [StrataApp::Rag, StrataApp::Ingest] {
+        let owner = match app {
+            StrataApp::Rag => "strata_rag",
+            StrataApp::Ingest => "strata_ingest",
+        };
+        let (base, cred) = match strata_target(st, tenant, app).await {
+            Ok(Some(t)) => t,
+            Ok(None) => continue,
+            Err(e) => {
+                tracing::warn!(%tenant, owner, code = e.code(), "slot drift target unavailable");
+                unreachable += 1;
+                continue;
+            }
+        };
+        let view = match upstream::call_pinned(
+            strata_app_name(app),
+            &base,
+            cred.auth(),
+            Method::GET,
+            "/api/tenant/providers",
+            Payload::Empty,
+            Extra {
+                timeout: Some(SLOT_SYNC_TIMEOUT),
+                ..Extra::default()
+            },
+            st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
+        )
+        .await
+        {
+            Ok(reply) if reply.status.is_success() && reply.body.is_object() => reply.body,
+            Ok(reply) => {
+                tracing::warn!(%tenant, owner, status = reply.status.as_u16(), "slot drift read refused");
+                unreachable += 1;
+                continue;
+            }
+            Err(e) => {
+                tracing::warn!(%tenant, owner, code = e.code(), "slot drift read failed");
+                unreachable += 1;
+                continue;
+            }
+        };
+        for service in slot_owner_services(owner) {
+            let Some(spec) = spec(&service) else { continue };
+            let Some(slot) = spec.slot_sync.as_ref() else {
+                continue;
+            };
+            let listed = rows.iter().find(|l| l.service == service);
+            let expected = match listed {
+                Some(listed) => match slot_entry(st, tenant, &service, slot, &listed.row).await {
+                    SlotDecision::Entry { state, .. } => {
+                        Some((state.base_url, state.dialect, state.model))
+                    }
+                    SlotDecision::Skipped { .. } => None,
+                },
+                None => None,
+            };
+            let null = Value::Null;
+            let remote = view.get(&slot.slot).unwrap_or(&null);
+            let expected_ref: Option<(&str, &str, &str)> = expected
+                .as_ref()
+                .map(|(b, d, m)| (b.as_str(), *d, m.as_str()));
+            let expected_json = match &expected {
+                Some((base_url, dialect, model)) => json!({
+                    "source": "tenant",
+                    "base_url": base_url,
+                    "dialect": dialect,
+                    "model": model,
+                }),
+                None => json!({"source": "none"}),
+            };
+            if capability_matches(expected_ref, remote) {
+                let mut tx = begin_scoped(&st.db, tenant, None).await?;
+                let n = sqlx::query(
+                    "DELETE FROM slot_sync_drift WHERE tenant_id = $1 AND service = $2",
+                )
+                .bind(tenant)
+                .bind(&service)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+                tx.commit().await?;
+                if n > 0 {
+                    cleared += 1;
+                }
+                continue;
+            }
+            let observed = observed_capability(remote);
+            let mut tx = begin_scoped(&st.db, tenant, None).await?;
+            sqlx::query(
+                "INSERT INTO slot_sync_drift
+                     (tenant_id, service, owner, slot, expected, observed, detected_at, updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, now(), now())
+                 ON CONFLICT (tenant_id, service) DO UPDATE
+                    SET owner = EXCLUDED.owner, slot = EXCLUDED.slot,
+                        expected = EXCLUDED.expected, observed = EXCLUDED.observed,
+                        detected_at = CASE
+                            WHEN slot_sync_drift.expected IS DISTINCT FROM EXCLUDED.expected
+                              OR slot_sync_drift.observed IS DISTINCT FROM EXCLUDED.observed
+                            THEN now() ELSE slot_sync_drift.detected_at END,
+                        updated_at = now()",
+            )
+            .bind(tenant)
+            .bind(&service)
+            .bind(owner)
+            .bind(&slot.slot)
+            .bind(&expected_json)
+            .bind(&observed)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO slot_sync_outbox (tenant_id, service, force_push)
+                 VALUES ($1, $2, true)
+                 ON CONFLICT (tenant_id, service) WHERE status <> 'succeeded'
+                 DO UPDATE SET status = 'pending', next_attempt_at = now(), force_push = true,
+                               revision = slot_sync_outbox.revision + 1, updated_at = now()",
+            )
+            .bind(tenant)
+            .bind(&service)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await?;
+            found += 1;
+        }
+    }
+    Ok((found, cleared, unreachable))
+}
+
+/// Reconcile a bounded batch of tenants that hold slot-synced rows (or drift/outbox rows):
+/// compare the tenant-owned slots against strata's current provider capabilities, record drift in
+/// `slot_sync_drift` and enqueue the repair, and clear a drift record when the slot is aligned or
+/// skipped. A strata owner that does not answer is left untouched (drift kept for the next pass).
+pub async fn reconcile_slot_sync(st: &AppState) -> ApiResult<SlotSyncReconcile> {
+    let tenants: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM carebus_slot_sync_tenants($1)")
+        .bind(SLOT_SYNC_RECONCILE_BATCH)
+        .fetch_all(&st.db)
+        .await?;
+    let mut report = SlotSyncReconcile::default();
+    for tenant in tenants {
+        match reconcile_slot_sync_tenant(st, tenant).await {
+            Ok((found, cleared, unreachable)) => {
+                report.tenants += 1;
+                report.drift_found += found;
+                report.drift_cleared += cleared;
+                report.unreachable += unreachable;
+            }
+            Err(e) => {
+                report.failed += 1;
+                tracing::warn!(%tenant, error = %e, "slot_sync_reconcile_tenant_failed");
+            }
+        }
+    }
+    Ok(report)
+}
+
+/// Drain due outbox rows for a bounded batch of tenants (the background ticker's pass).
+async fn drain_due_slot_sync(st: &AppState) -> ApiResult<()> {
+    let tenants: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM carebus_slot_sync_due_tenants($1)")
+        .bind(SLOT_SYNC_TENANT_BATCH)
+        .fetch_all(&st.db)
+        .await?;
+    for tenant in tenants {
+        if let Err(e) = drain_slot_sync(st, tenant).await {
+            tracing::warn!(%tenant, error = %e, "slot_sync_drain_failed");
+        }
+    }
+    Ok(())
+}
+
+/// The background slot-sync ticker: drains due outbox rows and reconciles strata drift. Errors are
+/// logged and the loop goes on.
+pub fn spawn_slot_sync_ticker(st: AppState) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut drain = tokio::time::interval(SLOT_SYNC_INTERVAL);
+        drain.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut reconcile = tokio::time::interval(SLOT_SYNC_RECONCILE_INTERVAL);
+        reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                _ = drain.tick() => {
+                    if let Err(e) = drain_due_slot_sync(&st).await {
+                        tracing::warn!(error = %e, "slot_sync_drain_tick_failed");
+                    }
+                }
+                _ = reconcile.tick() => {
+                    match reconcile_slot_sync(&st).await {
+                        Ok(r) if r.drift_found > 0 || r.drift_cleared > 0 => {
+                            tracing::info!(report = ?r, "slot_sync_reconcile")
+                        }
+                        Ok(_) => {}
+                        Err(e) => tracing::warn!(error = %e, "slot_sync_reconcile_failed"),
+                    }
+                }
+            }
+        }
+    })
 }
 
 #[cfg(test)]
@@ -2239,22 +2802,32 @@ mod tests {
 
     #[test]
     fn slot_dialect_matches_what_strata_accepts() {
+        // TSCF.1.1 (intentional contract change): strata_rag's chat client posts
+        // {base_url}/chat/completions (the OpenAI dialect only), so only openai_chat maps to the
+        // openai chat dialect. This test previously asserted every chat format mapped to openai;
+        // the contract's other chat formats have no strata dialect and are skipped instead.
+        assert_eq!(slot_dialect("chat", Some("openai_chat")), Some("openai"));
         for fmt in [
-            "openai_chat",
             "inference_router",
             "anthropic_messages",
             "google_generate_content",
         ] {
-            assert_eq!(slot_dialect("chat", Some(fmt)), "openai", "{fmt}");
+            assert_eq!(slot_dialect("chat", Some(fmt)), None, "{fmt}");
         }
-        assert_eq!(slot_dialect("chat", None), "openai");
-        assert_eq!(slot_dialect("embed", Some("openai_embeddings")), "openai");
-        assert_eq!(slot_dialect("rerank", Some("cohere_rerank")), "cohere");
-        assert_eq!(slot_dialect("ocr", Some("/v1/ocr")), "mistral");
-        assert_eq!(slot_dialect("vision", Some("openai_chat")), "openai");
+        assert_eq!(slot_dialect("chat", None), None);
+        assert_eq!(
+            slot_dialect("embed", Some("openai_embeddings")),
+            Some("openai")
+        );
+        assert_eq!(
+            slot_dialect("rerank", Some("cohere_rerank")),
+            Some("cohere")
+        );
+        assert_eq!(slot_dialect("ocr", Some("/v1/ocr")), Some("mistral"));
+        assert_eq!(slot_dialect("vision", Some("openai_chat")), Some("openai"));
         assert_eq!(
             slot_dialect("transcribe", Some("/v1/audio/transcriptions")),
-            "openai"
+            Some("openai")
         );
     }
 

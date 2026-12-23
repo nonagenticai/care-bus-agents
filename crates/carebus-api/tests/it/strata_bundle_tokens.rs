@@ -111,7 +111,9 @@ async fn mint(
         .into_response()
 }
 
-/// The licence token a strata service accepts: minted for the `X-Tenant-Id` tenant and for `app`.
+/// The licence token a strata service accepts: minted for `tenant` and for `app`. strata_rag carries
+/// the tenant as `X-Tenant-Id`; strata_ingest is Bearer only (the token itself names the tenant, and
+/// no tenant/app/actor header is sent).
 fn strata_call(m: &Shared, service: &str, app: &str, h: &HeaderMap) -> bool {
     let bearer = h
         .get(header::AUTHORIZATION)
@@ -124,7 +126,18 @@ fn strata_call(m: &Shared, service: &str, app: &str, h: &HeaderMap) -> bool {
         .and_then(|v| v.to_str().ok())
         .unwrap_or_default()
         .to_string();
-    let ok = bearer.starts_with(&format!("tok:{tenant}:{app}:"));
+    let bearer_ok = bearer
+        .strip_prefix("tok:")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(bearer_tenant, rest)| {
+            !bearer_tenant.is_empty() && rest.starts_with(&format!("{app}:"))
+        });
+    let headers_ok = if service == "ingest" {
+        tenant.is_empty() && h.get("x-app-id").is_none() && h.get("x-actor-id").is_none()
+    } else {
+        !tenant.is_empty() && bearer.starts_with(&format!("tok:{tenant}:{app}:"))
+    };
+    let ok = bearer_ok && headers_ok;
     lock(m).calls.push((service.into(), bearer, tenant));
     ok
 }
@@ -244,10 +257,27 @@ async fn each_tenant_gets_its_own_minted_token_cached_per_app() {
             bearer, STATIC_TOKEN,
             "{service}: the static token is never sent"
         );
-        assert!(
-            bearer.starts_with(&format!("tok:{tenant}:")),
-            "{service}: {bearer}"
-        );
+        let parts: Vec<&str> = bearer.split(':').collect();
+        assert_eq!(parts.first().copied(), Some("tok"), "{service}: {bearer}");
+        let want_app = if service == "rag" {
+            "strata-rag"
+        } else {
+            "strata-ingest"
+        };
+        assert_eq!(parts.get(2).copied(), Some(want_app), "{service}: {bearer}");
+        if service == "rag" {
+            assert_eq!(
+                parts.get(1).copied(),
+                Some(tenant.as_str()),
+                "{service}: X-Tenant-Id names the minted token's tenant"
+            );
+        } else {
+            assert_eq!(
+                tenant, "",
+                "strata_ingest is Bearer only: no X-Tenant-Id header"
+            );
+            assert!(parts.get(1).is_some_and(|t| !t.is_empty()), "{bearer}");
+        }
     }
     let boot_rag: Vec<&String> = g
         .calls

@@ -15,6 +15,7 @@ async fn main() -> Result<()> {
     let _recorder = carebus_api::recorder::spawn(st.clone(), carebus::consumer_name("carebus-api"));
     let _inbox_sweeper = carebus_api::routes::conversations::spawn_inbox_sweeper(st.clone());
     let _metering_drainer = carebus_api::metering::spawn_drainer(st.clone());
+    let _slot_sync_ticker = carebus_api::services::spawn_slot_sync_ticker(st.clone());
     // Telegram channel (off unless TELEGRAM_ENABLED=true): register the webhook (non-fatal) and forward agent replies.
     let _telegram_webhook = carebus_api::telegram::spawn_register_webhook(st.clone());
     let _telegram_forwarder = carebus_api::telegram::spawn_forwarder(st.clone());

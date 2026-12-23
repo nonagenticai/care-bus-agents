@@ -90,6 +90,12 @@ pub struct Fake {
     pub queries: Vec<Value>,
     /// The document ids `GET /api/stores/{id}/documents` lists for a store (default: `doc_id(1)` in every store).
     pub store_docs: BTreeMap<String, Vec<String>>,
+    /// Provider capability sets reported by `GET /api/tenant/providers` for strata_rag and
+    /// strata_ingest (a test pre-sets `rag_providers`/`ingest_providers` to simulate strata drift).
+    pub rag_providers: BTreeMap<String, Value>,
+    pub ingest_providers: BTreeMap<String, Value>,
+    /// Every provider-set PUT body received: `("rag" | "ingest", body)`.
+    pub provider_puts: Vec<(String, Value)>,
 }
 
 /// One eval request as strata_rag received it.
@@ -116,10 +122,18 @@ fn bearer(h: &HeaderMap, want: &str) -> bool {
         .and_then(|v| v.to_str().ok())
         .is_some_and(|v| v == format!("Bearer {want}"))
 }
-/// strata_rag / strata_ingest: our bearer AND the tenant we act for (`X-Tenant-Id`, bare uuid).
-fn strata_auth(h: &HeaderMap, want: &str) -> bool {
+/// strata_rag: our bearer AND the tenant we act for (`X-Tenant-Id`, bare uuid).
+fn strata_rag_auth(h: &HeaderMap, want: &str) -> bool {
     bearer(h, want)
         && h.get("x-tenant-id").and_then(|v| v.to_str().ok()) == Some(super::BOOT_TENANT)
+}
+/// strata_ingest: Bearer only (contract v1: the tenant comes from the token; no `X-Tenant-Id`,
+/// `X-App-Id` or `X-Actor-Id` header).
+fn strata_ingest_auth(h: &HeaderMap, want: &str) -> bool {
+    bearer(h, want)
+        && h.get("x-tenant-id").is_none()
+        && h.get("x-app-id").is_none()
+        && h.get("x-actor-id").is_none()
 }
 fn err(status: StatusCode, code: &str, message: &str) -> Response {
     (
@@ -155,10 +169,85 @@ pub fn stores() -> Vec<Value> {
     ]
 }
 
+// ---- strata provider capabilities (GET/PUT /api/tenant/providers) -------------------------------------------
+
+/// The capability view a provider-set PUT leaves behind: a tenant source per sent slot, with no
+/// `api_key` ever echoed (strata never returns a key).
+fn normalized_providers(body: &Value) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    let Some(obj) = body.as_object() else {
+        return out;
+    };
+    for (slot, value) in obj {
+        let Some(entry) = value.as_object() else {
+            continue;
+        };
+        let mut cap = serde_json::Map::new();
+        cap.insert("source".into(), json!("tenant"));
+        for key in ["base_url", "dialect", "model", "dims"] {
+            if let Some(v) = entry.get(key).filter(|v| !v.is_null()) {
+                cap.insert(key.to_string(), v.clone());
+            }
+        }
+        cap.insert(
+            "has_api_key".into(),
+            json!(
+                entry
+                    .get("api_key")
+                    .and_then(Value::as_str)
+                    .is_some_and(|s| !s.is_empty())
+            ),
+        );
+        out.insert(slot.clone(), Value::Object(cap));
+    }
+    out
+}
+
+async fn providers_get(State(f): State<Shared>, h: HeaderMap) -> Response {
+    let is_rag = strata_rag_auth(&h, RAG_TOKEN);
+    let is_ingest = strata_ingest_auth(&h, INGEST_TOKEN);
+    if !is_rag && !is_ingest {
+        return unauthorized();
+    }
+    let g = f.lock().unwrap();
+    if (is_rag && g.rag_down) || (is_ingest && g.ingest_down) {
+        return down();
+    }
+    let map = if is_rag {
+        &g.rag_providers
+    } else {
+        &g.ingest_providers
+    };
+    Json(Value::Object(map.clone().into_iter().collect())).into_response()
+}
+
+async fn providers_put(State(f): State<Shared>, h: HeaderMap, Json(body): Json<Value>) -> Response {
+    let is_rag = strata_rag_auth(&h, RAG_TOKEN);
+    let is_ingest = strata_ingest_auth(&h, INGEST_TOKEN);
+    if !is_rag && !is_ingest {
+        return unauthorized();
+    }
+    let mut g = f.lock().unwrap();
+    if (is_rag && g.rag_down) || (is_ingest && g.ingest_down) {
+        return down();
+    }
+    let service = if is_rag { "rag" } else { "ingest" };
+    g.provider_puts.push((service.to_string(), body.clone()));
+    let normalized = normalized_providers(&body);
+    let out = if is_rag {
+        g.rag_providers = normalized;
+        g.rag_providers.clone()
+    } else {
+        g.ingest_providers = normalized;
+        g.ingest_providers.clone()
+    };
+    Json(Value::Object(out.into_iter().collect())).into_response()
+}
+
 // ---- strata_rag ---------------------------------------------------------------------------------------------
 
 async fn list_stores(State(f): State<Shared>, h: HeaderMap) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     if f.lock().unwrap().rag_down {
@@ -169,7 +258,7 @@ async fn list_stores(State(f): State<Shared>, h: HeaderMap) -> Response {
 
 /// `POST /api/query`: records the body; one hit per searched store (`root_id` / `root_ids` / `leaf_ids`).
 async fn query(State(f): State<Shared>, h: HeaderMap, Json(b): Json<Value>) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -198,7 +287,7 @@ async fn store_documents(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     let g = f.lock().unwrap();
@@ -229,7 +318,7 @@ async fn store_documents(
 }
 
 async fn get_store(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     if f.lock().unwrap().rag_down {
@@ -246,7 +335,7 @@ async fn get_store(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>
 }
 
 async fn create_store(State(f): State<Shared>, h: HeaderMap, Json(b): Json<Value>) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -275,7 +364,7 @@ async fn delete_store(
     Path(id): Path<String>,
     Query(q): Query<BTreeMap<String, String>>,
 ) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -306,7 +395,7 @@ async fn delete_document(
     h: HeaderMap,
     Path(id): Path<String>,
 ) -> Response {
-    if !strata_auth(&h, RAG_TOKEN) {
+    if !strata_rag_auth(&h, RAG_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -360,7 +449,7 @@ fn new_job_with(
 }
 
 async fn create_jobs(State(f): State<Shared>, req: Request) -> Response {
-    if !strata_auth(req.headers(), INGEST_TOKEN) {
+    if !strata_ingest_auth(req.headers(), INGEST_TOKEN) {
         return unauthorized();
     }
     if f.lock().unwrap().ingest_down {
@@ -547,7 +636,7 @@ async fn list_jobs(
     RawQuery(raw): RawQuery,
     Query(q): Query<BTreeMap<String, String>>,
 ) -> Response {
-    if !strata_auth(&h, INGEST_TOKEN) {
+    if !strata_ingest_auth(&h, INGEST_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -596,7 +685,7 @@ async fn list_jobs(
 }
 
 async fn get_job(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    if !strata_auth(&h, INGEST_TOKEN) {
+    if !strata_ingest_auth(&h, INGEST_TOKEN) {
         return unauthorized();
     }
     let (delay, reply) = {
@@ -617,7 +706,7 @@ async fn get_job(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) 
 }
 
 async fn retry_job(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    if !strata_auth(&h, INGEST_TOKEN) {
+    if !strata_ingest_auth(&h, INGEST_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -685,7 +774,7 @@ fn cancel_children(g: &mut Fake, parent: &str) -> usize {
 /// `deleting` → 409. An ended job → 409, except a parent that has ended (its Discover step is done) while page jobs
 /// still run: those are cancelled and the parent is answered as it is.
 async fn cancel_job(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    if !strata_auth(&h, INGEST_TOKEN) {
+    if !strata_ingest_auth(&h, INGEST_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -754,7 +843,7 @@ pub fn between_steps(f: &Shared, job: &str) {
 /// when a blob cannot be deleted: the job (and its children) stay `deleting` with some blobs already gone, and a
 /// `DELETE` again finishes it. With `delete_async`, 202 `{job_id, status: "deleting"}`: the sweeper finishes it.
 async fn delete_job(State(f): State<Shared>, h: HeaderMap, Path(id): Path<String>) -> Response {
-    if !strata_auth(&h, INGEST_TOKEN) {
+    if !strata_ingest_auth(&h, INGEST_TOKEN) {
         return unauthorized();
     }
     let mut g = f.lock().unwrap();
@@ -1023,7 +1112,7 @@ fn duplicate(g: &Fake, query: &str, except: Option<&str>) -> bool {
 /// Splits the request and checks auth; `Err` is the response to send.
 #[allow(clippy::result_large_err)] // a test fake: the Err is the response to send
 async fn eval_in(f: &Shared, req: Request) -> Result<(Value, String), Response> {
-    if !strata_auth(req.headers(), RAG_TOKEN) {
+    if !strata_rag_auth(req.headers(), RAG_TOKEN) {
         return Err(unauthorized());
     }
     let (parts, body) = req.into_parts();
@@ -1547,6 +1636,10 @@ pub async fn start() -> (String, Shared) {
         .route("/api/ingest/jobs/{id}", get(get_job).delete(delete_job))
         .route("/api/ingest/jobs/{id}/cancel", post(cancel_job))
         .route("/api/ingest/jobs/{id}/retry", post(retry_job))
+        .route(
+            "/api/tenant/providers",
+            get(providers_get).put(providers_put),
+        )
         .route(
             "/api/eval/questions",
             get(eval_list_questions).post(eval_create_question),
