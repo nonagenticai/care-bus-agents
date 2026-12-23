@@ -116,7 +116,6 @@ async fn probe_strata(s: &AppState, tenant: Uuid) -> Value {
                 return entry(NAME, "down", Some("credentials unavailable"));
             }
         };
-    let url = format!("{}/health", base.trim_end_matches('/'));
     // The same pinned service destination guard every strata call uses (tenant override or
     // deployment URL): resolved-address checks, pinned connect, no redirects, no proxy.
     let client =
@@ -132,6 +131,9 @@ async fn probe_strata(s: &AppState, tenant: Uuid) -> Value {
                 return entry(NAME, "down", Some(detail.as_str()));
             }
         };
+    let Some(url) = crate::services::join_url(&base, "/health") else {
+        return entry(NAME, "down", Some("destination_not_allowed"));
+    };
     let req = cred.auth().apply(client.get(&url));
     match req.send().await {
         Ok(r) if r.status().is_success() => entry(NAME, "ok", None),

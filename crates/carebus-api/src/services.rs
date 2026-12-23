@@ -158,9 +158,78 @@ pub fn default_format(spec: &ServiceSpec) -> Option<String> {
         .or_else(|| (spec.formats.len() == 1).then(|| spec.formats[0].clone()))
 }
 
+/// Join a service base URL and a request path (`path_and_query` may carry its own `?query`) with
+/// URL-aware joining, so a query on the destination stays a query after the request path instead
+/// of being corrupted by string concatenation.
+///
+/// Rules:
+/// - `base` is parsed with `reqwest::Url`; trailing `/` is trimmed from its path only, never from
+///   its query.
+/// - The request path is joined onto the base path with a single `/`. The existing version/API
+///   prefix dedupe applies: when the base path already ends with the request path's first segment
+///   (base `/v1` + path `/v1/chat/completions`), that segment is not repeated.
+/// - Query merge: the base query is kept first; a query carried by `path_and_query` is appended
+///   after it with `&` when both exist (base query first, incoming query second). Neither query is
+///   dropped.
+/// - A `#fragment` is never introduced: a fragment on `base` or in `path_and_query` returns `None`
+///   (service destination policy refuses fragments).
+///
+/// Returns `None` when `base` cannot be parsed or either input carries a fragment.
+pub fn join_url(base: &str, path_and_query: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(base.trim()).ok()?;
+    if url.fragment().is_some() || path_and_query.contains('#') {
+        return None;
+    }
+    let (raw_path, incoming_query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    let base_query = url.query().filter(|q| !q.is_empty()).map(str::to_owned);
+    let base_path = url.path().trim_end_matches('/').to_owned();
+    let normalized = if raw_path.starts_with('/') {
+        raw_path.to_owned()
+    } else {
+        format!("/{raw_path}")
+    };
+    let first = normalized
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let path = if !first.is_empty() && base_path.ends_with(&format!("/{first}")) {
+        let prefix = format!("/{first}");
+        format!(
+            "{base_path}{}",
+            normalized.strip_prefix(&prefix).unwrap_or("")
+        )
+    } else {
+        format!("{base_path}{normalized}")
+    };
+    let query = match (
+        base_query,
+        incoming_query.filter(|q| !q.is_empty()).map(str::to_owned),
+    ) {
+        (Some(base), Some(incoming)) => Some(format!("{base}&{incoming}")),
+        (Some(base), None) => Some(base),
+        (None, Some(incoming)) => Some(incoming),
+        (None, None) => None,
+    };
+    url.set_path(&path);
+    url.set_query(query.as_deref());
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
 /// Join a provider base URL with a format path without repeating a version/API prefix the
-/// tenant already included.
+/// tenant already included, preserving any query on either side ([`join_url`]).
+///
+/// An unparseable base or a forbidden `#fragment` falls back to the historical textual join so the
+/// caller still hands the string to the destination policy (which refuses it) rather than panicking.
 pub fn join_endpoint(base: &str, path: &str) -> String {
+    join_url(base, path).unwrap_or_else(|| legacy_join_endpoint(base, path))
+}
+
+fn legacy_join_endpoint(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
     let normalized = if path.starts_with('/') {
         path.to_owned()
@@ -192,10 +261,18 @@ pub fn chat_base_for_format(dest: &str, api_format: &str) -> Result<String, Stri
             ));
         }
     };
-    join_endpoint(dest, path)
+    let full = join_url(dest, path).ok_or_else(|| {
+        "the destination URL is not a valid URL or carries a fragment".to_string()
+    })?;
+    let mut url = reqwest::Url::parse(&full)
+        .map_err(|_| "the chat base URL is not a valid URL".to_string())?;
+    let stripped = url
+        .path()
         .strip_suffix("/chat/completions")
-        .map(str::to_owned)
-        .ok_or_else(|| "the chat base URL lost its chat-completions suffix".to_string())
+        .ok_or_else(|| "the chat base URL lost its chat-completions suffix".to_string())?
+        .to_owned();
+    url.set_path(&stripped);
+    Ok(url.to_string())
 }
 
 /// Full request URL: `destination_url` plus the format's request path (with `{model}` substituted).
@@ -2001,6 +2078,88 @@ mod tests {
         assert_eq!(
             chat_base_for_format("https://provider.example", "inference_router").unwrap(),
             "https://provider.example/api"
+        );
+    }
+
+    #[test]
+    fn join_url_keeps_the_query_after_the_joined_path() {
+        // No query on either side: plain join and version-prefix dedupe.
+        assert_eq!(
+            join_url("https://provider.example", "/v1/models").as_deref(),
+            Some("https://provider.example/v1/models")
+        );
+        assert_eq!(
+            join_url("https://provider.example/v1", "/v1/chat/completions").as_deref(),
+            Some("https://provider.example/v1/chat/completions")
+        );
+        // A base query survives the joined path (the path is not appended into the query).
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01")
+        );
+        assert_eq!(
+            join_endpoint(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models"
+            ),
+            "https://api.example.com/v1/models?api-version=2024-01-01"
+        );
+        // Trailing slash on the base path does not disturb the query; a path query alone works too.
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1/?api-version=2024-01-01",
+                "/v1/models"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01")
+        );
+        assert_eq!(
+            join_url("https://provider.example", "v1/models?limit=10").as_deref(),
+            Some("https://provider.example/v1/models?limit=10")
+        );
+        // Both sides carry a query: base query first, incoming appended with `&`; neither is dropped.
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models?limit=10"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01&limit=10")
+        );
+        // Fragments are refused on either side and an unparseable base yields nothing.
+        assert_eq!(
+            join_url("https://api.example.com/v1#frag", "/v1/models"),
+            None
+        );
+        assert_eq!(
+            join_url("https://api.example.com/v1", "/v1/models#frag"),
+            None
+        );
+        assert_eq!(join_url("not a url", "/v1/models"), None);
+    }
+
+    #[test]
+    fn request_urls_preserve_the_destination_query() {
+        assert_eq!(
+            format_request_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "openai_chat",
+                Some("m")
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/chat/completions?api-version=2024-01-01")
+        );
+        assert_eq!(
+            chat_base_for_format(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "openai_chat"
+            )
+            .unwrap(),
+            "https://api.example.com/v1?api-version=2024-01-01"
         );
     }
 

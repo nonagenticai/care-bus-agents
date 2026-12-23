@@ -407,7 +407,9 @@ impl LiveTools {
                 ));
             }
         };
-        let url = format!("{}{path}", base.trim_end_matches('/'));
+        let Some(url) = crate::services::join_url(base, path) else {
+            return StrataAttempt::Failed(refused);
+        };
         // `X-App-Id: care-bus` and `X-Actor-Id` (the run's creator, else the service account): strata relays both
         // to its metering and to inference-router.
         let mut req = auth.apply(client.request(method, url));

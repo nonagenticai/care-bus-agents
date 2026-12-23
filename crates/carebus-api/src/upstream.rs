@@ -134,10 +134,8 @@ pub async fn call_extra(
         actor: extra.actor.or(auth.actor),
         ..auth
     };
-    let req = auth.apply(http.request(
-        method,
-        format!("{}{path_and_query}", base.trim_end_matches('/')),
-    ));
+    let url = crate::services::join_url(base, path_and_query).ok_or(ApiError::Upstream(name))?;
+    let req = auth.apply(http.request(method, url));
     let req = match payload {
         Payload::Empty => req,
         Payload::Json(b) => req.json(&b),

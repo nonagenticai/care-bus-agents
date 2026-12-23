@@ -1205,6 +1205,56 @@ async fn query_bearing_destination_is_allowed() {
     assert_eq!(got["destination_url"].as_str(), Some(dest));
 }
 
+/// A query-bearing destination probes URL-aware: the request path is `/v1/models` and the
+/// destination query stays a query (the path is not appended into the query string).
+#[tokio::test]
+async fn query_bearing_destination_probe_keeps_path_and_query_apart() {
+    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().route(
+        "/v1/models",
+        axum::routing::get(move |uri: axum::http::Uri| {
+            let log = log.clone();
+            async move {
+                log.lock()
+                    .unwrap()
+                    .push((uri.path().to_string(), uri.query().map(str::to_string)));
+                Json(json!({"data": []}))
+            }
+        }),
+    );
+    let stub = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-query-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let dest = format!("{stub}/v1?api-version=2024-01-01");
+    let (s, v) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({
+            "destination_url": dest.clone(),
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "m",
+            "token": "t"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"].as_str(), Some(dest.as_str()));
+
+    let (s, b) = services_test(&e, "llm_small", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["http_status"], 200);
+    let got = seen.lock().unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "/v1/models");
+    assert_eq!(got[0].1.as_deref(), Some("api-version=2024-01-01"));
+}
+
 /// G7: over-long provider/model/api_format return 422 invalid_field naming each field, not 500.
 #[tokio::test]
 async fn overlong_write_fields_are_422_invalid_field() {
