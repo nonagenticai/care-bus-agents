@@ -293,6 +293,12 @@ jobs:
       - name: test
         run: npm test
 
+      # The grounding predicate is plain JS run by the proof Job; no other workflow runs it.
+      # Run its unit suite on every PR so a regex/clause regression is caught before the live job.
+      - name: proof grounding predicate tests
+        working-directory: .
+        run: node --test proof/grounding.test.mjs
+
       # The private archetype ran this; the kit's ts CI leaves it out, and dropping it would be a
       # silent quality regression.
       - name: svelte-check
