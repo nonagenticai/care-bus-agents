@@ -20,7 +20,9 @@ Feature: The website chat answers from care-bus
     # Verify: proof/run.mjs (generated-suite + acceptance gates)
 
   # Grounding is the other half of the contract: the same pipeline, asked something no source
-  # covers, must refuse rather than answer from the model's own weights.
+  # covers, must not answer from the model's own weights. The answer stage refuses from the
+  # sources; the qualifier may stop the turn earlier and ask which supported need the visitor
+  # has. Either is a non-answer; a disguised factual answer is refused by the winner step.
   @verify=carebus-proof-grounded-refusal
   Scenario: A visitor asks something the sources do not cover
     Given I open the website chat
@@ -28,5 +30,6 @@ Feature: The website chat answers from care-bus
     Then I receive a complete answer within 120 seconds
     And the answer has no citation markers
     And the answer has no literal newline escapes
-    And the answer says it cannot answer from the sources
+    And the answer refuses or asks what the visitor needs
+    And the answer does not name the 2022 World Cup winner
     # Verify: proof/run.mjs (generated-suite + acceptance gates)
