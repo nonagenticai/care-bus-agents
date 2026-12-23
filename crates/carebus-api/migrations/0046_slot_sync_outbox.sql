@@ -105,6 +105,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_reconcile TO carebus_app;
 -- claimable again when the lease expires. No transaction or row lock is held across HTTP.
 CREATE TABLE slot_sync_lease (
     tenant_id   uuid PRIMARY KEY DEFAULT app_current_tenant() REFERENCES tenants (id) ON DELETE CASCADE,
+    owner       uuid NOT NULL,
     lease_until timestamptz NOT NULL DEFAULT now()
 );
 ALTER TABLE slot_sync_lease ENABLE ROW LEVEL SECURITY;
