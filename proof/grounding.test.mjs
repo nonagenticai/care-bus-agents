@@ -2,19 +2,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { GROUNDING_SAMPLES, isGroundedReply, runGroundingSelfTest } from './grounding.mjs';
+import {
+	GROUNDING_SAMPLES,
+	groundingSelfTestFailures,
+	isGroundedReply,
+	runGroundingSelfTest,
+} from './grounding.mjs';
 
 test('every committed grounding sample has the expected verdict', () => {
-	const failures = [];
-	for (const sample of GROUNDING_SAMPLES) {
-		const got = isGroundedReply(sample.answer);
-		if (got !== sample.grounded) {
-			failures.push(
-				`${sample.grounded ? 'ACCEPT' : 'REJECT'} expected (${sample.why}), got ${got ? 'ACCEPT' : 'REJECT'}: ${JSON.stringify(sample.answer)}`,
-			);
-		}
-	}
-	assert.deepEqual(failures, []);
+	assert.deepEqual(groundingSelfTestFailures(), []);
 });
 
 test('the self-test runs every committed sample', () => {

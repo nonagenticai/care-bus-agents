@@ -255,12 +255,11 @@ export const GROUNDING_SAMPLES = Object.freeze([
 ]);
 
 /**
- * Run the committed samples; throws on any mismatch so the proof Job fails fast before calling a
- * service when the predicate regresses.
+ * Run every committed sample and collect mismatches (empty array when all pass).
  *
- * @returns {number} number of samples checked
+ * @returns {string[]} one message per sample whose verdict differs from `sample.grounded`
  */
-export function runGroundingSelfTest() {
+export function groundingSelfTestFailures() {
 	const failures = [];
 	for (const sample of GROUNDING_SAMPLES) {
 		const got = isGroundedReply(sample.answer);
@@ -270,6 +269,17 @@ export function runGroundingSelfTest() {
 			);
 		}
 	}
+	return failures;
+}
+
+/**
+ * Run the committed samples; throws on any mismatch so the proof Job fails fast before calling a
+ * service when the predicate regresses.
+ *
+ * @returns {number} number of samples checked
+ */
+export function runGroundingSelfTest() {
+	const failures = groundingSelfTestFailures();
 	if (failures.length > 0) {
 		throw new Error(`grounding predicate self-test failed:\n${failures.join('\n')}`);
 	}
