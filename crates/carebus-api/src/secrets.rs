@@ -158,7 +158,7 @@ pub const MAX_JSON_BODY_BYTES: usize = 2 * 1024 * 1024;
 
 /// Encoded JSON byte length of `s` (including quotes), matching serde_json's escaping.
 fn encoded_string_len(s: &str) -> usize {
-    let mut n = 2;
+    let mut n: usize = 2;
     for ch in s.chars() {
         n = n.saturating_add(match ch {
             '"' | '\\' => 2,
