@@ -404,6 +404,35 @@ describe('ConsoleStore', () => {
 		expect(s.chat.map((m) => [m.role, m.text])).toEqual([['agent_delta', 'new attempt']]);
 	});
 
+	it('an unmarked legacy preview after a marked preview replaces it instead of concatenating', () => {
+		const s = new ConsoleStore();
+		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({
+			conversation_id: 'c1',
+			...m,
+		});
+		for (const m of [
+			say({ role: 'agent_delta', text: 'marked ', at_ms: 1, case_id: 'CASE-1', call_id: 'CASE-1:0:faq:1' }),
+			say({ role: 'agent_delta', text: 'attempt', at_ms: 2, case_id: 'CASE-1', call_id: 'CASE-1:0:faq:1' }),
+			// Reverse deploy boundary: a legacy unmarked chunk arrives after the marked preview.
+			say({ role: 'agent_delta', text: 'legacy ', at_ms: 3, case_id: 'CASE-1' }),
+			say({ role: 'agent_delta', text: 'chunk', at_ms: 4, case_id: 'CASE-1' }),
+		]) {
+			s.addChat(m);
+		}
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([['agent_delta', 'legacy chunk']]);
+		// A subsequent marked chunk still replaces the unmarked preview rather than concatenating.
+		s.addChat(
+			say({
+				role: 'agent_delta',
+				text: 'next attempt',
+				at_ms: 5,
+				case_id: 'CASE-1',
+				call_id: 'CASE-1:0:faq:2',
+			}),
+		);
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([['agent_delta', 'next attempt']]);
+	});
+
 	it('documents the legacy unmarked acknowledgement-after-delta race: a non-empty unmarked agent event after a preview is treated as final', () => {
 		const s = new ConsoleStore();
 		const say = (m: Partial<ChatEvent> & Pick<ChatEvent, 'role' | 'text' | 'at_ms'>): ChatEvent => ({

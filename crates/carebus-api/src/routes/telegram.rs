@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::{
     error::{ApiError, ApiResult},
+    secrets::MAX_JSON_BODY_BYTES,
     state::AppState,
     telegram::{self, Update},
 };
@@ -34,6 +35,9 @@ async fn webhook(
     let presented = headers.get(SECRET_HEADER).map(|v| v.as_bytes());
     if !cfg.secret_matches(presented) {
         return Err(ApiError::Unauthorized);
+    }
+    if body.len() > MAX_JSON_BODY_BYTES {
+        return Err(ApiError::PayloadTooLarge("The request body is too large."));
     }
     // A body we cannot read is acknowledged too: a retry would carry the same body.
     match serde_json::from_slice::<Update>(&body) {

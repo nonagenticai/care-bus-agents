@@ -1127,7 +1127,10 @@ mod tests {
             let m = refused(
                 json!({"mode": "crawl", "url": "https://help.example.nl/", "crawl": crawl}),
             );
-            assert!(m.contains(&format!("config.crawl.{key}")), "{m}");
+            assert!(
+                m.contains(&format!("config.crawl.{key}")),
+                "refusal did not name config.crawl.{key}"
+            );
         }
         assert!(
             refused(json!({"mode": "crawl", "url": "https://help.example.nl/", "crawl": [1]}))
@@ -1175,7 +1178,10 @@ mod tests {
             let m = refused(
                 json!({"mode": "sitemap", "url": "https://help.example.nl/sitemap.xml", "sitemap": sitemap}),
             );
-            assert!(m.contains(&format!("config.sitemap.{key}")), "{m}");
+            assert!(
+                m.contains(&format!("config.sitemap.{key}")),
+                "refusal did not name config.sitemap.{key}"
+            );
         }
     }
 

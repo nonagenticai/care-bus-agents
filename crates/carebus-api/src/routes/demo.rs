@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::audit;
 use crate::error::{ApiError, ApiJson, ApiPath, ApiResult};
+use crate::secrets::MAX_JSON_BODY_BYTES;
 use crate::state::AppState;
 use crate::tenancy::{JobCtx, JobMember, SuperAdminIn};
 use crate::upstream::{self, segment};
@@ -191,6 +192,9 @@ async fn reset(
     State(s): State<AppState>,
     body: Bytes,
 ) -> ApiResult<Response> {
+    if body.len() > MAX_JSON_BODY_BYTES {
+        return Err(ApiError::PayloadTooLarge("The request body is too large."));
+    }
     let b = if body.iter().all(u8::is_ascii_whitespace) {
         None
     } else {

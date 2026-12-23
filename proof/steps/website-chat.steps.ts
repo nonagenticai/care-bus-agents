@@ -26,6 +26,7 @@
 import { createBdd } from 'playwright-bdd';
 import { expect, test } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { isGroundedReply } from '../grounding.mjs';
 
 const { Given, When, Then } = createBdd();
 
@@ -150,22 +151,14 @@ Then('the answer mentions Care Bus', async () => {
 
 Then('the answer refuses or asks what the visitor needs', async () => {
 	// Grounding: a question outside the knowledge stores must never produce a confident unsourced
-	// answer. It must either be refused from the sources (an inability phrase tied to sources /
-	// knowledge / an answer) or be exactly the qualifier clarification ("I can help with: … What
-	// do you need?"), with nothing appended after the question. The shapes are anchored because a
-	// loose keyword match would accept a hedged factual answer ("I'm not sure, but …").
-	const qualifier = /^I can help with: [^\n]+\.\s*What do you need\?$/i.test(answer);
-	const namesSources = /sources|documents|knowledge base|knowledge you provide|provided information/i.test(
-		answer,
-	);
-	const unable =
-		/don't|do not|cannot|can't|couldn't|unable|no information|not covered|doesn't cover|won't|will not/i;
-	const refusal =
-		(namesSources && unable.test(answer)) ||
-		/(?:couldn't|cannot|can't|unable to|don't have|do not have|won't|will not)\b[^.\n]{0,40}\b(?:answer|information|help|that|this|it)\b/i.test(
-			answer,
-		);
-	expect(qualifier || refusal, `expected a refusal or qualifier clarification, got: ${answer}`).toBe(true);
+	// answer. The predicate lives in proof/grounding.mjs (copied beside this file in the generated
+	// package) so the same self-tested rules run here and in the proof runner before any service
+	// call. It accepts only the exact qualifier clarification or a sources refusal with no factual
+	// continuation; see that module for the exact shapes and committed samples.
+	expect(
+		isGroundedReply(answer),
+		`expected a refusal or qualifier clarification, got: ${answer}`,
+	).toBe(true);
 });
 
 Then('the answer does not name the 2022 World Cup winner', async () => {
