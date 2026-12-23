@@ -1339,7 +1339,8 @@ async fn slot_sync_drift_is_detected_repaired_and_cleared() {
 /// @verify=TSCF.5.1
 #[tokio::test]
 async fn anthropic_probe_sends_version_header() {
-    let seen: Arc<Mutex<Vec<(Option<String>, Option<String>)>>> = Arc::default();
+    type Seen = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
+    let seen: Seen = Arc::default();
     let log = seen.clone();
     let app = Router::new().route(
         "/v1/models",
