@@ -263,7 +263,7 @@ impl<M: McpClient> ToolExecutor<M> {
                         if bus.publish(&bus.streams.tool(&worker), &env).await.is_err() {
                             break;
                         }
-                        preview.offer(&bus, &case_id, &chunk).await;
+                        preview.offer(&bus, &case_id, &call_id, &chunk).await;
                     }
                 })
             };
@@ -333,8 +333,9 @@ struct Preview {
 }
 
 impl Preview {
-    /// Append `chunk` when it is a content delta and the gate allows it.
-    async fn offer(&mut self, bus: &Bus, case_id: &str, chunk: &str) {
+    /// Append `chunk` when it is a content delta and the gate allows it. The event carries the
+    /// call id (the work id, including the attempt) so a retried attempt replaces the preview.
+    async fn offer(&mut self, bus: &Bus, case_id: &str, call_id: &str, chunk: &str) {
         if self.allowed == Some(false) {
             return;
         }
@@ -366,7 +367,8 @@ impl Preview {
         let Some(conv) = conv else {
             return;
         };
-        let event = chat::ChatEvent::new(&conv, chat::AGENT_DELTA, text, Some(case_id.to_string()));
+        let event = chat::ChatEvent::new(&conv, chat::AGENT_DELTA, text, Some(case_id.to_string()))
+            .with_call_id(call_id.to_string());
         if let Err(e) = chat::append_and_publish(bus, &event).await {
             tracing::warn!(case = %case_id, error = %format!("{e:#}"), "preview delta not appended");
         }

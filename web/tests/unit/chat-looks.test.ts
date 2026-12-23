@@ -115,6 +115,21 @@ describe('chat helpers', () => {
 			['agent', 'Conveyor is a game of life (https://example.test).'],
 		]);
 	});
+	it('chatLines: message keys include case_id so same-text events for different cases stay distinct', () => {
+		const m = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
+			conversation_id: 'c',
+			role,
+			text,
+			at_ms,
+			...(case_id ? { case_id } : {}),
+		});
+		const lines = chatLines(
+			[m('agent', 'Checking this now.', 2, 'CASE-1'), m('agent', 'Checking this now.', 2, 'CASE-2')],
+			[],
+		);
+		expect(lines).toHaveLength(2);
+		expect(new Set(lines.map((l) => l.key)).size).toBe(2);
+	});
 });
 
 describe('chat rendering with streamed previews', () => {

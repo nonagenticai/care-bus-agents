@@ -2209,12 +2209,84 @@ mod tests {
         );
     }
 
+    /// The largest integer JavaScript's `Number.isSafeInteger`/`JSON.parse` range carries
+    /// exactly (2^53-1). A larger source `number` rounds in JS while Rust's `as_u64` keeps the
+    /// exact value, so the two models would disagree.
+    const MAX_SAFE_SOURCE_NUMBER: u64 = 9_007_199_254_740_991;
+
+    /// Reject any `faq[].sources[].number` whose raw JSON literal is not a plain non-negative
+    /// decimal integer within JS's safe range. `serde_json` parses `1.0` and `1e2` as floats
+    /// (`as_u64()` is None, so Rust treats them as unnumbered), while JSON.parse collapses them
+    /// to 1 and 100 and `proof/run.mjs` would emit `some 1` / `some 100` — the runner validates
+    /// the raw literal the same way before parsing. Non-numbers (null, string, absent) are
+    /// unnumbered on both sides and stay allowed.
+    fn validate_vector_source_numbers(raw: &str) -> Result<(), String> {
+        let vectors: serde_json::Value =
+            serde_json::from_str(raw).map_err(|e| format!("vectors parse: {e}"))?;
+        let faq = vectors["faq"]
+            .as_array()
+            .ok_or_else(|| "the vectors have no faq array".to_string())?;
+        for (vi, v) in faq.iter().enumerate() {
+            let Some(sources) = v.get("sources").and_then(serde_json::Value::as_array) else {
+                continue;
+            };
+            for (si, source) in sources.iter().enumerate() {
+                let Some(number) = source.get("number") else {
+                    continue;
+                };
+                if !number.is_number() {
+                    continue;
+                }
+                let Some(n) = number.as_u64() else {
+                    return Err(format!(
+                        "faq[{vi}].sources[{si}].number {number} is not a plain decimal integer"
+                    ));
+                };
+                if n > MAX_SAFE_SOURCE_NUMBER {
+                    return Err(format!(
+                        "faq[{vi}].sources[{si}].number {number} is not a plain decimal integer within {MAX_SAFE_SOURCE_NUMBER}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn proof_vector_source_numbers_must_be_plain_safe_integers() {
+        let ok = r#"{"faq":[{"sources":[{"number":1},{"number":0},{"number":null,"chunk_id":"a"},{}]}]}"#;
+        assert!(
+            validate_vector_source_numbers(ok).is_ok(),
+            "plain integers, zero, null and absent numbers are allowed"
+        );
+        let max = r#"{"faq":[{"sources":[{"number":9007199254740991}]}]}"#;
+        assert!(
+            validate_vector_source_numbers(max).is_ok(),
+            "2^53-1 is the safe boundary"
+        );
+        for bad in [
+            r#"{"faq":[{"sources":[{"number":1.0}]}]}"#,
+            r#"{"faq":[{"sources":[{"number":1e2}]}]}"#,
+            r#"{"faq":[{"sources":[{"number":1.5}]}]}"#,
+            r#"{"faq":[{"sources":[{"number":-1}]}]}"#,
+            r#"{"faq":[{"sources":[{"number":9007199254740992}]}]}"#,
+            r#"{"faq":[{"sources":[{"number":9007199254740993}]}]}"#,
+        ] {
+            assert!(
+                validate_vector_source_numbers(bad).is_err(),
+                "must reject non-plain or unsafe source number literal {bad}"
+            );
+        }
+    }
+
     /// The corpus is shared with the Lean proof: `proof/run.mjs` turns the same file into
     /// `theorem strip_vec_N` / `faq_vec_N` and lean4-prover decides them. A change on either side
     /// that the other does not agree with fails here or there.
     #[test]
     fn the_proof_vectors_are_what_the_code_does() {
         let raw = include_str!("../../../proof/vectors/carebus-vectors.json");
+        validate_vector_source_numbers(raw)
+            .expect("proof vectors carry only plain safe source numbers");
         let vectors: serde_json::Value = serde_json::from_str(raw).expect("vectors parse");
 
         for v in vectors["strip"].as_array().expect("strip vectors") {

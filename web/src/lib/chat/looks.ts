@@ -73,7 +73,7 @@ export function chatLines(chat: ChatEvent[], pending: Pending[]): ChatLine[] {
 		if (m.role === 'agent') lastAgent = i;
 	});
 	const stored: ChatLine[] = shown.map((m, i) => ({
-		key: `${m.conversation_id}|${m.role}|${m.at_ms}|${m.text}`,
+		key: `${m.conversation_id}|${m.role}|${m.at_ms}|${m.case_id ?? ''}|${m.text}`,
 		role: m.role,
 		text: m.text,
 		at: m.at_ms,

@@ -843,7 +843,7 @@ async fn every_route_matches_its_checked_in_fixture() {
     keys.sort();
     assert_eq!(
         keys,
-        ["at_ms", "case_id", "conversation_id", "role", "text"]
+        ["ack", "at_ms", "case_id", "conversation_id", "role", "text"]
     );
     crate::common::fixture("conversation", &conversation);
 

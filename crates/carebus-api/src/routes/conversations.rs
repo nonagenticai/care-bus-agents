@@ -682,12 +682,15 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     } else {
         None
     };
-    if let Err(e) = chat::append_and_publish(
-        &cv.bus,
-        &ChatEvent::new(id, "agent", &reply, case_id.clone()).with_ui(ui),
-    )
-    .await
-    {
+    let event = ChatEvent::new(id, "agent", &reply, case_id.clone()).with_ui(ui);
+    // A published case's acknowledgement is marked so a preview that raced ahead of it is never
+    // mistaken for the case's final reply.
+    let event = if case_id.is_some() {
+        event.with_ack(true)
+    } else {
+        event
+    };
+    if let Err(e) = chat::append_and_publish(&cv.bus, &event).await {
         if case_id.is_none() {
             return Err(redis_or(e, ApiError::Internal));
         }

@@ -55,6 +55,16 @@ pub struct ChatEvent {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case_id: Option<String>,
+    /// The tool call that produced a streamed preview chunk (`agent_delta`). A retried step is
+    /// a new attempt with a new call id, so consumers replace the case's preview instead of
+    /// appending the new attempt to the failed one. Absent on every other event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_id: Option<String>,
+    /// Marks an agent event carrying `case_id`: `Some(true)` on the published acknowledgement
+    /// that opens the case, `Some(false)` on its final reply. Absent on other events and on
+    /// logs written before the marker existed (consumers fall back to event order).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ack: Option<bool>,
     /// The A2UI 1.0 messages this reply carries, when the agent rendered a surface. Absent on
     /// every event written before this field existed and on every turn without UI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -73,9 +83,24 @@ impl ChatEvent {
             role: role.into(),
             text: text.into(),
             case_id,
+            call_id: None,
+            ack: None,
             ui: None,
             at_ms,
         }
+    }
+
+    /// Attach the tool call a streamed preview chunk came from.
+    pub fn with_call_id(mut self, call_id: String) -> Self {
+        self.call_id = Some(call_id);
+        self
+    }
+
+    /// Mark this agent event as the case's published acknowledgement (`true`) or its final
+    /// reply (`false`), so consumers never let an acknowledgement supersede a preview.
+    pub fn with_ack(mut self, ack: bool) -> Self {
+        self.ack = Some(ack);
+        self
     }
 
     /// Attach the A2UI messages this reply carries (or clear them with `None`).
@@ -212,7 +237,9 @@ pub async fn relay_reply(
     let Some(conv) = conv else { return Ok(false) };
     append_and_publish(
         bus,
-        &ChatEvent::new(&conv, "agent", text, Some(case_id.into())).with_ui(ui),
+        &ChatEvent::new(&conv, "agent", text, Some(case_id.into()))
+            .with_ack(false)
+            .with_ui(ui),
     )
     .await?;
     Ok(true)
@@ -332,12 +359,16 @@ mod tests {
     fn a_chat_event_carries_ui_only_when_it_has_one() {
         let plain = serde_json::to_string(&ChatEvent::new("conv", "agent", "hi", None)).unwrap();
         assert!(!plain.contains("\"ui\""), "{plain}");
+        assert!(!plain.contains("\"call_id\""), "{plain}");
+        assert!(!plain.contains("\"ack\""), "{plain}");
 
-        // Rows written before the field existed still parse.
+        // Rows written before the fields existed still parse.
         let old: ChatEvent =
             serde_json::from_str(r#"{"conversation_id":"c","role":"agent","text":"hi","at_ms":1}"#)
                 .unwrap();
         assert_eq!(old.ui, None);
+        assert_eq!(old.call_id, None);
+        assert_eq!(old.ack, None);
 
         let with_ui = ChatEvent::new("conv", "agent", "hi", None).with_ui(Some(vec![
             serde_json::json!({"version": "1.0", "deleteSurface": {"surfaceId": "s"}}),
@@ -345,5 +376,24 @@ mod tests {
         let round: ChatEvent =
             serde_json::from_str(&serde_json::to_string(&with_ui).unwrap()).unwrap();
         assert_eq!(round, with_ui);
+    }
+
+    #[test]
+    fn a_preview_chunk_carries_its_call_and_agent_replies_carry_ack_marker() {
+        let delta = ChatEvent::new("conv", AGENT_DELTA, "part ", Some("CASE-1".into()))
+            .with_call_id("CASE-1:0:faq:1".into());
+        let raw = serde_json::to_string(&delta).unwrap();
+        assert!(raw.contains(r#""call_id":"CASE-1:0:faq:1""#), "{raw}");
+        assert!(!raw.contains("\"ack\""), "{raw}");
+        let round: ChatEvent = serde_json::from_str(&raw).unwrap();
+        assert_eq!(round, delta);
+
+        let ack = ChatEvent::new("conv", "agent", "Checking", Some("CASE-1".into())).with_ack(true);
+        let raw = serde_json::to_string(&ack).unwrap();
+        assert!(raw.contains(r#""ack":true"#), "{raw}");
+        let final_reply =
+            ChatEvent::new("conv", "agent", "Answer", Some("CASE-1".into())).with_ack(false);
+        let raw = serde_json::to_string(&final_reply).unwrap();
+        assert!(raw.contains(r#""ack":false"#), "{raw}");
     }
 }

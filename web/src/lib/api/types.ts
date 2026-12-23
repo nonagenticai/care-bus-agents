@@ -84,14 +84,18 @@ export interface ConversationStart {
 	customer_tier: string | null;
 	language?: string | null;
 }
-// carebus::chat::ChatEvent (SSE `event: chat`, Conversation.messages). `case_id` is
-// `skip_serializing_if = "Option::is_none"`: the key is absent, never null. Only the agent reply
-// that published a case carries it.
+// carebus::chat::ChatEvent (SSE `event: chat`, Conversation.messages). `case_id`, `call_id` and
+// `ack` are `skip_serializing_if = "Option::is_none"`: the keys are absent, never null. The
+// case's agent events carry `case_id`: its `agent_delta` streamed preview chunks (each also
+// carrying the `call_id` of the attempt that produced it), its published acknowledgement
+// (`ack: true`) and its final `agent` reply (`ack: false`).
 export interface ChatEvent {
 	conversation_id: string;
 	role: 'customer' | 'agent' | 'agent_delta' | 'human' | 'system';
 	text: string;
 	case_id?: string;
+	call_id?: string;
+	ack?: boolean;
 	at_ms: number;
 }
 // GET /api/conversations/{id}. `customer_id` is null for a conversation whose stored hash lost it;

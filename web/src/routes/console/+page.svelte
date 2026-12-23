@@ -43,6 +43,12 @@
 		{ id: 'details', label: 'console.tab.details' },
 	] as const;
 	const viewItems = $derived(VIEWS.map((v): [View, string] => [v.id, t(v.label)]));
+	/** The speaker label for a chat bubble: agent messages and previews vs a person's handover. */
+	function bubbleSpeaker(role: string): string | null {
+		if (role === 'agent' || role === 'agent_delta') return t('console.chat.agent_name');
+		if (role === 'human') return t('admin.audit.actor.human');
+		return null;
+	}
 	/** Ticks the elapsed time in the activity summary. */
 	let now = $state(Date.now());
 	const nowTimer = setInterval(() => (now = Date.now()), 1000);
@@ -269,15 +275,13 @@
 				{/if}
 			</header>
 			<div class="log" aria-live="polite">
-				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}|${m.text}`)}
+				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}|${m.case_id ?? ''}|${m.text}`)}
 					{#if m.role === 'system'}
 						<div class="note" dir="auto">{m.text}</div>
 					{:else}
 						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
-							{#if m.role !== 'customer'}<span class="bwho">{t('console.chat.agent_name')}</span>{/if}<span
-								class="txt"
-								dir="auto"
-							>
+							{#if bubbleSpeaker(m.role)}<b class="bwho">{bubbleSpeaker(m.role)}</b>{/if}
+							<span class="txt" dir="auto">
 								{m.text}
 							</span>
 						</div>

@@ -43,6 +43,8 @@ const CHAT = k<T.ChatEvent>()({
 	role: true,
 	text: true,
 	case_id: 'optional',
+	call_id: 'optional',
+	ack: 'optional',
 	at_ms: true,
 });
 const PROBE = k<T.ProbeResult>()({ ok: true, status: true, latency_ms: true, detail: true });
