@@ -281,7 +281,7 @@
 						<div class="note" dir="auto">{m.text}</div>
 					{:else}
 						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
-							{#if who}<b class="bwho">{who}</b>{/if}
+							{#if who}<b class={['bwho']}>{who}</b>{/if}
 							<span class="txt" dir="auto">
 								{m.text}
 							</span>
