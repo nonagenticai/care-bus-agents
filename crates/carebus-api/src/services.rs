@@ -29,7 +29,7 @@ use crate::provider_secret::{self, Secrets};
 use crate::state::AppState;
 use crate::strata_tokens::{StrataApp, StrataCred, StrataTokens};
 use crate::tenancy::{TenantCtx, begin_scoped};
-use crate::upstream::{self, Payload, Reply};
+use crate::upstream::{self, Extra, Payload, Reply};
 
 pub const CATALOGUE_JSON: &str =
     include_str!("../../../docs/contracts/tenant-services/v1/catalogue.json");
@@ -38,6 +38,9 @@ pub const DESTINATION_POLICY_JSON: &str =
 
 const MAX_TOKEN_CHARS: usize = 4096;
 const MAX_URL_CHARS: usize = 2048;
+const MAX_PROVIDER_CHARS: usize = 120;
+const MAX_MODEL_CHARS: usize = 200;
+const MAX_API_FORMAT_CHARS: usize = 64;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const SLOT_SYNC_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -155,9 +158,78 @@ pub fn default_format(spec: &ServiceSpec) -> Option<String> {
         .or_else(|| (spec.formats.len() == 1).then(|| spec.formats[0].clone()))
 }
 
+/// Join a service base URL and a request path (`path_and_query` may carry its own `?query`) with
+/// URL-aware joining, so a query on the destination stays a query after the request path instead
+/// of being corrupted by string concatenation.
+///
+/// Rules:
+/// - `base` is parsed with `reqwest::Url`; trailing `/` is trimmed from its path only, never from
+///   its query.
+/// - The request path is joined onto the base path with a single `/`. The existing version/API
+///   prefix dedupe applies: when the base path already ends with the request path's first segment
+///   (base `/v1` + path `/v1/chat/completions`), that segment is not repeated.
+/// - Query merge: the base query is kept first; a query carried by `path_and_query` is appended
+///   after it with `&` when both exist (base query first, incoming query second). Neither query is
+///   dropped.
+/// - A `#fragment` is never introduced: a fragment on `base` or in `path_and_query` returns `None`
+///   (service destination policy refuses fragments).
+///
+/// Returns `None` when `base` cannot be parsed or either input carries a fragment.
+pub fn join_url(base: &str, path_and_query: &str) -> Option<String> {
+    let mut url = reqwest::Url::parse(base.trim()).ok()?;
+    if url.fragment().is_some() || path_and_query.contains('#') {
+        return None;
+    }
+    let (raw_path, incoming_query) = match path_and_query.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (path_and_query, None),
+    };
+    let base_query = url.query().filter(|q| !q.is_empty()).map(str::to_owned);
+    let base_path = url.path().trim_end_matches('/').to_owned();
+    let normalized = if raw_path.starts_with('/') {
+        raw_path.to_owned()
+    } else {
+        format!("/{raw_path}")
+    };
+    let first = normalized
+        .trim_start_matches('/')
+        .split('/')
+        .next()
+        .unwrap_or("");
+    let path = if !first.is_empty() && base_path.ends_with(&format!("/{first}")) {
+        let prefix = format!("/{first}");
+        format!(
+            "{base_path}{}",
+            normalized.strip_prefix(&prefix).unwrap_or("")
+        )
+    } else {
+        format!("{base_path}{normalized}")
+    };
+    let query = match (
+        base_query,
+        incoming_query.filter(|q| !q.is_empty()).map(str::to_owned),
+    ) {
+        (Some(base), Some(incoming)) => Some(format!("{base}&{incoming}")),
+        (Some(base), None) => Some(base),
+        (None, Some(incoming)) => Some(incoming),
+        (None, None) => None,
+    };
+    url.set_path(&path);
+    url.set_query(query.as_deref());
+    url.set_fragment(None);
+    Some(url.to_string())
+}
+
 /// Join a provider base URL with a format path without repeating a version/API prefix the
-/// tenant already included.
+/// tenant already included, preserving any query on either side ([`join_url`]).
+///
+/// An unparseable base or a forbidden `#fragment` falls back to the historical textual join so the
+/// caller still hands the string to the destination policy (which refuses it) rather than panicking.
 pub fn join_endpoint(base: &str, path: &str) -> String {
+    join_url(base, path).unwrap_or_else(|| legacy_join_endpoint(base, path))
+}
+
+fn legacy_join_endpoint(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
     let normalized = if path.starts_with('/') {
         path.to_owned()
@@ -189,10 +261,18 @@ pub fn chat_base_for_format(dest: &str, api_format: &str) -> Result<String, Stri
             ));
         }
     };
-    join_endpoint(dest, path)
+    let full = join_url(dest, path).ok_or_else(|| {
+        "the destination URL is not a valid URL or carries a fragment".to_string()
+    })?;
+    let mut url = reqwest::Url::parse(&full)
+        .map_err(|_| "the chat base URL is not a valid URL".to_string())?;
+    let stripped = url
+        .path()
         .strip_suffix("/chat/completions")
-        .map(str::to_owned)
-        .ok_or_else(|| "the chat base URL lost its chat-completions suffix".to_string())
+        .ok_or_else(|| "the chat base URL lost its chat-completions suffix".to_string())?
+        .to_owned();
+    url.set_path(&stripped);
+    Ok(url.to_string())
 }
 
 /// Full request URL: `destination_url` plus the format's request path (with `{model}` substituted).
@@ -213,6 +293,17 @@ pub fn probe_path(spec: &ServiceSpec, api_format: &str) -> Option<String> {
         .get(api_format)
         .cloned()
         .or_else(|| format_def(api_format).map(|d| d.probe_path.clone()))
+}
+
+/// A deterministic format for a stored row that has none (e.g. `jeveration`, saved without
+/// `api_format`): the first format when every format of the service shares one probe path.
+fn inferred_probe_format(spec: &ServiceSpec) -> Option<String> {
+    let first = spec.formats.first()?.clone();
+    let path = probe_path(spec, &first)?;
+    spec.formats
+        .iter()
+        .all(|f| probe_path(spec, f).as_deref() == Some(path.as_str()))
+        .then_some(first)
 }
 
 // ---- DTOs and errors ---------------------------------------------------------------------------
@@ -516,7 +607,9 @@ pub async fn view_of_in(conn: &mut PgConnection, service: &str) -> ApiResult<Ser
 #[derive(Debug, Default)]
 struct ParsedWrite {
     destination_url: Option<String>,
-    destination_url_supplied: bool,
+    /// The `destination_url` key was carried by the request (non-empty, blank or null). A strata PUT
+    /// may carry a blank/null URL as its clearing signal.
+    destination_url_carried: bool,
     provider: Option<String>,
     api_format: Option<String>,
     model: Option<String>,
@@ -653,7 +746,10 @@ fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec
         }
         match key.as_str() {
             "destination_url" => {
-                if let Some(s) = string_field("destination_url", value, &mut issues) {
+                if value.is_null() {
+                    out.destination_url_carried = true;
+                } else if let Some(s) = string_field("destination_url", value, &mut issues) {
+                    out.destination_url_carried = true;
                     if s.chars().count() > MAX_URL_CHARS {
                         issues.push(issue(
                             "destination_url",
@@ -662,20 +758,47 @@ fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec
                         ));
                     } else if !s.is_empty() {
                         out.destination_url = Some(s);
-                        out.destination_url_supplied = true;
                     }
                 }
             }
             "provider" => {
-                out.provider =
-                    string_field("provider", value, &mut issues).filter(|s| !s.is_empty());
+                if let Some(s) = string_field("provider", value, &mut issues) {
+                    if s.chars().count() > MAX_PROVIDER_CHARS {
+                        issues.push(issue(
+                            "provider",
+                            "invalid_field",
+                            format!("provider must be at most {MAX_PROVIDER_CHARS} characters"),
+                        ));
+                    } else if !s.is_empty() {
+                        out.provider = Some(s);
+                    }
+                }
             }
             "api_format" => {
-                out.api_format =
-                    string_field("api_format", value, &mut issues).filter(|s| !s.is_empty());
+                if let Some(s) = string_field("api_format", value, &mut issues) {
+                    if s.chars().count() > MAX_API_FORMAT_CHARS {
+                        issues.push(issue(
+                            "api_format",
+                            "invalid_field",
+                            format!("api_format must be at most {MAX_API_FORMAT_CHARS} characters"),
+                        ));
+                    } else if !s.is_empty() {
+                        out.api_format = Some(s);
+                    }
+                }
             }
             "model" => {
-                out.model = string_field("model", value, &mut issues).filter(|s| !s.is_empty());
+                if let Some(s) = string_field("model", value, &mut issues) {
+                    if s.chars().count() > MAX_MODEL_CHARS {
+                        issues.push(issue(
+                            "model",
+                            "invalid_field",
+                            format!("model must be at most {MAX_MODEL_CHARS} characters"),
+                        ));
+                    } else if !s.is_empty() {
+                        out.model = Some(s);
+                    }
+                }
             }
             "token" => {
                 if let Some(s) = string_field("token", value, &mut issues) {
@@ -875,10 +998,11 @@ fn check_write_fields(
         }
     }
 
-    // required_any_of (strata: at least one of destination_url / token carried by the PUT)
+    // required_any_of (strata: at least one of destination_url / token carried by the PUT; a
+    // blank/null destination_url is carried as the clearing signal)
     if !spec.required_any_of.is_empty() {
         let satisfied = spec.required_any_of.iter().any(|f| match f.as_str() {
-            "destination_url" => parsed.destination_url_supplied,
+            "destination_url" => parsed.destination_url_carried,
             "token" => parsed.token_supplied,
             other => parsed_has_field(&parsed, other),
         });
@@ -903,15 +1027,10 @@ fn check_write_fields(
         return Err(issues);
     }
 
-    let destination_url = if spec.strata_standard_dependency {
-        if parsed.destination_url_supplied {
-            parsed.destination_url
-        } else {
-            existing.and_then(|r| r.destination_url.clone())
-        }
-    } else {
-        parsed.destination_url
-    };
+    // For strata the only preserve-on-omit field is the token: omitted, blank or null
+    // `destination_url` clears the stored override URL so resolution uses the deployment URL
+    // (token-only override) instead of keeping a previous tenant-chosen host.
+    let destination_url = parsed.destination_url;
     let token = if parsed.clear_token {
         Some(None)
     } else {
@@ -929,7 +1048,7 @@ fn check_write_fields(
 
 fn parsed_has_field(p: &ParsedWrite, field: &str) -> bool {
     match field {
-        "destination_url" => p.destination_url_supplied,
+        "destination_url" => p.destination_url_carried,
         "provider" => p.provider.is_some(),
         "api_format" => p.api_format.is_some(),
         "model" => p.model.is_some(),
@@ -965,21 +1084,18 @@ pub async fn set(
     body: Value,
 ) -> ApiResult<ServiceView> {
     let spec = canonical_spec(service)?;
-    let dest_supplied = body
-        .get("destination_url")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.trim().is_empty());
     let parsed = parse_write_body(spec, &body).map_err(fail)?;
+    let dest_supplied = parsed.destination_url.is_some();
 
     let mut tx = ctx.begin(&st.db).await?;
     let existing = row_in(&mut tx, service).await?;
     let checked = check_write_fields(spec, parsed, existing.as_ref()).map_err(fail)?;
-    // Validate only a destination supplied by this request (a token-only strata update keeps a
-    // legacy stored URL untouched).
+    // Validate only a destination supplied by this request (a token-only or clearing strata update
+    // has no tenant URL to check).
     if dest_supplied {
         check_destination(
             checked.destination_url.as_deref(),
-            st.cfg.source_fetch_allow_loopback,
+            st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
         )
         .await?;
     }
@@ -1042,7 +1158,6 @@ pub async fn set(
         ApiError::Internal(anyhow::anyhow!("the service row vanished after write"))
     })?;
     let view = row_view(&spec.key, &written);
-    let token_for_sync = checked.token.as_ref().and_then(|t| t.clone());
     audit::record(
         &mut tx,
         &ctx.caller.actor,
@@ -1066,13 +1181,7 @@ pub async fn set(
     tx.commit().await?;
 
     if let Some(slot) = &spec.slot_sync {
-        sync_slot_owner(
-            st,
-            ctx.tenant,
-            &slot.owner,
-            Some((slot.slot.as_str(), token_for_sync)),
-        )
-        .await;
+        sync_slot_owner(st, ctx.tenant, &slot.owner).await;
     }
     Ok(view)
 }
@@ -1100,7 +1209,7 @@ pub async fn delete(st: &AppState, ctx: &TenantCtx, service: &str) -> ApiResult<
     }
     tx.commit().await?;
     if let Some(slot) = &spec.slot_sync {
-        sync_slot_owner(st, ctx.tenant, &slot.owner, None).await;
+        sync_slot_owner(st, ctx.tenant, &slot.owner).await;
     }
     Ok(absent_view(spec))
 }
@@ -1295,7 +1404,8 @@ pub async fn test(
         .api_format
         .clone()
         .or_else(|| row.as_ref().and_then(|r| r.api_format.clone()))
-        .or_else(|| default_format(spec));
+        .or_else(|| default_format(spec))
+        .or_else(|| inferred_probe_format(spec));
 
     let Some(dest) = destination_url.clone() else {
         return Ok(ServiceProbeOut {
@@ -1349,29 +1459,32 @@ pub async fn test(
     let probe_url = join_endpoint(&dest, &path);
 
     let started = Instant::now();
-    let (url, builder) =
-        match netguard::service_check_and_pin(&probe_url, st.cfg.source_fetch_allow_loopback).await
-        {
-            Ok(pair) => pair,
-            Err(denied) => {
-                let state = if denied.reason_code == "unresolved_host" {
-                    "unreachable"
-                } else {
-                    "destination_not_allowed"
-                };
-                audit_probe(st, ctx, &spec.key, source.as_str(), state, None).await;
-                return Ok(ServiceProbeOut {
-                    service: spec.key.clone(),
-                    source,
-                    destination_url: response_destination.clone(),
-                    state: state.to_string(),
-                    http_status: None,
-                    status_class: None,
-                    latency_ms: None,
-                    detail: Some(denied.detail()),
-                });
-            }
-        };
+    let (url, builder) = match netguard::service_check_and_pin(
+        &probe_url,
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
+    )
+    .await
+    {
+        Ok(pair) => pair,
+        Err(denied) => {
+            let state = if denied.reason_code == "unresolved_host" {
+                "unreachable"
+            } else {
+                "destination_not_allowed"
+            };
+            audit_probe(st, ctx, &spec.key, source.as_str(), state, None).await;
+            return Ok(ServiceProbeOut {
+                service: spec.key.clone(),
+                source,
+                destination_url: response_destination.clone(),
+                state: state.to_string(),
+                http_status: None,
+                status_class: None,
+                latency_ms: None,
+                detail: Some(denied.detail()),
+            });
+        }
+    };
     let client = match builder.build() {
         Ok(c) => c,
         Err(_) => {
@@ -1580,17 +1693,46 @@ pub(crate) async fn strata_call(
     path: &str,
     payload: Payload,
 ) -> ApiResult<Reply> {
+    strata_send(
+        s,
+        tenant,
+        app,
+        name,
+        method,
+        path,
+        payload,
+        Extra::default(),
+    )
+    .await
+}
+
+/// [`strata_call`] with per-call extras (an acting user and/or a timeout). Every strata request,
+/// tenant override or deployment URL, goes through the pinned service destination guard: URL and
+/// resolved-address checks, no redirects, no proxy. A policy refusal is typed
+/// `destination_not_allowed` and a redirect answered by the destination is refused unfollowed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn strata_send(
+    s: &AppState,
+    tenant: Uuid,
+    app: StrataApp,
+    name: &'static str,
+    method: Method,
+    path: &str,
+    payload: Payload,
+    extra: Extra,
+) -> ApiResult<Reply> {
     let (base, cred) = strata_target(s, tenant, app)
         .await?
         .ok_or(ApiError::Upstream(name))?;
-    upstream::call_with(
-        &s.http,
+    upstream::call_pinned(
         name,
-        Some(&base),
+        &base,
         cred.auth(),
         method,
         path,
         payload,
+        extra,
+        s.cfg.source_fetch_allow_loopback || s.cfg.service_allow_loopback,
     )
     .await
 }
@@ -1725,7 +1867,26 @@ fn slot_dialect(slot: &str, api_format: Option<&str>) -> String {
 
 /// Why a slot destination must not be pushed to strata: strata only accepts a public host
 /// (`provider_host_not_allowed`), and one refused row would fail the whole owner's full-set PUT.
-fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)> {
+/// A public-looking host name is resolved (the same resolver the service destination guard uses)
+/// and every resolved address must be public; any non-public answer skips the row.
+async fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)> {
+    slot_sync_skip_reason_with(destination_url, |host, port| async move {
+        netguard::resolve_host_addrs(&host, port)
+            .await
+            .ok()
+            .map(|addrs| -> Vec<std::net::IpAddr> { addrs.into_iter().map(|a| a.ip()).collect() })
+    })
+    .await
+}
+
+async fn slot_sync_skip_reason_with<F, Fut>(
+    destination_url: &str,
+    resolve: F,
+) -> Option<(&'static str, String)>
+where
+    F: FnOnce(String, u16) -> Fut,
+    Fut: std::future::Future<Output = Option<Vec<std::net::IpAddr>>>,
+{
     let parsed = reqwest::Url::parse(destination_url.trim()).ok()?;
     let host = parsed
         .host_str()?
@@ -1733,49 +1894,51 @@ fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    let reason = if host == "api.nonagentic.ai" {
-        "platform_internal_destination"
-    } else if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+    if host == "api.nonagentic.ai" {
+        return Some(("platform_internal_destination", host));
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
         // An IP literal is classified by address, not by the dotless-name rule (IPv6 has no dot).
-        if netguard::is_public(ip) {
-            return None;
+        return if netguard::is_public(ip) {
+            None
+        } else {
+            Some(("non_public_destination", host))
+        };
+    }
+    if netguard::internal_hostname(&host) {
+        return Some(("internal_destination", host));
+    }
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    match resolve(host.clone(), port).await {
+        None => Some(("unresolved_destination", host)),
+        Some(addrs) if addrs.is_empty() || addrs.iter().any(|ip| !netguard::is_public(*ip)) => {
+            Some(("non_public_destination", host))
         }
-        "non_public_destination"
-    } else if netguard::internal_hostname(&host) {
-        "internal_destination"
-    } else {
-        return None;
-    };
-    Some((reason, host))
+        Some(_) => None,
+    }
 }
 
 /// Push the tenant's current local registrations for one strata owner as a full set to
-/// `PUT /api/tenant/providers`. Untouched capabilities carry no `api_key` (strata keeps its stored
-/// secret); the edited slot carries `api_key` only when this write supplied a new token.
-async fn sync_slot_owner(
-    st: &AppState,
-    tenant: Uuid,
-    owner: &str,
-    edited: Option<(&str, Option<String>)>,
-) {
+/// `PUT /api/tenant/providers`. Every synced slot carries its stored tenant token as `api_key`:
+/// strata may not hold the secret for a first sync or a changed `base_url`, and omitting it would
+/// make strata reject the whole full-set PUT (`api_key_required`) or keep the old host's secret.
+async fn sync_slot_owner(st: &AppState, tenant: Uuid, owner: &str) {
     let app = match owner {
         "strata_rag" => StrataApp::Rag,
         "strata_ingest" => StrataApp::Ingest,
         _ => return,
     };
-    type SlotRow = (
-        String,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Value,
-    );
-    let rows: Vec<SlotRow> = {
+    let name: &'static str = match app {
+        StrataApp::Rag => crate::strata::NAME,
+        StrataApp::Ingest => crate::ingest::NAME,
+    };
+    let rows: Vec<ListedEndpoint> = {
         let Ok(mut tx) = begin_scoped(&st.db, tenant, None).await else {
             return;
         };
-        let fetched = sqlx::query_as(
-            "SELECT service, destination_url, api_format, model, settings
+        let fetched: Result<Vec<ListedEndpoint>, sqlx::Error> = sqlx::query_as(
+            "SELECT service, destination_url, provider, api_format, model, settings,
+                    secret_sealed, secret_enc, secret_id, version
                FROM tenant_service_endpoint",
         )
         .fetch_all(&mut *tx)
@@ -1789,7 +1952,9 @@ async fn sync_slot_owner(
         }
     };
     let mut set: Map<String, Value> = Map::new();
-    for (service, destination_url, api_format, model, settings) in rows {
+    for listed in rows {
+        let service = listed.service;
+        let row = listed.row;
         let Some(spec) = spec(&service) else { continue };
         let Some(slot) = spec.slot_sync.as_ref() else {
             continue;
@@ -1797,33 +1962,61 @@ async fn sync_slot_owner(
         if slot.owner != owner {
             continue;
         }
-        let Some(base_url) = destination_url else {
+        let Some(base_url) = row.destination_url.clone() else {
             continue;
         };
-        if let Some((reason, host)) = slot_sync_skip_reason(&base_url) {
+        if let Some((reason, host)) = slot_sync_skip_reason(&base_url).await {
             tracing::info!(service = %service, host = %host, reason = %reason, "slot_sync_skipped");
             continue;
         }
-        let Some(model) = model else { continue };
+        let Some(model) = row.model.clone() else {
+            continue;
+        };
+        // Strata-specific admission: embedding dimensions must be 1024 and a model must not carry
+        // '@'. A refused row would reject the owner's whole full-set PUT, so skip it with a reason
+        // while every admissible sibling still syncs.
+        if model.contains('@') {
+            tracing::info!(service = %service, model = %model, reason = "model_contains_at", "slot_sync_skipped");
+            continue;
+        }
+        let dims = if slot.slot == "embed" {
+            let dims = row
+                .settings
+                .get("dimensions")
+                .and_then(Value::as_i64)
+                .unwrap_or(1024);
+            if dims != 1024 {
+                tracing::info!(service = %service, dims, reason = "dimensions_not_1024", "slot_sync_skipped");
+                continue;
+            }
+            Some(dims)
+        } else {
+            None
+        };
+        let token = match open_row_token(st.cfg.secrets(), tenant, &row) {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(
+                    service = %service,
+                    code = e.code(),
+                    reason = "token_unavailable",
+                    "slot_sync_skipped"
+                );
+                continue;
+            }
+        };
         let mut obj = json!({
             "base_url": base_url,
-            "dialect": slot_dialect(&slot.slot, api_format.as_deref()),
+            "dialect": slot_dialect(&slot.slot, row.api_format.as_deref()),
             "model": model,
             "model_id": null,
             "regions": ["eu"],
             "zdr": true,
         });
-        if slot.slot == "embed" {
-            let dims = settings
-                .get("dimensions")
-                .and_then(Value::as_i64)
-                .unwrap_or(1024) as i32;
+        if let Some(dims) = dims {
             obj["dims"] = json!(dims);
         }
-        if let Some((edited_slot, token)) = edited.as_ref()
-            && *edited_slot == slot.slot.as_str()
-            && let Some(token) = token
-        {
+        if let Some(token) = token.filter(|t| !t.is_empty()) {
             obj["api_key"] = json!(token);
         }
         set.insert(slot.slot.clone(), obj);
@@ -1841,23 +2034,33 @@ async fn sync_slot_owner(
         }
     };
     let (base, cred) = target;
-    let req = cred.auth().apply(
-        st.http
-            .put(format!(
-                "{}/api/tenant/providers",
-                base.trim_end_matches('/')
-            ))
-            .timeout(SLOT_SYNC_TIMEOUT)
-            .json(&Value::Object(set)),
-    );
-    match req.send().await {
-        Ok(resp) if resp.status().is_success() => {}
-        Ok(resp) => tracing::warn!(
+    match upstream::call_pinned(
+        name,
+        &base,
+        cred.auth(),
+        Method::PUT,
+        "/api/tenant/providers",
+        Payload::Json(Value::Object(set)),
+        Extra {
+            timeout: Some(SLOT_SYNC_TIMEOUT),
+            ..Extra::default()
+        },
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
+    )
+    .await
+    {
+        Ok(reply) if reply.status.is_success() => {}
+        Ok(reply) => tracing::warn!(
             owner,
-            status = resp.status().as_u16(),
+            status = reply.status.as_u16(),
             "tenant service slot sync was refused"
         ),
-        Err(e) => tracing::warn!(owner, error = %e, "tenant service slot sync failed"),
+        Err(e) => tracing::warn!(
+            owner,
+            code = e.code(),
+            error = %e,
+            "tenant service slot sync failed"
+        ),
     }
 }
 
@@ -1878,6 +2081,88 @@ mod tests {
         assert_eq!(
             chat_base_for_format("https://provider.example", "inference_router").unwrap(),
             "https://provider.example/api"
+        );
+    }
+
+    #[test]
+    fn join_url_keeps_the_query_after_the_joined_path() {
+        // No query on either side: plain join and version-prefix dedupe.
+        assert_eq!(
+            join_url("https://provider.example", "/v1/models").as_deref(),
+            Some("https://provider.example/v1/models")
+        );
+        assert_eq!(
+            join_url("https://provider.example/v1", "/v1/chat/completions").as_deref(),
+            Some("https://provider.example/v1/chat/completions")
+        );
+        // A base query survives the joined path (the path is not appended into the query).
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01")
+        );
+        assert_eq!(
+            join_endpoint(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models"
+            ),
+            "https://api.example.com/v1/models?api-version=2024-01-01"
+        );
+        // Trailing slash on the base path does not disturb the query; a path query alone works too.
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1/?api-version=2024-01-01",
+                "/v1/models"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01")
+        );
+        assert_eq!(
+            join_url("https://provider.example", "v1/models?limit=10").as_deref(),
+            Some("https://provider.example/v1/models?limit=10")
+        );
+        // Both sides carry a query: base query first, incoming appended with `&`; neither is dropped.
+        assert_eq!(
+            join_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "/v1/models?limit=10"
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/models?api-version=2024-01-01&limit=10")
+        );
+        // Fragments are refused on either side and an unparseable base yields nothing.
+        assert_eq!(
+            join_url("https://api.example.com/v1#frag", "/v1/models"),
+            None
+        );
+        assert_eq!(
+            join_url("https://api.example.com/v1", "/v1/models#frag"),
+            None
+        );
+        assert_eq!(join_url("not a url", "/v1/models"), None);
+    }
+
+    #[test]
+    fn request_urls_preserve_the_destination_query() {
+        assert_eq!(
+            format_request_url(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "openai_chat",
+                Some("m")
+            )
+            .as_deref(),
+            Some("https://api.example.com/v1/chat/completions?api-version=2024-01-01")
+        );
+        assert_eq!(
+            chat_base_for_format(
+                "https://api.example.com/v1?api-version=2024-01-01",
+                "openai_chat"
+            )
+            .unwrap(),
+            "https://api.example.com/v1?api-version=2024-01-01"
         );
     }
 
@@ -1976,8 +2261,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn slot_sync_skip_reason_covers_platform_internal_hosts() {
+    #[tokio::test]
+    async fn slot_sync_skip_reason_covers_platform_internal_hosts() {
         for (url, reason) in [
             (
                 "https://api.nonagentic.ai/v1",
@@ -1996,12 +2281,80 @@ mod tests {
             ("https://[fd12:3456::10]/v1", "non_public_destination"),
             ("https://[::1]/v1", "non_public_destination"),
         ] {
-            let got = slot_sync_skip_reason(url);
+            let got = slot_sync_skip_reason(url).await;
             assert_eq!(got.map(|(r, _)| r), Some(reason), "{url}");
         }
-        for url in ["https://93.184.216.34/v1", "https://api.example.com/v1"] {
-            assert!(slot_sync_skip_reason(url).is_none(), "{url}");
+        assert!(
+            slot_sync_skip_reason("https://93.184.216.34/v1")
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn slot_sync_skip_reason_resolves_every_hostname_address() {
+        let resolve_to = |ips: &[&str]| {
+            let ips: Vec<std::net::IpAddr> = ips.iter().map(|s| s.parse().unwrap()).collect();
+            move |_host: String, _port: u16| {
+                let ips = ips.clone();
+                async move { Some(ips) }
+            }
+        };
+        for (url, ips) in [
+            ("https://private.example/v1", &["10.0.0.5"][..]),
+            (
+                "https://mixed.example/v1",
+                &["93.184.216.34", "10.0.0.5"][..],
+            ),
+            ("https://ula.example/v1", &["fd12:3456::10"][..]),
+        ] {
+            let got = slot_sync_skip_reason_with(url, resolve_to(ips)).await;
+            assert_eq!(got.map(|(r, _)| r), Some("non_public_destination"), "{url}");
         }
+        assert!(
+            slot_sync_skip_reason_with("https://public.example/v1", resolve_to(&["93.184.216.34"]))
+                .await
+                .is_none(),
+            "a public hostname still syncs"
+        );
+        assert_eq!(
+            slot_sync_skip_reason_with("https://gone.example/v1", |_h: String, _p: u16| async {
+                None::<Vec<std::net::IpAddr>>
+            })
+            .await
+            .map(|(r, _)| r),
+            Some("unresolved_destination")
+        );
+    }
+
+    #[test]
+    fn write_validation_rejects_overlong_fields_before_storage() {
+        let llm = spec("llm_small").unwrap();
+        let err = parse_write_body(
+            llm,
+            &json!({
+                "provider": "p".repeat(121),
+                "api_format": "f".repeat(65),
+                "model": "m".repeat(201),
+                "destination_url": "https://93.184.216.34/v1",
+                "token": "t"
+            }),
+        )
+        .unwrap_err();
+        let mut fields: Vec<&str> = err.iter().map(|i| i.field.as_str()).collect();
+        fields.sort();
+        assert_eq!(fields, vec!["api_format", "model", "provider"]);
+        assert!(err.iter().all(|i| i.code == "invalid_field"), "{err:?}");
+    }
+
+    #[test]
+    fn jeveration_probe_format_is_inferred_when_all_formats_share_the_path() {
+        let jeveration = spec("jeveration").unwrap();
+        assert_eq!(
+            inferred_probe_format(jeveration).as_deref(),
+            Some("/v1/text-to-image")
+        );
+        assert_eq!(inferred_probe_format(spec("llm_small").unwrap()), None);
     }
 
     #[test]

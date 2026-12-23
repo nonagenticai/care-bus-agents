@@ -133,13 +133,11 @@ pub enum Interrupt {
     Cancelled,
 }
 
-/// The `usage_ledger` provider label of a research model call: the platform's (`vllm`, as the chat qualifier
-/// records it) or the tenant provider's id.
+/// The `usage_ledger` provider label of a research model call: the tenant service row's
+/// `secret_id` (`provider:<id>`). BYO: every call resolves a tenant `llm_medium`/`llm_large` row,
+/// so there is no platform model fallback label.
 pub fn usage_provider(ep: &LlmEndpoint) -> String {
-    match ep.provider {
-        None => carebus::interaction::LLM_PROVIDER.to_string(),
-        Some(id) => format!("provider:{id}"),
-    }
+    format!("provider:{}", ep.provider)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1650,16 +1648,15 @@ mod tests {
     #[test]
     fn usage_names_the_tenant_provider() {
         let id = Uuid::new_v4();
-        let ep = |provider| LlmEndpoint {
+        let ep = LlmEndpoint {
             base_url: "http://m.invalid".into(),
             api_format: "openai_chat".into(),
             model: "m".into(),
             token: None,
             client: reqwest::Client::new(),
-            provider,
+            provider: id,
         };
-        assert_eq!(usage_provider(&ep(None)), "vllm");
-        assert_eq!(usage_provider(&ep(Some(id))), format!("provider:{id}"));
+        assert_eq!(usage_provider(&ep), format!("provider:{id}"));
     }
 
     #[test]

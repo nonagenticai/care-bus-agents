@@ -751,7 +751,7 @@ export function validateServiceDraft(
 		if (problem) e.destination_url = problem;
 	} else if (forSave) {
 		if (isStrata(def)) {
-			const hasToken = !draft.clearToken && draft.token.trim().length > 0;
+			const hasToken = !draft.clearToken && (draft.token.trim().length > 0 || view.token_present);
 			if (!hasToken) e.destination_url = tr('admin.services.err.strata_any');
 		} else if (def.requiredFields.includes('destination_url')) {
 			e.destination_url = tr('admin.services.err.required', {
@@ -773,7 +773,15 @@ export function validateServiceDraft(
 	else if (!draft.api_format && def.formats.length > 0)
 		e.api_format = tr('admin.services.err.required', { field: requiredLabel('api_format', tr) });
 
-	if (hasModel(def) && forSave && def.requiredFields.includes('model') && !draft.model.trim())
+	const modelDefaulted =
+		def.defaultModel !== null && draft.api_format === def.defaultModelFormat && def.key === 'decision_model';
+	if (
+		hasModel(def) &&
+		forSave &&
+		def.requiredFields.includes('model') &&
+		!draft.model.trim() &&
+		!modelDefaulted
+	)
 		e.model = tr('admin.services.err.required', { field: requiredLabel('model', tr) });
 
 	const token = draft.token.trim();
@@ -789,14 +797,20 @@ export function validateServiceDraft(
 	return e;
 }
 
-/** PUT /api/services/{service}: blank token is omitted (preserves); clearToken sends clear_token: true. */
+/**
+ * PUT /api/services/{service}: blank token is omitted (preserves); clearToken sends clear_token: true.
+ * A blank destination_url is sent as the clearing signal (for strata it clears the stored override URL
+ * so a token-only override resolves the deployment URL); a blank model is omitted so the server
+ * default (decision_model systemone_jev -> jev-latest) applies.
+ */
 export function toServiceWrite(def: ServiceDefinition, draft: ServiceDraft): ServiceWrite {
 	const body: ServiceWrite = {};
 	const url = draft.destination_url.trim();
-	if (!isStrata(def) || url) body.destination_url = url;
+	body.destination_url = url;
 	if (hasProvider(def)) body.provider = draft.provider.trim();
 	if (draft.api_format) body.api_format = draft.api_format;
-	if (hasModel(def)) body.model = draft.model.trim();
+	const model = draft.model.trim();
+	if (hasModel(def) && model) body.model = model;
 	body.settings = settingsValue(def, draft.settings);
 	if (draft.clearToken) body.clear_token = true;
 	else if (draft.token.trim()) body.token = draft.token.trim();

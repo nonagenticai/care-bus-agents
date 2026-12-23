@@ -54,14 +54,11 @@ pub(crate) async fn call_as(
     payload: Payload,
     timeout: Option<std::time::Duration>,
 ) -> ApiResult<Reply> {
-    let (base, cred) = crate::services::strata_target(s, tenant, StrataApp::Rag)
-        .await?
-        .ok_or(ApiError::Upstream(NAME))?;
-    upstream::call_extra(
-        &s.http,
+    crate::services::strata_send(
+        s,
+        tenant,
+        StrataApp::Rag,
         NAME,
-        Some(&base),
-        cred.auth(),
         method,
         path,
         payload,

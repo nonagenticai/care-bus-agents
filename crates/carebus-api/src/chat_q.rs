@@ -138,7 +138,7 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
     // no redirects and no proxy (crate::netguard service mode).
     let (_pinned_url, builder) = crate::netguard::service_check_and_pin(
         &destination_url,
-        st.cfg.source_fetch_allow_loopback,
+        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
     )
     .await
     .map_err(|r| ApiError::Unprocessable("destination_not_allowed", r.detail()))?;

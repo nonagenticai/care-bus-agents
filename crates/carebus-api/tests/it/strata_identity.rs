@@ -54,6 +54,7 @@ async fn strata_rag_calls_carry_the_app_id_and_the_service_actor() {
     let service = Uuid::parse_str("7f1c9a2e-0000-4000-8000-000000005e5a").unwrap();
     let (rag, seen) = recording_rag().await;
     let e = crate::common::env_with("strata-identity-sa", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(fakes::RAG_TOKEN.into());
         c.service_actor = Some(service);
@@ -77,6 +78,7 @@ async fn strata_rag_calls_carry_the_app_id_and_the_service_actor() {
 async fn without_a_service_actor_strata_rag_gets_the_app_id_and_no_actor() {
     let (rag, seen) = recording_rag().await;
     let e = crate::common::env_with("strata-identity-no-sa", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(fakes::RAG_TOKEN.into());
     })

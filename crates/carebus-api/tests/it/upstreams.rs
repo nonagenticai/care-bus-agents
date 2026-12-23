@@ -188,6 +188,7 @@ fn body_less_post(uri: &str, token: &str) -> axum::http::Request<axum::body::Bod
 async fn knowledge_proxy_normalizes_and_maps_failures() {
     let rag = fake_strata().await;
     let e = crate::common::env_with("knowledge", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(RAG_TOKEN.into());
     })
@@ -274,6 +275,7 @@ async fn knowledge_proxy_normalizes_and_maps_failures() {
 async fn knowledge_documents_map_limit_before_and_next_onto_the_strata_contract() {
     let (rag, seen) = fake_strata_logged().await;
     let e = crate::common::env_with("knowledge-docs", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(RAG_TOKEN.into());
     })
@@ -341,6 +343,7 @@ async fn a_tenant_the_token_is_not_pinned_to_is_409_and_never_sent() {
     // (409 strata_not_provisioned_for_tenant), never sent with a token that acts for someone else.
     let rag = fake_strata().await;
     let e = crate::common::env_with("knowledge-othertenant", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(RAG_TOKEN.into());
         c.strata_tenant = Some(uuid::Uuid::new_v4());
@@ -373,6 +376,7 @@ async fn knowledge_upstream_401_403_and_unconfigured_are_503() {
     let rag = fake_strata().await;
     // wrong token: the stub answers 401 / 403
     let e = crate::common::env_with("knowledge-badtoken", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some("wrong".into());
     })
