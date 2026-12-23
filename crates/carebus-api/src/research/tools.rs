@@ -293,9 +293,11 @@ impl LiveTools {
     }
 
     /// Test-only: allow loopback/http stub destinations through the service destination guard.
-    pub fn with_allow_loopback(mut self, allow: bool) -> Self {
-        self.allow_loopback = allow;
-        self
+    pub fn with_allow_loopback(self, allow: bool) -> Self {
+        Self {
+            allow_loopback: allow,
+            ..self
+        }
     }
 
     /// Resolve strata_rag per tenant from `tenant_service_endpoint` (override row, else the deployment standard

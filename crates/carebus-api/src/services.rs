@@ -180,10 +180,9 @@ pub fn join_url(base: &str, path_and_query: &str) -> Option<String> {
     if url.fragment().is_some() || path_and_query.contains('#') {
         return None;
     }
-    let (raw_path, incoming_query) = match path_and_query.split_once('?') {
-        Some((p, q)) => (p, Some(q)),
-        None => (path_and_query, None),
-    };
+    let (raw_path, incoming_query) = path_and_query
+        .split_once('?')
+        .map_or((path_and_query, None), |(p, q)| (p, Some(q)));
     let base_query = url.query().filter(|q| !q.is_empty()).map(str::to_owned);
     let base_path = url.path().trim_end_matches('/').to_owned();
     let normalized = if raw_path.starts_with('/') {
@@ -2134,15 +2133,13 @@ mod tests {
             Some("https://api.example.com/v1/models?api-version=2024-01-01&limit=10")
         );
         // Fragments are refused on either side and an unparseable base yields nothing.
-        assert_eq!(
-            join_url("https://api.example.com/v1#frag", "/v1/models"),
-            None
-        );
-        assert_eq!(
-            join_url("https://api.example.com/v1", "/v1/models#frag"),
-            None
-        );
-        assert_eq!(join_url("not a url", "/v1/models"), None);
+        for (base, path) in [
+            ("https://api.example.com/v1#frag", "/v1/models"),
+            ("https://api.example.com/v1", "/v1/models#frag"),
+            ("not a url", "/v1/models"),
+        ] {
+            assert_eq!(join_url(base, path), None);
+        }
     }
 
     #[test]
