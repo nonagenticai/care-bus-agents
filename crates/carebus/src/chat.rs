@@ -358,9 +358,9 @@ mod tests {
     #[test]
     fn a_chat_event_carries_ui_only_when_it_has_one() {
         let plain = serde_json::to_string(&ChatEvent::new("conv", "agent", "hi", None)).unwrap();
-        assert!(!plain.contains("\"ui\""), "{plain}");
-        assert!(!plain.contains("\"call_id\""), "{plain}");
-        assert!(!plain.contains("\"ack\""), "{plain}");
+        for absent in ["\"ui\"", "\"call_id\"", "\"ack\""] {
+            assert!(!plain.contains(absent), "unexpected {absent}: {plain}");
+        }
 
         // Rows written before the fields existed still parse.
         let old: ChatEvent =
