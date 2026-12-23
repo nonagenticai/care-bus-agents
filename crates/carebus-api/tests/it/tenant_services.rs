@@ -1207,11 +1207,14 @@ async fn query_bearing_destination_is_allowed() {
     assert_eq!(got["destination_url"].as_str(), Some(dest));
 }
 
+/// Path and query seen by the stub for a query-bearing destination probe.
+type SeenPaths = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// A query-bearing destination probes URL-aware: the request path is `/v1/models` and the
 /// destination query stays a query (the path is not appended into the query string).
 #[tokio::test]
 async fn query_bearing_destination_probe_keeps_path_and_query_apart() {
-    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let seen: SeenPaths = Arc::default();
     let log = seen.clone();
     let app = Router::new().route(
         "/v1/models",
