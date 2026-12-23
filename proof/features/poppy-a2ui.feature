@@ -18,7 +18,7 @@ Feature: The agent's questions carry live A2UI surfaces
     Then the agent event carries a v1.0 createSurface for the Basic Catalog
     And the surface has an edition Button per language with a select_edition action
     And a gated, unclear or published turn carries no ui
-    # Verify: crates/carebus/src/a2ui.rs::tests; the webchat events route carries `ui`
+    # Verify: crates/carebus/src/a2ui.rs (tests; the webchat events route carries `ui`)
 
   @verify=poppy-a2ui-agent-updates
   Scenario: the surface updates as the conversation advances
@@ -27,4 +27,4 @@ Feature: The agent's questions carry live A2UI surfaces
     Then the next agent event carries updateComponents for the same surfaceId
     And it shows a TextField bound to /email and a send_ebook button
     And the final ebook resolution carries a result card
-    # Verify: crates/carebus/src/a2ui.rs::tests, crates/carebus/src/interaction.rs::tests
+    # Verify: crates/carebus/src/a2ui.rs (tests); crates/carebus/src/interaction.rs (tests)

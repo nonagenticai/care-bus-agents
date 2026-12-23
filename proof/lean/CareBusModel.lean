@@ -151,14 +151,15 @@ def unescape (text : List Char) : List Char :=
 /-- Any marker number `str::parse::<usize>()` can produce on the 64-bit targets. -/
 def maxMarkerBound : Nat := 2 ^ 64 - 1
 
-/-- The Rust `bound`: the highest positive per-document `number` when every source carries one;
-else an unbounded marker bound when the list is non-empty and ANY source lacks a positive
-numeric `number` (a filtered `sources[]` is not numbered 1..n by position and a positional map
-would name the wrong article); else the deduped cited count for an empty list. -/
+/-- The maximum of a non-empty list of numbers, or `none` for an empty list. -/
 def maxOpt : List Nat → Option Nat
   | [] => none
   | n :: ns => some (ns.foldl max n)
 
+/-- The Rust `bound`: the highest positive per-document `number` when every source carries one;
+else an unbounded marker bound when the list is non-empty and ANY source lacks a positive
+numeric `number` (a filtered `sources[]` is not numbered 1..n by position and a positional map
+would name the wrong article); else the deduped cited count for an empty list. -/
 def sourcesBound (numbers : List (Option Nat)) (citedCount : Nat) : Nat :=
   let present := (numbers.filterMap id).filter (fun n => decide (n > 0))
   if present.length = numbers.length then

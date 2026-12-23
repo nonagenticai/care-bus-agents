@@ -1,4 +1,5 @@
 import type { ChatEvent } from '$lib/api/types';
+import { visibleChat } from './preview';
 import type { Pending, PendingStatus } from '$lib/console/outbox';
 import { safeStorage } from '$lib/storage';
 
@@ -66,12 +67,13 @@ export interface ChatLine {
 
 /** The server log followed by the outbox's pending bubbles, in the order the customer sees them. */
 export function chatLines(chat: ChatEvent[], pending: Pending[]): ChatLine[] {
+	const shown = visibleChat(chat);
 	let lastAgent = -1;
-	chat.forEach((m, i) => {
+	shown.forEach((m, i) => {
 		if (m.role === 'agent') lastAgent = i;
 	});
-	const stored: ChatLine[] = chat.map((m, i) => ({
-		key: `${m.conversation_id}|${m.role}|${m.at_ms}`,
+	const stored: ChatLine[] = shown.map((m, i) => ({
+		key: `${m.conversation_id}|${m.role}|${m.at_ms}|${m.text}`,
 		role: m.role,
 		text: m.text,
 		at: m.at_ms,

@@ -3,6 +3,7 @@
 //! matches the Job's. `proof/run.mjs` enforces the same floors at run time; this test catches the
 //! drift at PR time, before anything is deployed.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +21,26 @@ fn read(rel: &str) -> String {
 struct Scenario {
     tag: Option<String>,
     verify: Option<String>,
+}
+
+/// Every feature document under `proof/features`, sorted by repo-relative path.
+fn feature_files() -> Vec<String> {
+    let root = repo();
+    let dir = root.join("proof/features");
+    let mut files: Vec<String> = fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("read {}: {e}", dir.display()))
+        .map(|entry| entry.expect("a feature directory entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "feature"))
+        .map(|path| {
+            path.strip_prefix(&root)
+                .expect("a feature under the repo root")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "proof/features carries no feature files");
+    files
 }
 
 /// The scenarios of a feature document, in order.
@@ -53,17 +74,18 @@ fn scenarios(feature: &str) -> Vec<Scenario> {
 
 #[test]
 fn every_proof_scenario_carries_a_verify_tag_and_a_live_verify_path() {
-    for file in [
-        "proof/features/website-chat.feature",
-        "proof/features/proof-integrity.feature",
-    ] {
-        let text = read(file);
+    let mut seen: HashMap<String, String> = HashMap::new();
+    for file in feature_files() {
+        let text = read(&file);
         let list = scenarios(&text);
         assert!(!list.is_empty(), "{file} carries no scenarios");
         for s in list {
             let tag = s
                 .tag
                 .unwrap_or_else(|| panic!("{file}: a scenario has no @verify tag"));
+            if let Some(previous) = seen.insert(tag.clone(), file.clone()) {
+                panic!("@verify={tag} is duplicated in {previous} and {file}");
+            }
             let verify = s
                 .verify
                 .unwrap_or_else(|| panic!("{file}: {tag} has no `# Verify:` line"));

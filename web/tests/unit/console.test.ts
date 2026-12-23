@@ -277,6 +277,71 @@ describe('ConsoleStore', () => {
 		expect(s.chat).toHaveLength(2);
 	});
 
+	it('coalesces streamed previews into one bubble and supersedes them with the final reply', () => {
+		const s = new ConsoleStore();
+		const say = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
+			conversation_id: 'c1',
+			role,
+			text,
+			at_ms,
+			...(case_id ? { case_id } : {}),
+		});
+		const raw = [
+			say('customer', 'What?', 1),
+			say('agent', 'Checking this for you now.', 2, 'CASE-1'),
+			say('agent_delta', 'Conveyor ', 3, 'CASE-1'),
+			say('agent_delta', 'is [1] ', 3, 'CASE-1'),
+			say('agent_delta', 'a game.', 4, 'CASE-1'),
+		];
+		for (const m of raw) s.addChat(m);
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['customer', 'What?'],
+			['agent', 'Checking this for you now.'],
+			['agent_delta', 'Conveyor is [1] a game.'],
+		]);
+		const final = say('agent', 'Conveyor is a game (https://example.test).', 5, 'CASE-1');
+		s.addChat(final);
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['customer', 'What?'],
+			['agent', 'Checking this for you now.'],
+			['agent', 'Conveyor is a game (https://example.test).'],
+		]);
+		s.addChat(say('agent_delta', 'late chunk', 6, 'CASE-1'));
+		expect(s.chat).toHaveLength(3);
+		// Rebuilding from the full server log (previews included) yields the same view, with no duplicates.
+		s.reset();
+		s.rebuild(
+			{ conversation_id: 'c1', customer_id: 'C-10482', messages: [...raw, final], case_ids: ['CASE-1'] },
+			[],
+		);
+		expect(s.chat.map((m) => m.text)).toEqual([
+			'What?',
+			'Checking this for you now.',
+			'Conveyor is a game (https://example.test).',
+		]);
+	});
+
+	it('keeps non-streamed replies and a live preview with no final reply intact', () => {
+		const s = new ConsoleStore();
+		const say = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
+			conversation_id: 'c1',
+			role,
+			text,
+			at_ms,
+			...(case_id ? { case_id } : {}),
+		});
+		s.addChat(say('customer', 'hi', 1));
+		s.addChat(say('agent', 'hello', 2));
+		expect(s.chat.map((m) => [m.role, m.text])).toEqual([
+			['customer', 'hi'],
+			['agent', 'hello'],
+		]);
+		s.addChat(say('agent', 'checking', 3, 'CASE-2'));
+		s.addChat(say('agent_delta', 'partial ', 4, 'CASE-2'));
+		s.addChat(say('agent_delta', 'answer', 5, 'CASE-2'));
+		expect(s.chat.at(-1)).toMatchObject({ role: 'agent_delta', text: 'partial answer' });
+	});
+
 	it('keeps same-text messages that differ in role or time', () => {
 		const s = new ConsoleStore();
 		s.addChat(msg('customer', 'ok', 1));
