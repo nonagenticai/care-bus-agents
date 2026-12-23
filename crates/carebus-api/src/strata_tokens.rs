@@ -9,8 +9,9 @@
 //! 201 `{token, expires_at, tenant_id, bundle, app, license_id, token_id}`) as the client-credentials SA
 //! `care-bus-bundle-minter` (secure-apps, realm role `bundle-token-minter`; token URL `LICENSE_SA_TOKEN_URL`). The
 //! token is on the tenant's dependency licence for that tool (licences 078: care-bus requires mcp, strata-rag,
-//! strata-ingest), so strata introspects it, requires its app key and takes the tenant from the licence. We still
-//! send `X-Tenant-Id` (always the same tenant: strata refuses a different one with 403 `tenant_mismatch`).
+//! strata-ingest), so strata introspects it, requires its app key and takes the tenant from the licence. `strata_rag`
+//! still carries `X-Tenant-Id` (always the same tenant: strata refuses a different one with 403 `tenant_mismatch`);
+//! `strata_ingest` is Authorization Bearer only (no `X-Tenant-Id`, `X-App-Id` or `X-Actor-Id`, contract v1).
 //!
 //! A minted token is reused until shortly before its `expires_at` and never logged. Refusals:
 //! - licences 404 (`no_bundle`, `app_not_in_bundle`, `no_app_licence`): 409 `strata_not_licensed_for_tenant`;

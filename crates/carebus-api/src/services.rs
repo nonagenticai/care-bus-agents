@@ -1517,8 +1517,8 @@ pub async fn test(
     let mut req = client.get(url).timeout(PROBE_TIMEOUT);
     if let Some(app) = strata_app {
         // Match the invocation path (crate::services::strata_target): the stored/draft token is
-        // the tenant override, else the deployment standard/minted credential, always with the
-        // tenant/app/actor headers.
+        // the tenant override, else the deployment standard/minted credential. strata_rag carries
+        // the tenant/app/actor headers; strata_ingest is Bearer only (contract v1).
         let cred = match token.as_deref() {
             Some(t) => {
                 StrataCred::tenant_override(t.to_string(), ctx.tenant, app, st.cfg.service_actor)
@@ -1870,9 +1870,11 @@ async fn resolve_strata_target(
 pub const SLOT_SERVICES: [&str; 6] = ["embedding", "reranker", "llm_medium", "ocr", "vlm", "asr"];
 /// Due outbox rows attempted per tenant per drain pass.
 const SLOT_SYNC_BATCH: i64 = 100;
-/// Tenants drained per background tick, and reconciled per reconcile pass (bounded).
-const SLOT_SYNC_TENANT_BATCH: i64 = 200;
-const SLOT_SYNC_RECONCILE_BATCH: i64 = 200;
+/// Tenants drained per background tick, and reconciled per reconcile pass (bounded). Bound as
+/// `integer` to match `carebus_slot_sync_due_tenants(integer)` /
+/// `carebus_slot_sync_tenants(integer)`.
+const SLOT_SYNC_TENANT_BATCH: i32 = 200;
+const SLOT_SYNC_RECONCILE_BATCH: i32 = 200;
 const SLOT_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(900);
 
@@ -2274,26 +2276,36 @@ pub struct SlotSyncDrained {
 /// provider set and is marked `succeeded`, or `failed` with `attempts`, a bounded error (never a
 /// token) and a doubling backoff (`next_attempt_at`). A row is due while `pending` or once a
 /// `failed` row's backoff elapsed; a save/delete before the drain folds into the same active row.
+///
+/// Drains are serialised per tenant with a transaction-scoped advisory lock (across replicas), so
+/// two drains cannot push the same owner's provider set out of order. A drain that cannot take
+/// the lock leaves the rows for the ticker; the per-row revision guard still stops an in-flight
+/// pass from marking a newer save (which bumped `revision`) succeeded.
 pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncDrained> {
-    let due: Vec<(i64, String, i32, bool, i64)> = {
-        let mut tx = begin_scoped(&st.db, tenant, None).await?;
-        sqlx::query_as(
-            "SELECT id, service, attempts, force_push, revision
-               FROM slot_sync_outbox
-              WHERE status <> 'succeeded' AND next_attempt_at <= now()
-              ORDER BY created_at, id
-              LIMIT $1",
-        )
-        .bind(SLOT_SYNC_BATCH)
-        .fetch_all(&mut *tx)
-        .await?
-    };
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    let locked: bool =
+        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
+            .bind(format!("carebus_slot_sync_drain:{tenant}"))
+            .fetch_one(&mut *tx)
+            .await?;
+    if !locked {
+        return Ok(SlotSyncDrained::default());
+    }
+    let due: Vec<(i64, String, i32, bool, i64)> = sqlx::query_as(
+        "SELECT id, service, attempts, force_push, revision
+           FROM slot_sync_outbox
+          WHERE status <> 'succeeded' AND next_attempt_at <= now()
+          ORDER BY created_at, id
+          LIMIT $1",
+    )
+    .bind(SLOT_SYNC_BATCH)
+    .fetch_all(&mut *tx)
+    .await?;
     let mut out = SlotSyncDrained::default();
     for (id, service, attempts, force_push, revision) in due {
         let owner = match spec(&service).and_then(|s| s.slot_sync.as_ref()) {
             Some(slot) => slot.owner.clone(),
             None => {
-                let mut tx = begin_scoped(&st.db, tenant, None).await?;
                 sqlx::query(
                     "UPDATE slot_sync_outbox
                         SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
@@ -2305,12 +2317,10 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
                 .bind(revision)
                 .execute(&mut *tx)
                 .await?;
-                tx.commit().await?;
                 continue;
             }
         };
         let outcome = sync_slot_owner(st, tenant, &owner, force_push).await;
-        let mut tx = begin_scoped(&st.db, tenant, None).await?;
         match outcome {
             Ok(()) => {
                 let n = sqlx::query(
@@ -2325,7 +2335,6 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
-                tx.commit().await?;
                 if n > 0 {
                     out.succeeded += 1;
                 }
@@ -2350,7 +2359,6 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
                 .execute(&mut *tx)
                 .await?
                 .rows_affected();
-                tx.commit().await?;
                 if n > 0 {
                     out.failed += 1;
                     tracing::warn!(
@@ -2364,6 +2372,7 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
             }
         }
     }
+    tx.commit().await?;
     Ok(out)
 }
 
@@ -2555,15 +2564,33 @@ async fn reconcile_slot_sync_tenant(
     Ok((found, cleared, unreachable))
 }
 
+/// Advance the reconcile rotation cursor for `tenant` (least recently reconciled visits first).
+async fn mark_reconcile_cursor(st: &AppState, tenant: Uuid) -> ApiResult<()> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    sqlx::query(
+        "INSERT INTO slot_sync_reconcile (tenant_id, last_reconciled_at)
+         VALUES ($1, now())
+         ON CONFLICT (tenant_id) DO UPDATE SET last_reconciled_at = now()",
+    )
+    .bind(tenant)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Reconcile a bounded batch of tenants that hold slot-synced rows (or drift/outbox rows):
 /// compare the tenant-owned slots against strata's current provider capabilities, record drift in
 /// `slot_sync_drift` and enqueue the repair, and clear a drift record when the slot is aligned or
 /// skipped. A strata owner that does not answer is left untouched (drift kept for the next pass).
+/// The batch is rotated by `slot_sync_reconcile.last_reconciled_at` (least recently reconciled
+/// first), so every tenant is eventually visited even beyond one batch.
 pub async fn reconcile_slot_sync(st: &AppState) -> ApiResult<SlotSyncReconcile> {
-    let tenants: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM carebus_slot_sync_tenants($1)")
-        .bind(SLOT_SYNC_RECONCILE_BATCH)
-        .fetch_all(&st.db)
-        .await?;
+    let tenants: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM carebus_slot_sync_tenants($1::integer)")
+            .bind(SLOT_SYNC_RECONCILE_BATCH)
+            .fetch_all(&st.db)
+            .await?;
     let mut report = SlotSyncReconcile::default();
     for tenant in tenants {
         match reconcile_slot_sync_tenant(st, tenant).await {
@@ -2578,16 +2605,22 @@ pub async fn reconcile_slot_sync(st: &AppState) -> ApiResult<SlotSyncReconcile> 
                 tracing::warn!(%tenant, error = %e, "slot_sync_reconcile_tenant_failed");
             }
         }
+        if let Err(e) = mark_reconcile_cursor(st, tenant).await {
+            report.failed += 1;
+            tracing::warn!(%tenant, error = %e, "slot_sync_reconcile_cursor_failed");
+        }
     }
     Ok(report)
 }
 
-/// Drain due outbox rows for a bounded batch of tenants (the background ticker's pass).
-async fn drain_due_slot_sync(st: &AppState) -> ApiResult<()> {
-    let tenants: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM carebus_slot_sync_due_tenants($1)")
-        .bind(SLOT_SYNC_TENANT_BATCH)
-        .fetch_all(&st.db)
-        .await?;
+/// Drain due outbox rows for a bounded batch of tenants (the background ticker's pass, and the
+/// SQL entry point that lists tenants through `carebus_slot_sync_due_tenants`).
+pub async fn drain_due_slot_sync(st: &AppState) -> ApiResult<()> {
+    let tenants: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM carebus_slot_sync_due_tenants($1::integer)")
+            .bind(SLOT_SYNC_TENANT_BATCH)
+            .fetch_all(&st.db)
+            .await?;
     for tenant in tenants {
         if let Err(e) = drain_slot_sync(st, tenant).await {
             tracing::warn!(%tenant, error = %e, "slot_sync_drain_failed");
@@ -2596,32 +2629,37 @@ async fn drain_due_slot_sync(st: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-/// The background slot-sync ticker: drains due outbox rows and reconciles strata drift. Errors are
-/// logged and the loop goes on.
+/// The background slot-sync ticker: drains due outbox rows and reconciles strata drift. The drain
+/// and reconcile loops run as independent tasks, so a slow reconcile pass (a strata outage) can
+/// never delay a drain tick. Errors are logged and each loop goes on.
 pub fn spawn_slot_sync_ticker(st: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut drain = tokio::time::interval(SLOT_SYNC_INTERVAL);
-        drain.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut reconcile = tokio::time::interval(SLOT_SYNC_RECONCILE_INTERVAL);
-        reconcile.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = drain.tick() => {
-                    if let Err(e) = drain_due_slot_sync(&st).await {
-                        tracing::warn!(error = %e, "slot_sync_drain_tick_failed");
-                    }
-                }
-                _ = reconcile.tick() => {
-                    match reconcile_slot_sync(&st).await {
-                        Ok(r) if r.drift_found > 0 || r.drift_cleared > 0 => {
-                            tracing::info!(report = ?r, "slot_sync_reconcile")
-                        }
-                        Ok(_) => {}
-                        Err(e) => tracing::warn!(error = %e, "slot_sync_reconcile_failed"),
-                    }
+        let drain_st = st.clone();
+        let drain = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SLOT_SYNC_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                if let Err(e) = drain_due_slot_sync(&drain_st).await {
+                    tracing::warn!(error = %e, "slot_sync_drain_tick_failed");
                 }
             }
-        }
+        });
+        let reconcile = tokio::spawn(async move {
+            let mut tick = tokio::time::interval(SLOT_SYNC_RECONCILE_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                tick.tick().await;
+                match reconcile_slot_sync(&st).await {
+                    Ok(r) if r.drift_found > 0 || r.drift_cleared > 0 => {
+                        tracing::info!(report = ?r, "slot_sync_reconcile")
+                    }
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!(error = %e, "slot_sync_reconcile_failed"),
+                }
+            }
+        });
+        let _ = tokio::join!(drain, reconcile);
     })
 }
 

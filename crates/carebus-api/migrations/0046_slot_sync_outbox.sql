@@ -84,6 +84,18 @@ CREATE POLICY tenant_isolation ON slot_sync_drift FOR ALL
     WITH CHECK (tenant_id = app_current_tenant());
 GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_drift TO carebus_app;
 
+-- The reconcile pass's per-tenant rotation cursor: least-recently-reconciled tenants are visited
+-- first, so a bounded batch visits every tenant eventually (not only the first p_limit by id).
+CREATE TABLE slot_sync_reconcile (
+    tenant_id          uuid PRIMARY KEY DEFAULT app_current_tenant() REFERENCES tenants (id) ON DELETE CASCADE,
+    last_reconciled_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE slot_sync_reconcile ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON slot_sync_reconcile FOR ALL
+    USING (tenant_id = app_current_tenant())
+    WITH CHECK (tenant_id = app_current_tenant());
+GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_reconcile TO carebus_app;
+
 -- Enqueue one active outbox row whenever a slot-synced endpoint row changes. SECURITY DEFINER so
 -- migrations/backfills running as the owner with no tenant GUC still enqueue the row derived from
 -- the endpoint row (the owner bypasses RLS on its own tables).
@@ -123,14 +135,17 @@ AFTER INSERT OR UPDATE OR DELETE ON tenant_service_endpoint
 FOR EACH ROW EXECUTE FUNCTION slot_sync_enqueue_endpoint();
 
 -- The reconcile pass's bounded read across tenants: tenants holding a slot-synced endpoint row,
--- a drift record or an active outbox row. Only ids leave; the per-tenant work runs inside that
--- tenant's own context.
+-- a drift record or an active outbox row, ordered by the reconcile rotation cursor (never
+-- reconciled first, then least recently reconciled, then id), so every tenant is eventually
+-- visited even when more than p_limit hold slot rows. Only ids leave; the per-tenant work runs
+-- inside that tenant's own context.
 CREATE FUNCTION carebus_slot_sync_tenants(p_limit integer)
     RETURNS TABLE (id uuid)
     LANGUAGE sql STABLE SECURITY DEFINER
     SET search_path = public, pg_temp
     AS $$
-        SELECT x.tenant_id AS id FROM (
+        SELECT x.tenant_id AS id
+          FROM (
             SELECT tenant_id FROM tenant_service_endpoint
              WHERE service IN ('embedding', 'reranker', 'llm_medium', 'ocr', 'vlm', 'asr')
             UNION
@@ -138,8 +153,9 @@ CREATE FUNCTION carebus_slot_sync_tenants(p_limit integer)
             UNION
             SELECT tenant_id FROM slot_sync_outbox WHERE status <> 'succeeded'
         ) x
-        ORDER BY x.tenant_id
-        LIMIT greatest(p_limit, 0)
+          LEFT JOIN slot_sync_reconcile r ON r.tenant_id = x.tenant_id
+         ORDER BY r.last_reconciled_at NULLS FIRST, x.tenant_id
+         LIMIT greatest(p_limit, 0)
     $$;
 
 REVOKE ALL ON FUNCTION carebus_slot_sync_tenants(integer) FROM PUBLIC;

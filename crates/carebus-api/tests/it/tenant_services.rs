@@ -958,12 +958,14 @@ async fn local_slot_sync_skips_non_openai_chat_formats() {
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
 
-    // Each non-OpenAI chat format is skipped; the tenant's public embedding slot still syncs.
+    // Each non-OpenAI chat format is skipped; the tenant's public embedding slot still syncs,
+    // and each save pushes the owner's set exactly once.
     for (api_format, model) in [
         ("anthropic_messages", "claude-1"),
         ("google_generate_content", "gemini-1"),
         ("inference_router", "router-1"),
     ] {
+        let before = puts.lock().unwrap().len();
         let (s, v) = services_put(
             &e,
             "llm_medium",
@@ -979,7 +981,12 @@ async fn local_slot_sync_skips_non_openai_chat_formats() {
         .await;
         assert_eq!(s, StatusCode::OK, "{api_format}: {v}");
         let got = puts.lock().unwrap();
-        let (_, body) = got.last().expect("the owner's full-set put");
+        assert_eq!(
+            got.len(),
+            before + 1,
+            "{api_format}: one save must push exactly one provider PUT"
+        );
+        let (_, body) = got.get(before).expect("the owner's full-set put");
         assert!(
             body.get("chat").is_none(),
             "{api_format} was pushed as chat: {body}"
@@ -995,15 +1002,18 @@ async fn local_slot_sync_skips_non_openai_chat_formats() {
 /// @verify=TSCF.2.1
 #[tokio::test]
 async fn malformed_destination_is_skipped() {
-    let hits: Arc<Mutex<Vec<String>>> = Arc::default();
+    let hits: Arc<Mutex<Vec<Value>>> = Arc::default();
     let log = hits.clone();
-    let app = Router::new().fallback(move || {
-        let log = log.clone();
-        async move {
-            log.lock().unwrap().push("hit".to_string());
-            (StatusCode::OK, Json(json!({})))
-        }
-    });
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |Json(body): Json<Value>| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(body);
+                Json(json!({}))
+            }
+        }),
+    );
     let ingest = crate::common::fakes::serve(app).await;
     let e = crate::common::env_with("ts-slot-malformed-dest", |c| {
         c.service_allow_loopback = true;
@@ -1014,18 +1024,20 @@ async fn malformed_destination_is_skipped() {
     let owner = crate::common::pool(&e);
     let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
 
-    assert_eq!(
-        carebus_api::services::slot_sync_skip_reason("not a url")
-            .await
-            .map(|(reason, _)| reason),
-        Some("invalid_destination")
-    );
-    assert_eq!(
-        carebus_api::services::slot_sync_skip_reason("http://93.184.216.34/v1")
-            .await
-            .map(|(reason, _)| reason),
-        Some("invalid_destination")
-    );
+    for bad in [
+        "not a url",
+        "http://93.184.216.34/v1",
+        "file:///tmp/ocr",
+        "https://user:pw@93.184.216.34/v1",
+    ] {
+        assert_eq!(
+            carebus_api::services::slot_sync_skip_reason(bad)
+                .await
+                .map(|(reason, _)| reason),
+            Some("invalid_destination"),
+            "{bad}"
+        );
+    }
 
     // The write API refuses a malformed/non-https destination, so seed the row directly: the
     // slot-sync path itself must fail closed and send no strata PUT.
@@ -1040,31 +1052,52 @@ async fn malformed_destination_is_skipped() {
     .execute(owner)
     .await
     .unwrap();
-    let _ = carebus_api::services::drain_slot_sync(&e.state, tenant)
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
         .await
         .expect("drain");
-    let got = hits.lock().unwrap().clone();
     assert!(
-        got.is_empty(),
-        "no strata PUT for a malformed destination: {got:?}"
+        hits.lock().unwrap().is_empty(),
+        "no strata PUT for an unparseable destination"
     );
 
+    for bad in [
+        "http://93.184.216.34/v1",
+        "file:///tmp/ocr",
+        "https://user:pw@93.184.216.34/v1",
+    ] {
+        sqlx::query(
+            "UPDATE tenant_service_endpoint SET destination_url = $1 WHERE service = 'ocr'",
+        )
+        .bind(bad)
+        .execute(owner)
+        .await
+        .unwrap();
+        carebus_api::services::drain_slot_sync(&e.state, tenant)
+            .await
+            .expect("drain");
+        assert!(hits.lock().unwrap().is_empty(), "no strata PUT for {bad}");
+    }
+
+    // Positive control: a valid public destination does push the ocr slot.
     sqlx::query(
         "UPDATE tenant_service_endpoint
-            SET destination_url = 'http://93.184.216.34/v1'
+            SET destination_url = 'https://93.184.216.34/v1'
           WHERE service = 'ocr'",
     )
     .execute(owner)
     .await
     .unwrap();
-    let _ = carebus_api::services::drain_slot_sync(&e.state, tenant)
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
         .await
         .expect("drain");
     let got = hits.lock().unwrap().clone();
-    assert!(
-        got.is_empty(),
-        "no strata PUT for an http destination: {got:?}"
+    assert_eq!(
+        got.len(),
+        1,
+        "the valid row must push exactly once: {got:?}"
     );
+    assert_eq!(got[0]["ocr"]["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(got[0]["ocr"]["dialect"], "mistral");
 }
 
 /// @verify=TSCF.3.1
@@ -1227,12 +1260,20 @@ async fn slot_sync_failure_is_queued_and_retried() {
         !err.contains("chat-secret-outbox"),
         "no token in the outbox error: {err}"
     );
+    let backed_off: bool = sqlx::query_scalar(
+        "SELECT next_attempt_at > now() FROM slot_sync_outbox WHERE service = 'llm_medium'",
+    )
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert!(backed_off, "a failed sync waits for its backoff");
     assert!(
         fake.lock().unwrap().provider_puts.is_empty(),
         "strata was down: no PUT reached it"
     );
 
-    // Strata recovers; the backoff elapses (simulated) and the drainer ticks.
+    // Strata recovers; the backoff elapses (simulated) and the ticker drains through its SQL
+    // tenant-entry point (carebus_slot_sync_due_tenants).
     fake.lock().unwrap().rag_down = false;
     sqlx::query(
         "UPDATE slot_sync_outbox SET next_attempt_at = now() - interval '1 second'
@@ -1241,10 +1282,9 @@ async fn slot_sync_failure_is_queued_and_retried() {
     .execute(owner)
     .await
     .unwrap();
-    let drained = carebus_api::services::drain_slot_sync(&e.state, tenant)
+    carebus_api::services::drain_due_slot_sync(&e.state)
         .await
-        .unwrap();
-    assert_eq!(drained.succeeded, 1, "{drained:?}");
+        .expect("drain due tenants");
     let (status, attempts, last_error): (String, i32, Option<String>) = sqlx::query_as(
         "SELECT status, attempts, last_error FROM slot_sync_outbox WHERE service = 'llm_medium'",
     )
@@ -1256,7 +1296,7 @@ async fn slot_sync_failure_is_queued_and_retried() {
     assert_eq!(last_error, None);
     let puts = fake.lock().unwrap().provider_puts.clone();
     let (service, body) = puts.last().expect("the retried provider push");
-    assert_eq!(service, "rag");
+    assert_eq!(service.as_str(), "rag");
     assert_eq!(body["chat"]["model"], "chat-1");
     assert_eq!(body["chat"]["dialect"], "openai");
     assert_eq!(body["chat"]["base_url"], "https://93.184.216.34/v1");
@@ -1334,6 +1374,15 @@ async fn slot_sync_drift_is_detected_repaired_and_cleared() {
         .await
         .unwrap();
     assert_eq!(left, 0, "drift cleared once aligned");
+    // The reconcile rotation cursor advanced for the visited tenant.
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_reconcile WHERE tenant_id = $1 AND last_reconciled_at IS NOT NULL",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(cursor, 1, "the reconcile rotation cursor records the visit");
 }
 
 /// @verify=TSCF.5.1
@@ -1503,13 +1552,9 @@ async fn local_slot_sync_strata_admission_does_not_poison() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "dimensions 768 must stay saveable: {v}");
-    // The skipped row alone is never pushed (no provider PUT is required when nothing was ever
-    // pushed for the owner); when a PUT is sent it must not carry the skipped slot.
+    // A skipped row that was never pushed sends no provider PUT at all.
     assert!(
-        puts.lock()
-            .unwrap()
-            .iter()
-            .all(|(_, body)| body.get("embed").is_none()),
+        puts.lock().unwrap().is_empty(),
         "an embedding with dims 768 must not be sent to strata"
     );
 
