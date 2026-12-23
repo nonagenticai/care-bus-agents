@@ -1429,9 +1429,9 @@ async fn slot_sync_drain_does_not_block_a_concurrent_save() {
     assert_eq!(active, 0, "every outbox row converges to succeeded");
     let puts = log.lock().unwrap().clone();
     assert!(puts.len() >= 2, "the drain pushed the owner set: {puts:?}");
+    let last = puts.last().expect("the final provider push");
     assert_eq!(
-        puts.last().unwrap()["embed"]["model"],
-        "embed-2",
+        last["embed"]["model"], "embed-2",
         "the final push carries the concurrent save's state"
     );
 }
