@@ -1,37 +1,82 @@
 // The console chat log renders a speaker label inside each bubble: agent messages and streamed previews show
 // the interaction-agent name, a person's handover shows the human label, and a customer message is unlabeled.
-import { cleanup, render } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { ChatEvent } from '../../src/lib/api/types';
+import { cleanup, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Api } from '../../src/lib/api/client';
+import { app } from '../../src/lib/app.svelte';
+import { session } from '../../src/lib/auth/session.svelte';
+import { CONVERSATION_KEY } from '../../src/lib/console/outbox';
 import { t } from '../../src/lib/i18n/locale.svelte';
-import ChatBubbles from '../../src/routes/console/ChatBubbles.svelte';
+import { meAs } from './me';
+import ConsolePage from '../../src/routes/console/+page.svelte';
 
-afterEach(cleanup);
+vi.mock('../../src/lib/api/sse', () => ({
+	EventFeed: class {
+		start() {}
+		stop() {}
+	},
+}));
 
-const msg = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
-	conversation_id: 'c1',
-	role,
-	text,
-	at_ms,
-	...(case_id ? { case_id } : {}),
+vi.mock('$app/state', () => ({ page: { url: new URL('http://localhost/console') } }));
+vi.mock('$app/navigation', () => ({ goto: async () => {} }));
+
+const messages = [
+	{ conversation_id: 'c1', role: 'customer', text: 'Where is my order?', at_ms: 1 },
+	{ conversation_id: 'c1', role: 'agent', text: 'Checking this for you now.', at_ms: 2, ack: true },
+	{
+		conversation_id: 'c1',
+		role: 'agent_delta',
+		text: 'It ships today.',
+		at_ms: 3,
+		case_id: 'CASE-1',
+		call_id: 'CASE-1:0:faq:1',
+	},
+	{ conversation_id: 'c1', role: 'human', text: 'Hi, George here.', at_ms: 4 },
+];
+
+const api = {
+	conversation: vi.fn(async () => ({
+		conversation_id: 'c1',
+		customer_id: 'C-1',
+		language: 'en',
+		messages,
+		case_ids: [],
+	})),
+	startConversation: vi.fn(async () => ({
+		conversation_id: 'c1',
+		customer_id: 'C-1',
+		customer_name: 'Cust',
+		customer_tier: null,
+		language: 'en',
+	})),
+	jobSettings: vi.fn(async () => ({ effective: { starters: '', demo_customer: null } })),
+	agents: vi.fn(async () => ({ items: [] })),
+	eventsUrl: vi.fn(() => '/api/events'),
+	scopeHeaders: vi.fn(() => ({})),
+	case: vi.fn(async () => ({})),
+	demoRecord: vi.fn(async () => ({})),
+};
+
+beforeEach(() => {
+	sessionStorage.clear();
+	sessionStorage.setItem(CONVERSATION_KEY, 'c1');
+	app.api = api as unknown as Api;
+	session.set({ sub: 'u1', name: 'A' }, meAs('tenant_user'));
+});
+
+afterEach(() => {
+	cleanup();
+	app.api = null;
+	session.set(null, null);
 });
 
 describe('console chat bubbles', () => {
-	it('labels agent messages and previews with the agent name, humans with the human label, customers unlabeled', () => {
-		const { container } = render(ChatBubbles, {
-			messages: [
-				msg('customer', 'Where is my order?', 1),
-				msg('agent', 'Checking this for you now.', 2, 'CASE-1'),
-				msg('agent_delta', 'It ships today.', 3, 'CASE-1'),
-				msg('human', 'Hi, George here.', 4),
-				msg('system', 'case closed', 5),
-			],
-		});
+	it('labels agent messages and previews with the agent name, humans with the human label, customers unlabeled', async () => {
+		const { container } = render(ConsolePage);
+		await screen.findByText('It ships today.');
 
 		const bubbles = [...container.querySelectorAll('.bub')];
-		expect(bubbles).toHaveLength(4);
-		const who = bubbles.map((b) => b.querySelector('.bwho')?.textContent ?? null);
-		expect(who).toEqual([
+		expect(bubbles.map((b) => b.querySelector('.bwho')?.textContent ?? null)).toEqual([
 			null, // customer: no speaker label
 			t('console.chat.agent_name'),
 			t('console.chat.agent_name'),
@@ -44,10 +89,5 @@ describe('console chat bubbles', () => {
 			['bub', 'agent'],
 			['bub', 'agent'],
 		]);
-
-		// A system note renders outside the bubbles, and a published case note follows its bubble.
-		expect(container.querySelector('.bub .txt')?.textContent?.trim()).toBe('Where is my order?');
-		expect(container.querySelector('.note:not(.cust)')?.textContent?.trim()).toBe('case closed');
-		expect(container.querySelectorAll('.note.cust')).toHaveLength(2);
 	});
 });

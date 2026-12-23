@@ -28,7 +28,6 @@
 	import { ChatSession } from '$lib/chat/session.svelte';
 	import type { FeedStatus } from '$lib/api/sse';
 	import AgentStrip from './AgentStrip.svelte';
-	import ChatBubbles from './ChatBubbles.svelte';
 	import Inspector from './Inspector.svelte';
 
 	let agentViews = $state<AgentView[] | null>(null);
@@ -44,6 +43,12 @@
 		{ id: 'details', label: 'console.tab.details' },
 	] as const;
 	const viewItems = $derived(VIEWS.map((v): [View, string] => [v.id, t(v.label)]));
+	/** The speaker label for a chat bubble: agent messages and previews vs a person's handover. */
+	function bubbleSpeaker(role: string): string | null {
+		if (role === 'agent' || role === 'agent_delta') return t('console.chat.agent_name');
+		if (role === 'human') return t('admin.audit.actor.human');
+		return null;
+	}
 	/** Ticks the elapsed time in the activity summary. */
 	let now = $state(Date.now());
 	const nowTimer = setInterval(() => (now = Date.now()), 1000);
@@ -270,7 +275,22 @@
 				{/if}
 			</header>
 			<div class="log" aria-live="polite">
-				<ChatBubbles messages={store.chat} />
+				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}|${m.case_id ?? ''}|${m.text}`)}
+					{const who = $derived(bubbleSpeaker(m.role))}
+					{#if m.role === 'system'}
+						<div class="note" dir="auto">{m.text}</div>
+					{:else}
+						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
+							{#if who}<b class={['bwho']}>{who}</b>{/if}
+							<span class="txt" dir="auto">
+								{m.text}
+							</span>
+						</div>
+					{/if}
+					{#if m.case_id}<div class="note cust">
+							{t('console.chat.case_published', { case_id: m.case_id })}
+						</div>{/if}
+				{/each}
 				{#each chat.outbox.items as p (p.id)}
 					<div class={['bub user pending', { failed: p.status === 'failed' }]}>
 						<span class="txt" dir="auto">{p.text}</span>

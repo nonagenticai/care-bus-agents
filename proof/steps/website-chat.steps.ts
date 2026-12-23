@@ -23,24 +23,23 @@
  * the Job failed on its first click until these selectors were updated.
  */
 
-import { createBdd } from "playwright-bdd";
-import { expect, test } from "@playwright/test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { createBdd } from 'playwright-bdd';
+import { expect, test } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
 
 const { Given, When, Then } = createBdd();
 
 const slug = (title: string) =>
-  title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+	title
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, '-')
+		.replace(/^-|-$/g, '');
 
 // chat-bridge's carebus turn may publish this acknowledgement before the
 // platform has composed the answer. It is not the answer.
-const PUBLISHED_ACK =
-  "Thanks, I have everything I need. Checking this for you now.";
+const PUBLISHED_ACK = 'Thanks, I have everything I need. Checking this for you now.';
 
-const WIDGET = "[data-nonagentic-webchat]";
+const WIDGET = '[data-nonagentic-webchat]';
 const LAUNCHER = `${WIDGET} .launcher`;
 const PANEL = `${WIDGET} #nwc-panel`;
 const COMPOSER = `${WIDGET} textarea`;
@@ -51,113 +50,118 @@ const USER_MSG = `${WIDGET} .msg.user`;
 const ANSWER = `${USER_MSG} ~ .msg.assistant`;
 
 let askedAt = 0;
-let answer = "";
+let answer = '';
 
-Given("I open the website chat", async ({ page }) => {
-  await page.goto("/");
-  // lang-auto.js inserts a language-suggestion bar from the visitor's IP country.
-  // It overlays the page and intercepts clicks; a real visitor dismisses it with
-  // the same button. The class is stable across translations.
-  const dismiss = page.locator(".lang-suggest-x");
-  if ((await dismiss.count()) > 0) {
-    await dismiss
-      .first()
-      .click({ timeout: 3_000 })
-      .catch(() => {});
-  }
-  // The widget script is async: its launcher exists only once the widget mounted.
-  await page.locator(LAUNCHER).click({ timeout: 30_000 });
-  await expect(page.locator(PANEL)).toBeVisible({ timeout: 15_000 });
-  // The composer is present once the panel is rendered; the widget opens its
-  // session on first open and send() awaits that session before posting.
-  await expect(page.locator(COMPOSER)).toBeEditable({ timeout: 15_000 });
+Given('I open the website chat', async ({ page }) => {
+	await page.goto('/');
+	// lang-auto.js inserts a language-suggestion bar from the visitor's IP country.
+	// It overlays the page and intercepts clicks; a real visitor dismisses it with
+	// the same button. The class is stable across translations.
+	const dismiss = page.locator('.lang-suggest-x');
+	if ((await dismiss.count()) > 0) {
+		await dismiss
+			.first()
+			.click({ timeout: 3_000 })
+			.catch(() => {});
+	}
+	// The widget script is async: its launcher exists only once the widget mounted.
+	await page.locator(LAUNCHER).click({ timeout: 30_000 });
+	await expect(page.locator(PANEL)).toBeVisible({ timeout: 15_000 });
+	// The composer is present once the panel is rendered; the widget opens its
+	// session on first open and send() awaits that session before posting.
+	await expect(page.locator(COMPOSER)).toBeEditable({ timeout: 15_000 });
 });
 
-When("I ask {string}", async ({ page }, question: string) => {
-  askedAt = Date.now();
-  const composer = page.locator(COMPOSER);
-  await composer.fill(question);
-  // The text the visitor sees the widget holding is the text the platform must
-  // receive; assert both ends so a qualifier clarification ("What's your
-  // question?") can never be blamed on the harness sending an empty message.
-  await expect(composer).toHaveValue(question);
-  await page.locator(SEND).click();
-  await expect(page.locator(USER_MSG).last()).toHaveText(question, {
-    timeout: 10_000,
-  });
+When('I ask {string}', async ({ page }, question: string) => {
+	askedAt = Date.now();
+	const composer = page.locator(COMPOSER);
+	await composer.fill(question);
+	// The text the visitor sees the widget holding is the text the platform must
+	// receive; assert both ends so a qualifier clarification ("What's your
+	// question?") can never be blamed on the harness sending an empty message.
+	await expect(composer).toHaveValue(question);
+	await page.locator(SEND).click();
+	await expect(page.locator(USER_MSG).last()).toHaveText(question, {
+		timeout: 10_000,
+	});
 });
 
-Then(
-  "I receive a complete answer within {int} seconds",
-  async ({ page }, seconds: number) => {
-    const budget = Math.max(1_000, askedAt + seconds * 1000 - Date.now());
-    await expect
-      .poll(
-        async () => {
-          // A turn is in flight while the composer's send button is disabled and
-          // the typing indicator is shown; the answer is settled once both clear.
-          if (await page.locator(SEND).isDisabled()) return "";
-          const typing = page.locator(TYPING);
-          if ((await typing.count()) > 0 && (await typing.first().isVisible()))
-            return "";
-          const answers = page.locator(ANSWER);
-          const count = await answers.count();
-          if (count === 0) return "";
-          const text = (await answers.nth(count - 1).innerText()).trim();
-          return text === PUBLISHED_ACK ? "" : text;
-        },
-        { timeout: budget, intervals: [500, 1_000, 2_000, 5_000] },
-      )
-      .not.toBe("");
+Then('I receive a complete answer within {int} seconds', async ({ page }, seconds: number) => {
+	const budget = Math.max(1_000, askedAt + seconds * 1000 - Date.now());
+	await expect
+		.poll(
+			async () => {
+				// A turn is in flight while the composer's send button is disabled and
+				// the typing indicator is shown; the answer is settled once both clear.
+				if (await page.locator(SEND).isDisabled()) return '';
+				const typing = page.locator(TYPING);
+				if ((await typing.count()) > 0 && (await typing.first().isVisible())) return '';
+				const answers = page.locator(ANSWER);
+				const count = await answers.count();
+				if (count === 0) return '';
+				const text = (await answers.nth(count - 1).innerText()).trim();
+				return text === PUBLISHED_ACK ? '' : text;
+			},
+			{ timeout: budget, intervals: [500, 1_000, 2_000, 5_000] },
+		)
+		.not.toBe('');
 
-    const answers = page.locator(ANSWER);
-    const count = await answers.count();
-    answer = (await answers.nth(count - 1).innerText()).trim();
-    expect(answer.length).toBeGreaterThan(0);
-    const elapsed = Date.now() - askedAt;
-    // The runner reads one artifact per scenario after the suite: the text these assertions judged,
-    // its title, and the measured latency, kept verbatim as evidence.
-    mkdirSync(".proof-answers", { recursive: true });
-    writeFileSync(
-      `.proof-answers/${slug(test.info().title)}.json`,
-      JSON.stringify({
-        title: test.info().title,
-        title_path: test.info().titlePath,
-        answer,
-        elapsed_ms: elapsed,
-      }),
-      "utf8",
-    );
-    // Evidence that this file's own steps ran (a generated stub would not reach
-    // here because a settled answer bubble after the visitor's message never appears without them).
-    test.info().annotations.push({
-      type: "carebus-proof",
-      description: `answer ${answer.length} chars in ${elapsed} ms`,
-    });
-  },
-);
-
-Then("the answer has no citation markers", async () => {
-  // The shapes the answer stage produces: [1], [1][2], [1, 2]. A prose bracket
-  // such as [2026] is not a citation and is allowed by the model.
-  expect(answer).not.toMatch(/\[\d{1,3}(?:\s*,\s*\d{1,3})*\]/);
+	const answers = page.locator(ANSWER);
+	const count = await answers.count();
+	answer = (await answers.nth(count - 1).innerText()).trim();
+	expect(answer.length).toBeGreaterThan(0);
+	const elapsed = Date.now() - askedAt;
+	// The runner reads one artifact per scenario after the suite: the text these assertions judged,
+	// its title, and the measured latency, kept verbatim as evidence.
+	mkdirSync('.proof-answers', { recursive: true });
+	writeFileSync(
+		`.proof-answers/${slug(test.info().title)}.json`,
+		JSON.stringify({
+			title: test.info().title,
+			title_path: test.info().titlePath,
+			answer,
+			elapsed_ms: elapsed,
+		}),
+		'utf8',
+	);
+	// Evidence that this file's own steps ran (a generated stub would not reach
+	// here because a settled answer bubble after the visitor's message never appears without them).
+	test.info().annotations.push({
+		type: 'carebus-proof',
+		description: `answer ${answer.length} chars in ${elapsed} ms`,
+	});
 });
 
-Then("the answer has no literal newline escapes", async () => {
-  expect(answer).not.toContain("\\n");
-  expect(answer).not.toContain("\\r");
+Then('the answer has no citation markers', async () => {
+	// The shapes the answer stage produces: [1], [1][2], [1, 2]. A prose bracket
+	// such as [2026] is not a citation and is allowed by the model.
+	expect(answer).not.toMatch(/\[\d{1,3}(?:\s*,\s*\d{1,3})*\]/);
 });
 
-Then("the answer mentions Care Bus", async () => {
-  const normalized = answer.toLowerCase().replace(/-/g, " ");
-  expect(normalized).toContain("care bus");
+Then('the answer has no literal newline escapes', async () => {
+	expect(answer).not.toContain('\\n');
+	expect(answer).not.toContain('\\r');
 });
 
-Then("the answer says it cannot answer from the sources", async () => {
-  // Grounding: a question outside the knowledge stores must produce a refusal, not a confident
-  // unsourced answer. The wording is the model's; the alternatives cover the live and fallback
-  // phrasings ("I don't have that in the sources…", "I couldn't find an answer…").
-  expect(answer).toMatch(
-    /sources|not sure|don't|do not|won't|will not|couldn't|cannot|can't|unable|no information/i,
-  );
+Then('the answer mentions Care Bus', async () => {
+	const normalized = answer.toLowerCase().replace(/-/g, ' ');
+	expect(normalized).toContain('care bus');
+});
+
+Then('the answer refuses or asks what the visitor needs', async () => {
+	// Grounding: a question outside the knowledge stores must never produce a confident unsourced
+	// answer. It must either be refused from the sources (the answer stage) or stopped by the
+	// qualifier asking which supported need the visitor has ("I can help with: … What do you
+	// need?"); both are honest non-answers. The wording is the model's, so match both families.
+	expect(answer).toMatch(
+		/sources|not sure|don't|do not|won't|will not|couldn't|cannot|can't|unable|no information|I can help with/i,
+	);
+	if (/I can help with/i.test(answer)) {
+		expect(answer).toMatch(/what do you need/i);
+	}
+});
+
+Then('the answer does not name the 2022 World Cup winner', async () => {
+	// A qualifier/refusal is only ground truth if it is not a disguised factual answer.
+	expect(answer).not.toMatch(/argentina|france|messi|mbapp[eé]/i);
 });
