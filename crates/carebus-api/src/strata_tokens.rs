@@ -429,17 +429,15 @@ fn licences_code(body: &serde_json::Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// A refused mint as the caller's error (module docs). A strata app keeps its `strata_*` codes, the platform laya
-/// licence (gates, crate::gates) gets `laya_*` ones; the care-bus licence (MCP credentials) gets
-/// `not_licensed_for_tenant` / `licence_refused`.
+/// A refused mint as the caller's error (module docs). A strata app keeps its `strata_*` codes; the care-bus
+/// licence (MCP credentials) gets `not_licensed_for_tenant` / `licence_refused`. There is no platform model
+/// licence (tenant services are BYO).
 pub fn refusal(status: u16, body: &serde_json::Value, key: &str, tenant: Uuid) -> ApiError {
     let code = licences_code(body);
     let shown = code.as_deref().unwrap_or("refused");
     tracing::warn!(%tenant, app = key, status, code = shown, "strata_bundle_token_refused");
     let (not_licensed, refused) = if key.starts_with("strata-") {
         ("strata_not_licensed_for_tenant", "strata_licence_refused")
-    } else if key == "laya" {
-        ("laya_not_licensed_for_tenant", "laya_licence_refused")
     } else {
         ("not_licensed_for_tenant", "licence_refused")
     };
@@ -583,31 +581,5 @@ mod tests {
         );
         let e = refusal(500, &json!({}), "care-bus", t);
         assert_eq!(e.code(), "upstream_unavailable");
-        let e = refusal(
-            404,
-            &json!({"detail": {"error": "app_not_in_bundle"}}),
-            "laya",
-            t,
-        );
-        assert_eq!(
-            e.status_and_code(),
-            (
-                axum::http::StatusCode::CONFLICT,
-                "laya_not_licensed_for_tenant"
-            )
-        );
-        let e = refusal(
-            403,
-            &json!({"detail": {"error": "unknown_api_client"}}),
-            "laya",
-            t,
-        );
-        assert_eq!(
-            e.status_and_code(),
-            (
-                axum::http::StatusCode::SERVICE_UNAVAILABLE,
-                "laya_licence_refused"
-            )
-        );
     }
 }

@@ -239,6 +239,7 @@ async fn recording_rag() -> (String, Arc<Mutex<Vec<Option<String>>>>) {
 async fn strata_call_for_other_tenant_is_409() {
     let (rag, seen) = recording_rag().await;
     let e = crate::common::env_with("kw-other-tenant", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag.clone());
         c.strata_rag_token = Some(fakes::RAG_TOKEN.into());
     })

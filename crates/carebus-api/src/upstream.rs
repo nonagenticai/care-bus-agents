@@ -134,10 +134,8 @@ pub async fn call_extra(
         actor: extra.actor.or(auth.actor),
         ..auth
     };
-    let req = auth.apply(http.request(
-        method,
-        format!("{}{path_and_query}", base.trim_end_matches('/')),
-    ));
+    let url = crate::services::join_url(base, path_and_query).ok_or(ApiError::Upstream(name))?;
+    let req = auth.apply(http.request(method, url));
     let req = match payload {
         Payload::Empty => req,
         Payload::Json(b) => req.json(&b),
@@ -180,6 +178,55 @@ pub async fn call_extra(
         Err(_) => Value::Null,
     };
     Ok(Reply { status, body })
+}
+
+/// One upstream request to a service destination through the tenant-services destination guard
+/// (`crate::netguard` service mode): URL policy, one DNS resolution whose every answer is checked,
+/// the connection pinned to a checked address (no re-resolution at connect), no proxy, no redirects.
+/// A policy refusal is 422 `destination_not_allowed`; a redirect answered by the destination is
+/// refused instead of followed; an unresolvable host stays 503 `upstream_unavailable`.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_pinned(
+    name: &'static str,
+    base: &str,
+    auth: Auth<'_>,
+    method: Method,
+    path_and_query: &str,
+    payload: Payload,
+    extra: Extra,
+    allow_loopback: bool,
+) -> ApiResult<Reply> {
+    let timeout = extra.timeout.unwrap_or(std::time::Duration::from_secs(8));
+    let client = match crate::netguard::service_client(base, allow_loopback, Some(timeout)).await {
+        Ok(c) => c,
+        Err(denied) if denied.reason_code == "unresolved_host" => {
+            return Err(ApiError::Upstream(name));
+        }
+        Err(denied) => {
+            return Err(ApiError::Unprocessable(
+                "destination_not_allowed",
+                denied.detail(),
+            ));
+        }
+    };
+    let reply = call_extra(
+        &client,
+        name,
+        Some(base),
+        auth,
+        method,
+        path_and_query,
+        payload,
+        extra,
+    )
+    .await?;
+    if reply.status.is_redirection() {
+        return Err(ApiError::Unprocessable(
+            "destination_not_allowed",
+            "the destination answered a redirect, which is not followed".to_string(),
+        ));
+    }
+    Ok(reply)
 }
 
 /// An upstream 4xx's own message, else a generic one naming `name`.

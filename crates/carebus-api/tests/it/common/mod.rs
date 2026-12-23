@@ -454,6 +454,7 @@ pub fn test_config(database_url: String, test: &str) -> Config {
         // legacy `secret_enc` form is still read, and tests that exercise it write that form directly.
         provider_keyring: Some(test_keyring()),
         source_fetch_allow_loopback: false,
+        service_allow_loopback: false,
         demo_backends_url: None,
         demo_backends_token: None,
         conveyor: None,

@@ -287,14 +287,40 @@ describe('service drafts, validation and request bodies', () => {
 		const view = viewOf('strata_rag');
 		const draft = serviceDraftFor(def, view);
 		expect(validateServiceDraft(def, draft, view).destination_url).toBeTruthy();
-		expect(toServiceWrite(def, draft)).not.toHaveProperty('destination_url');
+		expect(toServiceWrite(def, draft).destination_url).toBe('');
 		const tokenOnly = { ...draft, token: 'tok' };
 		expect(validateServiceDraft(def, tokenOnly, view)).toEqual({});
-		expect(toServiceWrite(def, tokenOnly)).toMatchObject({ token: 'tok', api_format: 'native' });
-		expect(toServiceWrite(def, tokenOnly)).not.toHaveProperty('destination_url');
+		expect(toServiceWrite(def, tokenOnly)).toMatchObject({
+			token: 'tok',
+			api_format: 'native',
+			destination_url: '',
+		});
 		const urlOnly = { ...draft, destination_url: 'https://model.internal/v1' };
 		expect(validateServiceDraft(def, urlOnly, view)).toEqual({});
 		expect(toServiceWrite(def, urlOnly)).toMatchObject({ destination_url: 'https://model.internal/v1' });
+	});
+
+	it('clearing a strata URL sends the clearing signal and keeps the stored token', () => {
+		const def = SERVICE_DEFINITIONS.strata_ingest;
+		const view = viewOf('strata_ingest');
+		const draft = { ...serviceDraftFor(def, view), destination_url: '' };
+		expect(validateServiceDraft(def, draft, view)).toEqual({});
+		const write = toServiceWrite(def, draft);
+		expect(write.destination_url).toBe('');
+		expect(write).not.toHaveProperty('token');
+	});
+
+	it('decision_model systemone_jev allows a blank model and omits it so jev-latest applies', () => {
+		const def = SERVICE_DEFINITIONS.decision_model;
+		const view = viewOf('decision_model');
+		const draft = {
+			...serviceDraftFor(def, view),
+			api_format: 'systemone_jev',
+			model: '',
+		};
+		expect(validateServiceDraft(def, draft, view)).toEqual({});
+		const write = toServiceWrite(def, draft);
+		expect(write).not.toHaveProperty('model');
 	});
 
 	it('Test body uses draft overrides and omits a blank/cleared token', () => {

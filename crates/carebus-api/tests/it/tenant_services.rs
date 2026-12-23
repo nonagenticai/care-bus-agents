@@ -5,7 +5,8 @@
 //!   legacy secret_enc reader;
 //! - the services API is TenantAdmin-only, write-only for tokens and guards destinations;
 //! - strata remains a standard dependency with an optional tenant row override;
-//! - slot sync carries api_key only on a new token (omitting it keeps the stored secret).
+//! - slot sync carries each synced slot's stored token as api_key and skips non-public or
+//!   strata-inadmissible rows without poisoning the owner's full-set PUT.
 
 use std::sync::{Arc, Mutex};
 
@@ -659,7 +660,7 @@ async fn strata_probe_uses_the_invocation_target_and_auth_resolution() {
 }
 
 #[tokio::test]
-async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
+async fn local_slot_sync_carries_the_stored_api_key_on_every_put() {
     let puts: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
     let p = puts.clone();
     let app = Router::new().route(
@@ -679,6 +680,7 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
     );
     let rag = crate::common::fakes::serve(app).await;
     let e = crate::common::env_with("ts-slot-sync", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag);
         c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
     })
@@ -714,7 +716,7 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
         assert_eq!(embed["api_key"], "emb-secret");
     }
 
-    // Update without a token: the same slot must be resent WITHOUT api_key.
+    // Update without a token: the preserved stored token is still attached as api_key.
     let (s, v) = services_put(
         &e,
         "embedding",
@@ -735,10 +737,10 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
         let body = &got[1].1;
         let embed = &body["embed"];
         assert_eq!(embed["model"], "embed-2");
-        assert!(embed.get("api_key").is_none(), "{embed}");
+        assert_eq!(embed["api_key"], "emb-secret");
     }
 
-    // A chat-tier save carries the full set: chat with its new key, embed without its key.
+    // A chat-tier save carries the full set: both slots carry their stored api_key.
     let (s, v) = services_put(
         &e,
         "llm_medium",
@@ -760,10 +762,10 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
         assert_eq!(body["chat"]["model"], "chat-1");
         assert_eq!(body["chat"]["api_key"], "chat-secret");
         assert_eq!(body["embed"]["model"], "embed-2");
-        assert!(body["embed"].get("api_key").is_none(), "{body}");
+        assert_eq!(body["embed"]["api_key"], "emb-secret", "{body}");
     }
 
-    // DELETE removes the slot from the full set.
+    // DELETE removes the slot from the full set; the sibling keeps its stored api_key.
     let (s, v) = send(
         &e.app,
         http_json(
@@ -780,7 +782,7 @@ async fn local_slot_sync_omits_api_key_when_the_token_is_unchanged() {
         let got = puts.lock().unwrap();
         assert_eq!(got.len(), 4, "{got:?}");
         assert!(got[3].1.get("embed").is_none(), "{:?}", got[3].1);
-        assert!(got[3].1["chat"].get("api_key").is_none());
+        assert_eq!(got[3].1["chat"]["api_key"], "chat-secret");
     }
 }
 
@@ -812,6 +814,7 @@ async fn providers_stub() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
 async fn local_slot_sync_skips_platform_internal_destinations() {
     let (rag, puts) = providers_stub().await;
     let e = crate::common::env_with("ts-slot-skip", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag);
         c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
     })
@@ -869,6 +872,7 @@ async fn local_slot_sync_skips_platform_internal_destinations() {
 async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
     let (rag, puts) = providers_stub().await;
     let e = crate::common::env_with("ts-slot-chat-dialect", |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(rag);
         c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
     })
@@ -901,6 +905,519 @@ async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
             "{api_format}: {body}"
         );
     }
+}
+
+/// G3 + G2: every synced slot carries its stored api_key (first sync with a sibling row and a
+/// changed base_url without re-sending the token), and a non-public destination is skipped while
+/// public siblings still sync.
+#[tokio::test]
+async fn local_slot_sync_skips_resolved_nonpublic_and_keeps_key() {
+    let (rag, puts) = providers_stub().await;
+    let e = crate::common::env_with("ts-slot-key-skip", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    // First sync with a sibling row: saving the chat tier sends the full set including the
+    // embedding row's stored token as api_key.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-1",
+            "token": "emb-key",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-1",
+            "token": "chat-key"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        let body = &got.last().expect("the chat sync put").1;
+        assert_eq!(body["embed"]["api_key"], "emb-key", "{body}");
+        assert_eq!(body["chat"]["api_key"], "chat-key", "{body}");
+    }
+
+    // Changed base_url without a new token keeps the stored local token and attaches it as api_key.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.35/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-2",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        let body = &got.last().expect("the changed-base-url sync put").1;
+        assert_eq!(body["embed"]["base_url"], "https://93.184.216.35/v1");
+        assert_eq!(body["embed"]["api_key"], "emb-key", "{body}");
+    }
+
+    // A non-public destination is omitted from the full set while the public chat sibling syncs.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://10.0.0.5/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-3",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        let body = &got.last().expect("the skipped-destination sync put").1;
+        assert!(body.get("embed").is_none(), "{body}");
+        assert_eq!(body["chat"]["api_key"], "chat-key", "{body}");
+    }
+}
+
+/// G4: strata rejects embedding dims != 1024 and a model containing '@' by refusing the whole
+/// full-set PUT; those rows are skipped with a logged reason while valid siblings still sync.
+#[tokio::test]
+async fn local_slot_sync_strata_admission_does_not_poison() {
+    let (rag, puts) = providers_stub().await;
+    let e = crate::common::env_with("ts-slot-admission", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    // dims 768 is accepted by the contract settings schema (minimum 1) but strata rejects it.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-bad",
+            "token": "emb-key",
+            "settings": {"dimensions": 768}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "dimensions 768 must stay saveable: {v}");
+    assert!(
+        puts.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .1
+            .get("embed")
+            .is_none(),
+        "an embedding with dims 768 must not be sent to strata"
+    );
+
+    // A valid sibling still syncs (and its api_key is carried).
+    let (s, v) = services_put(
+        &e,
+        "reranker",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "cohere_rerank",
+            "model": "rerank-1",
+            "token": "rerank-key"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let puts_guard = puts.lock().unwrap();
+        let body = &puts_guard.last().unwrap().1;
+        assert!(body.get("embed").is_none(), "{body}");
+        assert_eq!(body["rerank"]["api_key"], "rerank-key", "{body}");
+    }
+
+    // A model containing '@' is skipped too; valid siblings keep syncing.
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "acme@v1",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-1",
+            "token": "chat-key"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let puts_guard = puts.lock().unwrap();
+        let body = &puts_guard.last().unwrap().1;
+        assert!(body.get("embed").is_none(), "{body}");
+        assert_eq!(body["chat"]["api_key"], "chat-key", "{body}");
+        assert_eq!(body["rerank"]["api_key"], "rerank-key", "{body}");
+    }
+}
+
+/// G5: a token-only strata PUT clears a previously stored destination_url; resolution then uses
+/// the deployment URL with the tenant token.
+#[tokio::test]
+async fn token_only_strata_put_clears_url() {
+    async fn stub() -> (String, Arc<Mutex<Vec<String>>>) {
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        let app = Router::new().fallback(move |h: HeaderMap| {
+            let log = log.clone();
+            async move {
+                let auth = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                log.lock().unwrap().push(auth);
+                (
+                    StatusCode::OK,
+                    Json(json!({"id": crate::common::fakes::NEW_STORE})),
+                )
+            }
+        });
+        (crate::common::fakes::serve(app).await, seen)
+    }
+    let (deployment_url, deployment_seen) = stub().await;
+    let (override_url, override_seen) = stub().await;
+    let e = crate::common::env_with("ts-strata-clear", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(deployment_url.clone());
+        c.strata_rag_token = Some("deployment-token".into());
+    })
+    .await;
+
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"destination_url": override_url.clone(), "token": "tenant-token-1"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"].as_str(), Some(override_url.as_str()));
+
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"token": "tenant-token-2"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"], Value::Null);
+    assert_eq!(v["token_present"], true);
+
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let (base, _) = carebus_api::services::strata_target(
+        &e.state,
+        tenant,
+        carebus_api::strata_tokens::StrataApp::Rag,
+    )
+    .await
+    .unwrap()
+    .expect("a stratum target");
+    assert_eq!(base, deployment_url);
+
+    let (s, b) = send(
+        &e.app,
+        http_json(
+            "POST",
+            "/api/knowledge/stores",
+            Some(&admin()),
+            json!({"kind": "leaf", "name": "warranty"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{b}");
+    assert_eq!(
+        *deployment_seen.lock().unwrap(),
+        vec!["Bearer tenant-token-2".to_string()]
+    );
+    assert!(
+        override_seen.lock().unwrap().is_empty(),
+        "the cleared tenant URL must not be called"
+    );
+}
+
+/// G6: a query-bearing public https destination is allowed and preserved.
+#[tokio::test]
+async fn query_bearing_destination_is_allowed() {
+    let e = crate::common::env("ts-query-url").await;
+    let dest = "https://93.184.216.34/v1?api-version=2024-01-01";
+    let (s, v) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({
+            "destination_url": dest,
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "m",
+            "token": "t"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"].as_str(), Some(dest));
+    let (s, got) = services_get(&e, "llm_small").await;
+    assert_eq!(s, StatusCode::OK, "{got}");
+    assert_eq!(got["destination_url"].as_str(), Some(dest));
+}
+
+/// Path and query seen by the stub for a query-bearing destination probe.
+type SeenPaths = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+/// A query-bearing destination probes URL-aware: the request path is `/v1/models` and the
+/// destination query stays a query (the path is not appended into the query string).
+#[tokio::test]
+async fn query_bearing_destination_probe_keeps_path_and_query_apart() {
+    let seen: SeenPaths = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().route(
+        "/v1/models",
+        axum::routing::get(move |uri: axum::http::Uri| {
+            let log = log.clone();
+            async move {
+                log.lock()
+                    .unwrap()
+                    .push((uri.path().to_string(), uri.query().map(str::to_string)));
+                Json(json!({"data": []}))
+            }
+        }),
+    );
+    let stub = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-query-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let dest = format!("{stub}/v1?api-version=2024-01-01");
+    let (s, v) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({
+            "destination_url": dest.clone(),
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "m",
+            "token": "t"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["destination_url"].as_str(), Some(dest.as_str()));
+
+    let (s, b) = services_test(&e, "llm_small", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["http_status"], 200);
+    let got = seen.lock().unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, "/v1/models");
+    assert_eq!(got[0].1.as_deref(), Some("api-version=2024-01-01"));
+}
+
+/// G7: over-long provider/model/api_format return 422 invalid_field naming each field, not 500.
+#[tokio::test]
+async fn overlong_write_fields_are_422_invalid_field() {
+    let e = crate::common::env("ts-overlong").await;
+    let (s, b) = services_put(
+        &e,
+        "llm_small",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "p".repeat(121),
+            "api_format": "f".repeat(65),
+            "model": "m".repeat(201),
+            "token": "t"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["error"]["code"], "invalid_field", "{b}");
+    let mut fields: Vec<&str> = b["error"]["fields"]
+        .as_array()
+        .expect("field issues")
+        .iter()
+        .map(|f| f["field"].as_str().unwrap())
+        .collect();
+    fields.sort();
+    assert_eq!(fields, ["api_format", "model", "provider"], "{b}");
+    assert!(
+        b["error"]["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["code"] == "invalid_field"),
+        "{b}"
+    );
+}
+
+/// G9: a jeveration row saved without api_format still probes the catalogue /health path.
+#[tokio::test]
+async fn jeveration_probe_without_stored_format() {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().route(
+        "/health",
+        axum::routing::get(move |h: HeaderMap| {
+            let log = log.clone();
+            async move {
+                let auth = h
+                    .get("authorization")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                log.lock().unwrap().push(auth);
+                StatusCode::OK
+            }
+        }),
+    );
+    let stub = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-jeveration-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let (s, v) = services_put(
+        &e,
+        "jeveration",
+        &admin(),
+        json!({"destination_url": stub, "token": "jev-token"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["api_format"], Value::Null);
+    assert_eq!(v["token_present"], true);
+    let (s, b) = services_test(&e, "jeveration", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    assert_eq!(b["http_status"], 200);
+    assert_eq!(b["source"], "tenant");
+    assert_eq!(*seen.lock().unwrap(), vec!["Bearer jev-token".to_string()]);
+}
+
+/// G1: a strata override answering 302 to another host is not followed and fails closed as
+/// destination_not_allowed (both strata_rag and strata_ingest paths).
+#[tokio::test]
+async fn strata_override_refuses_redirect_and_pins_dns() {
+    let target_hits: Arc<Mutex<usize>> = Arc::default();
+    let th = target_hits.clone();
+    let target_app = Router::new().fallback(move || {
+        let th = th.clone();
+        async move {
+            *th.lock().unwrap() += 1;
+            (StatusCode::OK, Json(json!({})))
+        }
+    });
+    let target_url = crate::common::fakes::serve(target_app).await;
+    let location =
+        axum::http::header::HeaderValue::from_str(&format!("{target_url}/api/stores")).unwrap();
+
+    let redirect_hits: Arc<Mutex<usize>> = Arc::default();
+    let rh = redirect_hits.clone();
+    let loc = location.clone();
+    let redirect_app = Router::new().fallback(move || {
+        let rh = rh.clone();
+        let loc = loc.clone();
+        async move {
+            *rh.lock().unwrap() += 1;
+            (StatusCode::FOUND, [(axum::http::header::LOCATION, loc)]).into_response()
+        }
+    });
+    let redirect_url = crate::common::fakes::serve(redirect_app).await;
+    let e = crate::common::env_with("ts-strata-redirect", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+
+    let (s, v) = services_put(
+        &e,
+        "strata_rag",
+        &admin(),
+        json!({"destination_url": redirect_url.clone(), "token": "rag-tenant-token"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, b) = send(
+        &e.app,
+        http_json(
+            "POST",
+            "/api/knowledge/stores",
+            Some(&admin()),
+            json!({"kind": "leaf", "name": "warranty"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["error"]["code"], "destination_not_allowed", "{b}");
+    assert_eq!(*redirect_hits.lock().unwrap(), 1);
+    assert_eq!(
+        *target_hits.lock().unwrap(),
+        0,
+        "the redirect target must not be followed"
+    );
+
+    let (s, v) = services_put(
+        &e,
+        "strata_ingest",
+        &admin(),
+        json!({"destination_url": redirect_url.clone(), "token": "ingest-tenant-token"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, b) = send(&e.app, get("/api/ingest/jobs", Some(&admin()))).await;
+    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    assert_eq!(b["error"]["code"], "destination_not_allowed", "{b}");
+    assert_eq!(*redirect_hits.lock().unwrap(), 2);
+    assert_eq!(
+        *target_hits.lock().unwrap(),
+        0,
+        "the redirect target must not be followed"
+    );
 }
 
 #[tokio::test]

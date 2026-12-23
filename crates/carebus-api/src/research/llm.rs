@@ -30,7 +30,9 @@ pub struct LlmEndpoint {
     pub token: Option<String>,
     pub client: reqwest::Client,
     /// The service row's `secret_id` (stable per registration; used in the metering provider label).
-    pub provider: Option<Uuid>,
+    /// BYO: every research model call resolves a tenant `llm_medium`/`llm_large` row, so there is
+    /// always a tenant provider id and no platform fallback.
+    pub provider: Uuid,
 }
 
 pub struct ChatRequest {
@@ -201,7 +203,7 @@ pub async fn resolve_endpoint(
         model,
         token: registration.token,
         client,
-        provider: Some(registration.secret_id),
+        provider: registration.secret_id,
     })
 }
 
@@ -248,7 +250,7 @@ mod tests {
         assert_eq!(LlmError::Permanent("x".into()).retry_after(), None);
     }
 
-    fn ep(base_url: &str, provider: Option<Uuid>) -> LlmEndpoint {
+    fn ep(base_url: &str, provider: Uuid) -> LlmEndpoint {
         LlmEndpoint {
             base_url: base_url.into(),
             api_format: "openai_chat".into(),
@@ -261,7 +263,7 @@ mod tests {
 
     #[test]
     fn chat_requests_carry_only_the_bearer() {
-        let mut e = ep("https://api.example.com", Some(Uuid::new_v4()));
+        let mut e = ep("https://api.example.com", Uuid::new_v4());
         e.token = Some("tok".into());
         let req = ChatRequest {
             messages: vec![json!({"role": "user", "content": "q"})],

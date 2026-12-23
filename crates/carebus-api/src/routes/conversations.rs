@@ -578,7 +578,8 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
     let spaces = scope_spaces(cv).await?;
     // The turn's spaces are moved into the agent; the A2UI composer needs the same set after it.
     let ui_spaces = spaces.clone();
-    // The tenant's `qualify` binding, else the platform default (chat_q::qualifier_for).
+    // The tenant's `llm_small` service row (chat_q::qualifier_for); a missing row is typed
+    // unconfigured and there is no platform model fallback.
     let qualifier = crate::chat_q::qualifier_for(&cv.st, cv.tenant).await?;
     // The language every fixed reply of this turn composes in (tenant default, job override wins), and the
     // job's own preamble for the qualifier prompt.
@@ -601,9 +602,9 @@ async fn handle(cv: &Conv, id: &str, text: &str) -> ApiResult<Json<Value>> {
         agent = agent.with_job_preamble(preamble);
     }
     agent.start = start;
-    // Model usage of this turn into the usage ledger (always) and the billing outbox (only with METERING_EMIT_ENABLED).
-    // The platform qualifier's calls carry this tenant (X-Effective-Tenant-Id) so its cost is billed to it; a
-    // tenant's own `qualify` provider never gets the header (RigQualifier::with_client).
+    // Model usage of this turn into the usage ledger (always) and the billing outbox (only with
+    // METERING_EMIT_ENABLED). Every model call is the tenant's own BYO service row (`llm_small`,
+    // `decision_model`); no platform model fallback is used or billed.
     let (turn, usage) = carebus::interaction::with_effective_tenant(
         cv.tenant,
         carebus::interaction::metered(agent.handle(&mut draft, text)),

@@ -158,6 +158,7 @@ async fn fake() -> (String, Shared) {
 async fn env_minting(test: &str) -> (crate::common::TestEnv, Shared) {
     let (base, m) = fake().await;
     let e = crate::common::env_with(test, |c| {
+        c.source_fetch_allow_loopback = true;
         c.strata_rag_url = Some(format!("{base}/rag"));
         c.strata_ingest_url = Some(format!("{base}/ingest"));
         // set, and never sent: minting replaces the static tokens for every tenant
