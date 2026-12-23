@@ -14,7 +14,7 @@ Feature: A direct answer fills the field the agent asked for
     When the interaction reads the extraction
     Then the language slot is "nl"
     And the wrapper keys are not slots
-    # Verify: cargo test -p carebus a_wrapped_extraction_is_unwrapped
+    # Verify: crates/carebus/src/interaction.rs (test a_wrapped_extraction_is_unwrapped)
 
   @verify=carebus-qualifier-echoed-answer
   Scenario: the answer to the question fills the field
@@ -24,4 +24,4 @@ Feature: A direct answer fills the field the agent asked for
     And an extracted value is never overwritten
     And a question back does not fill the field
     And with no question outstanding nothing is invented
-    # Verify: cargo test -p carebus the_answer_to_the_asked_question_fills_the_field
+    # Verify: crates/carebus/src/interaction.rs (test the_answer_to_the_asked_question_fills_the_field)

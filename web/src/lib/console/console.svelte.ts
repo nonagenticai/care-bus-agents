@@ -1,5 +1,6 @@
 import { SvelteSet } from 'svelte/reactivity';
 import type { BusAck, BusEvent, CaseDetail, ChatEvent, Conversation } from '$lib/api/types';
+import { visibleChat } from '$lib/chat/preview';
 
 export type Lane = 'customer' | 'worker' | 'tool' | 'dead';
 export const laneOf = (stream: string): Lane =>
@@ -18,7 +19,7 @@ export const direction = (topic: string): 'down' | 'up' =>
 export const MAX_PER_LANE = 300;
 
 export const busKey = (e: BusEvent) => `${e.stream}|${e.entry_id}`;
-const chatKey = (e: ChatEvent) => `${e.conversation_id}|${e.role}|${e.at_ms}`;
+const chatKey = (e: ChatEvent) => `${e.conversation_id}|${e.role}|${e.at_ms}|${e.case_id ?? ''}|${e.text}`;
 const byEntry = (a: BusEvent, b: BusEvent) => {
 	const [am, as] = a.entry_id.split('-').map(Number),
 		[bm, bs] = b.entry_id.split('-').map(Number);
@@ -45,6 +46,8 @@ export class ConsoleStore {
 	readonly acked = new SvelteSet<string>();
 	private seen = new Set<string>();
 	private seenChat = new Set<string>();
+	/** Every event as received; `chat` is the coalesced view with streamed previews superseded by the final reply. */
+	private rawChat: ChatEvent[] = [];
 	private pendingAfter: number | null = null;
 
 	/** Every bus entry of this conversation across lanes, oldest first (entry ids are millisecond-based). */
@@ -102,7 +105,8 @@ export class ConsoleStore {
 		const k = chatKey(e);
 		if (this.seenChat.has(k)) return;
 		this.seenChat.add(k);
-		this.chat = [...this.chat, e];
+		this.rawChat = [...this.rawChat, e];
+		this.chat = visibleChat(this.rawChat);
 	}
 	/**
 	 * Merges the server's log into what SSE already delivered; nothing appears twice. The trace's `acked` is
@@ -110,9 +114,9 @@ export class ConsoleStore {
 	 */
 	rebuild(conv: Conversation, cases: CaseDetail[]) {
 		this.caseIds = [...new Set([...this.caseIds, ...conv.case_ids])];
-		const merged = [...conv.messages, ...this.chat];
+		const merged = [...conv.messages, ...this.rawChat];
 		this.seenChat.clear();
-		this.chat = merged
+		this.rawChat = merged
 			.filter((m) => {
 				const k = chatKey(m);
 				if (this.seenChat.has(k)) return false;
@@ -120,6 +124,7 @@ export class ConsoleStore {
 				return true;
 			})
 			.sort((a, b) => a.at_ms - b.at_ms);
+		this.chat = visibleChat(this.rawChat);
 		for (const c of cases) for (const e of c.trace) this.addBus(e);
 	}
 	/**
@@ -161,6 +166,7 @@ export class ConsoleStore {
 		this.acked.clear();
 		this.seen.clear();
 		this.seenChat.clear();
+		this.rawChat = [];
 		this.pendingAfter = null;
 	}
 }

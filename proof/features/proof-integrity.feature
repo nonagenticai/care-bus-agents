@@ -28,9 +28,9 @@ Feature: The proof cannot silently weaken
 
   @verify=proof-integrity::feature-contract
   Scenario: every proof scenario carries a verify tag and a live Verify line
-    Given both feature files under proof/features
+    Given every feature file under proof/features
     When the repo contract test runs
-    Then every scenario has an @verify tag and a # Verify: path that exists
+    Then every scenario has a unique @verify tag and a # Verify: path that exists
     # Verify: crates/carebus/tests/proof_contract.rs
 
   @verify=proof-integrity::runner-default

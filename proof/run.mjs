@@ -412,6 +412,15 @@ function leanChars(text) {
   return `[${parts.join(',')}]`;
 }
 
+/** A Lean `Option Nat` literal for a JSON source number: finite positive integers only, matching
+ * the Rust `as_u64` + `> 0` gate. Zero, negatives, fractions, NaN/Infinity and non-numbers are
+ * unnumbered (`none`) so the generated theorem cannot disagree with the model. */
+function leanOptNat(n) {
+  return typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n) && n > 0
+    ? `some ${n}`
+    : 'none';
+}
+
 /**
  * The model source plus one named theorem per vector, then `#print axioms` for every theorem the
  * audit expects. The Rust test reads the same JSON, so a change on either side fails one of them.
@@ -442,7 +451,7 @@ function assembleLean(model, vectors) {
   }
   for (const [i, v] of (vectors.faq ?? []).entries()) {
     const name = `faq_vec_${i}`;
-    const numbers = (v.sources ?? []).map((s) => (typeof s.number === 'number' ? `some ${s.number}` : 'none'));
+    const numbers = (v.sources ?? []).map((s) => leanOptNat(s.number));
     const citations = (v.citations ?? []).map((_, j) => String(j + 1));
     // `some x` must be parenthesised: Lean application is left-associative, so
     // `composeFaq [] [] some xs` would apply the result of `composeFaq [] []` to `some`.
@@ -650,4 +659,4 @@ if (invokedDirectly) {
   });
 }
 
-export { assembleLean, axiomReport, leanChars };
+export { assembleLean, axiomReport, leanChars, leanOptNat };

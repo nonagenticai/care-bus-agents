@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -67,4 +67,43 @@ describe('the proof runner refuses a weakened corpus', () => {
 			expect(run.elapsedMs).toBeLessThan(15_000);
 		});
 	}
+
+	it('emits only finite positive integer source numbers as Lean `some n`', () => {
+		const runner = pathToFileURL(join(REPO, 'proof', 'run.mjs')).href;
+		const script = `
+			import { assembleLean } from ${JSON.stringify(runner)};
+			const { source } = assembleLean('-- model', {
+				faq: [{
+					answer: 'Answer [1].',
+					citations: ['a'],
+					sources: [
+						{ number: 2 },
+						{ number: 0 },
+						{ number: -1 },
+						{ number: 1.5 },
+						{ number: NaN },
+						{ number: Infinity },
+						{ number: null },
+						{ number: '3' },
+					],
+					kind: 'answer',
+					expected: 'Answer.',
+				}],
+			});
+			console.log(source.split('\\n').find((l) => l.startsWith('theorem faq_vec_0')));
+		`;
+		const run = spawnSync('node', ['--input-type=module', '-e', script], {
+			encoding: 'utf8',
+			timeout: 30_000,
+			env: {
+				...process.env,
+				BDD_URL: 'http://127.0.0.1:9',
+				LEAN_URL: 'http://127.0.0.1:9',
+				KEYCLOAK_TOKEN_URL: 'http://127.0.0.1:9',
+				LICENSES_URL: 'http://127.0.0.1:9',
+			},
+		});
+		expect(run.status, run.stderr).toBe(0);
+		expect(run.stdout).toContain('CareBus.composeFaq [some 2, none, none, none, none, none, none, none] [1]');
+	});
 });

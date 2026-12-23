@@ -274,7 +274,7 @@ const ONTOLOGY_RELATION_ITEM = k<T.OntologyRelationItem>()({
 const CARDINALITIES: readonly T.Cardinality[] = ['1:1', '1:n', 'n:1', 'n:m'];
 const ORIGINS: readonly T.Origin[] = ['base', 'tenant'];
 
-const ROLES = ['customer', 'agent', 'system'];
+const ROLES = ['customer', 'agent', 'agent_delta', 'human', 'system'];
 const VERSION_STATUSES = ['DRAFT', 'CANARY', 'PUBLISHED', 'ARCHIVED', 'DISCARDED'];
 
 type Spec = {

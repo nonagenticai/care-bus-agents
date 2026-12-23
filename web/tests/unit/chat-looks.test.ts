@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import LookSwitcher from '../../src/lib/chat/LookSwitcher.svelte';
+import ChatShell from '../../src/lib/chat/shells/ChatShell.svelte';
 import {
 	DEFAULT_LOOK,
 	LOOK_KEY,
@@ -85,5 +86,69 @@ describe('chat helpers', () => {
 			['customer', 'sent', 3],
 			['customer', 'queued', null],
 		]);
+	});
+	it('chatLines: streamed preview chunks coalesce into one preview, then give way to the final reply', () => {
+		const m = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
+			conversation_id: 'c',
+			role,
+			text,
+			at_ms,
+			...(case_id ? { case_id } : {}),
+		});
+		const ack = m('agent', 'Checking this for you now.', 2, 'CASE-1');
+		const deltas = [
+			m('agent_delta', 'Conveyor ', 3, 'CASE-1'),
+			m('agent_delta', 'is a game [1] ', 3, 'CASE-1'),
+			m('agent_delta', 'of life.', 4, 'CASE-1'),
+		];
+		const streaming = chatLines([m('customer', 'What?', 1), ack, ...deltas], []);
+		expect(streaming.map((l) => [l.role, l.text])).toEqual([
+			['customer', 'What?'],
+			['agent', 'Checking this for you now.'],
+			['agent_delta', 'Conveyor is a game [1] of life.'],
+		]);
+		const final = m('agent', 'Conveyor is a game of life (https://example.test).', 5, 'CASE-1');
+		const lines = chatLines([m('customer', 'What?', 1), ack, ...deltas, final], []);
+		expect(lines.map((l) => [l.role, l.text])).toEqual([
+			['customer', 'What?'],
+			['agent', 'Checking this for you now.'],
+			['agent', 'Conveyor is a game of life (https://example.test).'],
+		]);
+	});
+});
+
+describe('chat rendering with streamed previews', () => {
+	it('shows the final composed answer once, not the raw preview chunks', () => {
+		const m = (role: ChatEvent['role'], text: string, at_ms: number, case_id?: string): ChatEvent => ({
+			conversation_id: 'c',
+			role,
+			text,
+			at_ms,
+			...(case_id ? { case_id } : {}),
+		});
+		const raw = [
+			m('customer', 'What is Conveyor?', 1),
+			m('agent', 'Checking this for you now.', 2, 'CASE-1'),
+			m('agent_delta', 'Conveyor is a game [1].', 3, 'CASE-1'),
+			m('agent', 'Conveyor is a game of life (https://example.test).', 4, 'CASE-1'),
+		];
+		const { container } = render(ChatShell, {
+			look: 'teams',
+			lines: chatLines(raw, []),
+			typing: false,
+			agentName: 'Care agent',
+			lang: 'en',
+			customerName: 'You',
+			text: '',
+			locked: false,
+			onsend: () => {},
+		});
+		const texts = [...container.querySelectorAll('.tm-bubble .tm-txt')].map((el) => el.textContent);
+		expect(texts).toEqual([
+			'What is Conveyor?',
+			'Checking this for you now.',
+			'Conveyor is a game of life (https://example.test).',
+		]);
+		expect(container.textContent).not.toContain('game [1]');
 	});
 });

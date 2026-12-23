@@ -269,12 +269,12 @@
 				{/if}
 			</header>
 			<div class="log" aria-live="polite">
-				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}`)}
+				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}|${m.text}`)}
 					{#if m.role === 'system'}
 						<div class="note" dir="auto">{m.text}</div>
 					{:else}
 						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
-							{#if m.role === 'agent'}<span class="bwho">{t('console.chat.agent_name')}</span>{/if}<span
+							{#if m.role !== 'customer'}<span class="bwho">{t('console.chat.agent_name')}</span>{/if}<span
 								class="txt"
 								dir="auto"
 							>

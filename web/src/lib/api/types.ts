@@ -89,7 +89,7 @@ export interface ConversationStart {
 // that published a case carries it.
 export interface ChatEvent {
 	conversation_id: string;
-	role: 'customer' | 'agent' | 'system';
+	role: 'customer' | 'agent' | 'agent_delta' | 'human' | 'system';
 	text: string;
 	case_id?: string;
 	at_ms: number;
