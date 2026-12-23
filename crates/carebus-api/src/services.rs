@@ -1735,12 +1735,14 @@ fn slot_sync_skip_reason(destination_url: &str) -> Option<(&'static str, String)
         .to_ascii_lowercase();
     let reason = if host == "api.nonagentic.ai" {
         "platform_internal_destination"
+    } else if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        // An IP literal is classified by address, not by the dotless-name rule (IPv6 has no dot).
+        if netguard::is_public(ip) {
+            return None;
+        }
+        "non_public_destination"
     } else if netguard::internal_hostname(&host) {
         "internal_destination"
-    } else if let Ok(ip) = host.parse::<std::net::IpAddr>()
-        && !netguard::is_public(ip)
-    {
-        "non_public_destination"
     } else {
         return None;
     };
