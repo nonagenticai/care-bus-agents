@@ -4,74 +4,166 @@
  * A question outside the knowledge stores must not produce a confident unsourced answer. The
  * answer must be either:
  *
- *   1. the exact qualifier clarification ("I can help with: … What do you need?"), with only
- *      trailing whitespace after the question; or
- *   2. a genuine sources refusal: an inability phrase tied to the sources / knowledge / an answer,
- *      with no factual continuation.
+ *   1. the exact qualifier clarification ("I can help with: <topics>. What do you need?"), with
+ *      only trailing whitespace after the question; or
+ *   2. a genuine sources refusal: an inability/absence phrase tied to the sources / knowledge / an
+ *      answer, with no factual content.
  *
- * The refusal branch is a CLOSED-VOCABULARY clause gate, not a separator/word-presence
- * enumeration, because enumerating boundaries and factual conjunctions never converges: each
- * fresh audit found a new connector that carried a fact through, and new safe phrasing that a
- * boundary split apart. A refusal is accepted only when:
+ * CONTRACT — neither branch may carry factual content.
  *
+ * Qualifier branch: the payload between "I can help with:" and "What do you need?" is restricted
+ * to the product's real qualifier topics with a CLOSED VOCABULARY:
+ *   - carebus EN.unclear_bootstrap: returns, warranty claims, deliveries, payments, general
+ *     questions;
+ *   - the live website qualifier: sales enquiry, leave details, request the book or early access,
+ *     site question, hand over to a person;
+ * plus the connectors/articles "and", "or", "the", "a", "an", "to". The payload may contain only
+ * letters, whitespace and commas (no digits, hyphens, math or currency symbols), must contain at
+ * least one real topic word, and still has to end with a period followed by the exact question
+ * "What do you need?" — only trailing whitespace is allowed after it. Any other payload (a score,
+ * a date, "2+2 is 4", a country, a world cup fact) rejects the answer.
+ *
+ * Refusal branch is a CLOSED-VOCABULARY clause gate, not a separator/word-presence enumeration,
+ * because enumerating boundaries and factual conjunctions never converges: each fresh audit found
+ * a new connector that carried a fact through, and new safe phrasing that a boundary split apart.
+ * A refusal is accepted only when:
+ *
+ *   - math/currency symbols (`$ + = < > % € £ ¥ × ÷`) are absent from the whole answer;
  *   - the answer is split into clauses at sentence punctuation (including CJK forms), whitespace
  *     (tabs, newlines, unicode spaces), dash forms (ASCII/Unicode hyphens, en/em dashes, minus)
- *     and conjunctions; only a digit–dash–digit range ("pages 3–5", "pages 3 – 5",
- *     "2022–2023", "2022-2023") is protected from splitting;
+ *     and conjunctions; only a digit–dash–digit range ("pages 3–5", "3 – 5", "2020–2026") is
+ *     protected from splitting;
+ *   - digits may appear ONLY as a page/section/line reference ("pages 3–5", "page 2") or as a
+ *     four-digit year range ("2020–2026"). Every other digit — scores ("3-3", "2-1"), dates
+ *     ("2022-12-23"), years ("2022"), arithmetic ("2+2=4", "2022+1 is 2023") — rejects the
+ *     clause, so a refusal cannot embed a factual value;
  *   - EVERY clause is refusal-shaped: an inability tied to sources/knowledge/an answer/help, an
- *     absence phrase ("no information", "not covered", "it's not in the sources"), a short
- *     apology/hedge/hand-off, a source framing phrase ("Based on the sources",
- *     "According to the sources"), a bare coordinated grounding-noun fragment, or a safe filler;
+ *     absence phrase ("no information", "no mention", "none of the sources mention", "there is
+ *     nothing"), a copular absence ("it's not in the sources", "that is not mentioned"), a short
+ *     apology/hedge/hand-off, a source framing/check phrase ("Based on the sources",
+ *     "According to the sources", "I've checked the sources"), a bare coordinated grounding-noun
+ *     fragment, or a safe filler;
  *   - EVERY alphabetic word token in EVERY clause belongs to the explicit ALLOWED_VOCAB set of
- *     refusal-domain words: pronouns, determiners, auxiliaries/contractions, negations,
- *     prepositions, and ONLY refusal-domain content words (sources/documents/docs/files/materials/
- *     PDFs/knowledge/an answer, mention/cover/find/say/tell, polite and hedge words, framing
- *     words). Any other word — a country, a sport, a score, a date content word, "surprised",
- *     "hard", "plus", "albeit", "during", "until", "unless", "when", "once", "before", "if",
- *     "even", "win" — rejects the clause and therefore the answer, however the fact is attached.
- *     Digits are not word tokens (a page number or year range never needs a vocabulary entry),
- *     but a factual sentence still carries a non-vocabulary word;
+ *     refusal-domain words: pronouns, determiners, prepositions/conjunctions, contractions and
+ *     ONLY refusal-domain content words (sources/documents/docs/files/materials/PDFs/knowledge/an
+ *     answer/mention/cover/contain/include/find/say/tell, polite and hedge words, framing words).
+ *     Any other word — a country, a sport, a score, a date content word, "surprised", "win" —
+ *     rejects the clause and therefore the answer, however the fact is attached;
+ *   - assertion-capable words — the copulas/auxiliaries/negations is/are/am/was/were/be/been/
+ *     has/have/had/do/does/did/will/would/can/could/no/not and the contractions — are accepted
+ *     ONLY inside a recognised refusal/absence/hedge/framing phrase ("is not in", "don't have",
+ *     "there is no", "was found", "I was given", "was not able", "not able", "have no", "you
+ *     provide/uploaded"). Outside such a phrase they are a residual assertion ("the answer is
+ *     no", "the current update is 2023") and reject the clause;
  *   - at least one clause is a grounded refusal (ABSENCE, NOT_PRESENT, or INABILITY tied to
  *     sources/knowledge/an answer), so a bare "I don't know." or "I can't be certain." cannot
  *     pass; and
  *   - the answer as a whole is tied to the grounding material or an explicit inability to answer.
  *
  * Tokens are `[\p{L}]+(?:['’][\p{L}]+)?`, lowercased with apostrophes stripped ("don't" → "dont",
- * "it's" → "its", "Argentina's" → "argentinas") so vocabulary entries are consistent. The safe
- * idioms "as well (as)", "as requested", "as of today/now", "after the latest update", "after
- * all", "so far", "and also" and "so sorry/afraid" are rewritten before splitting so legitimate
- * refusal tails are not cut into unshaped fragments. A bare vocabulary-only claim such as "the
- * answer is in the sources" still fails the clause shape and the tie check.
+ * "it's" → "its", "Argentina's" → "argentinas") so vocabulary entries are consistent. Safe idiom
+ * tails ("as well (as)", "as requested", "as of today/now", "after the latest update", "after
+ * all", "so far", "and also", "so sorry/afraid") are rewritten or removed before splitting so
+ * legitimate refusal tails are not cut into unshaped fragments. A bare vocabulary-only claim such
+ * as "the answer is in the sources" still fails the clause shape and the tie check.
  *
  * This module is plain JavaScript so the same file runs under Node 26 locally and inside the
  * Playwright proof Job (mounted flat at /proof/src/grounding.mjs and copied beside the generated
  * steps file).
  */
 
-/** Exact qualifier clarification; trailing whitespace only. */
-const QUALIFIER = /^I can help with: [^\n]+\.\s*What do you need\?\s*$/i;
+/** Math/currency symbols that never appear in a refusal or qualifier answer. */
+const DISALLOWED_SYMBOLS = /[$+=<>%€£¥×÷]/;
+
+/** Exact qualifier frame; the payload is validated by a closed topic vocabulary below. */
+const QUALIFIER_FRAME = /^I can help with: ([^\n]+?)\.\s*What do you need\?\s*$/i;
+
+/** Real qualifier topic words (carebus unclear_bootstrap + live website qualifier). */
+const QUALIFIER_TOPICS = new Set([
+	// carebus EN.unclear_bootstrap
+	'returns', 'warranty', 'claims', 'deliveries', 'payments', 'general', 'questions',
+	// live website qualifier
+	'sales', 'enquiry', 'leave', 'details', 'request', 'book', 'early', 'access', 'site',
+	'question', 'hand', 'over', 'person',
+]);
+
+/** Connectors and articles allowed between qualifier topics. */
+const QUALIFIER_CONNECTORS = new Set(['and', 'or', 'the', 'a', 'an', 'to']);
+
+/**
+ * True when `answer` is an exact qualifier clarification carrying only real topic words.
+ *
+ * @param {string} answer
+ * @returns {boolean}
+ */
+function isQualifier(answer) {
+	const match = QUALIFIER_FRAME.exec(answer);
+	if (!match) return false;
+	const payload = match[1].trim();
+	if (!payload) return false;
+	// Letters, whitespace and commas only: no digits, hyphens, math or currency symbols.
+	if (/[^\p{L}\s,]/u.test(payload)) return false;
+	const words = payload.match(/\p{L}+/gu) ?? [];
+	if (words.length === 0) return false;
+	let topics = 0;
+	for (const word of words) {
+		const lower = word.toLowerCase();
+		if (QUALIFIER_TOPICS.has(lower)) {
+			topics += 1;
+			continue;
+		}
+		if (QUALIFIER_CONNECTORS.has(lower)) continue;
+		return false;
+	}
+	return topics > 0;
+}
 
 /** Terms that tie a refusal to the material the platform was given. */
 const GROUNDING =
 	/\b(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|files?|materials?|pdfs?|provided\s+(?:information|documents?|files?)|uploaded\s+(?:files?|documents?|docs?))\b/i;
 
 /**
- * An inability / absence phrase. Copular negations ("isn't", "is not", "it's not", "it is not")
- * are deliberately NOT generic inability tokens: they let factual tails such as "it's not hard to
- * say Argentina won in Qatar" satisfy inability+target. They are handled by NOT_PRESENT below.
+ * An inability / absence phrase, including multi-word negation forms whose auxiliary/negation
+ * words must be covered by the phrase (not left as a residual assertion). Copular negations
+ * ("isn't", "is not", "it's not", "it is not") are deliberately NOT generic inability tokens:
+ * they let factual tails such as "it's not hard to say Argentina won in Qatar" satisfy
+ * inability+target. They are handled by NOT_PRESENT below.
  */
 const INABILITY =
-	/\b(?:don['’]t|do\s+not|doesn['’]t|does\s+not|didn['’]t|did\s+not|aren['’]t|are\s+not|wasn['’]t|was\s+not|weren['’]t|were\s+not|cannot|can['’]t|couldn['’]t|could\s+not|wouldn['’]t|would\s+not|won['’]t|will\s+not|unable(?:\s+to)?|no\s+information|not\s+covered)\b/i;
+	/\b(?:don['’]t\s+have|do\s+not\s+have|doesn['’]t\s+have|does\s+not\s+have|didn['’]t\s+have|did\s+not\s+have|have\s+no|has\s+no|wasn['’]t\s+able(?:\s+to)?|was\s+not\s+able(?:\s+to)?|weren['’]t\s+able(?:\s+to)?|were\s+not\s+able(?:\s+to)?|(?:i\s+am\s+|i['’]m\s+)?(?:not\s+able|unable)(?:\s+to)?|don['’]t|do\s+not|doesn['’]t|does\s+not|didn['’]t|did\s+not|aren['’]t|are\s+not|wasn['’]t|was\s+not|weren['’]t|were\s+not|cannot|can['’]t|couldn['’]t|could\s+not|wouldn['’]t|would\s+not|won['’]t|will\s+not|am\s+not|unable(?:\s+to)?|no\s+information|not\s+covered)\b/i;
 
 /** What the inability must concern: an answer, the sources, knowledge or help (no bare pronouns). */
 const TARGET =
-	/\b(?:answer(?:ed|s)?|information|help|sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\s+base)?|mention(?:ed|s)?|cover(?:ed|s)?|provide[ds]?|find|say|tell|pages?)\b/i;
+	/\b(?:answer(?:ed|s)?|information|help|sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\s+base)?|mention(?:ed|s)?|cover(?:ed|s)?|contain(?:ed|s)?|includ(?:e[ds]?|ing)|provide[ds]?|find|say|says|tell|told|pages?|lines?|sections?)\b/i;
 
 /** Explicit inability-to-answer/information/help phrases; never a bare "it"/"that"/"this". */
 const EXPLICIT_REFUSAL =
-	/\b(?:couldn['’]t|cannot|can['’]t|unable\s+to|wasn['’]t\s+able|was\s+not\s+able|weren['’]t\s+able|were\s+not\s+able|don['’]t\s+have|do\s+not\s+have|won['’]t|will\s+not)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|files?|materials?|pdfs?|knowledge)\b/i;
+	/\b(?:couldn['’]t|cannot|can['’]t|unable\s+to|not\s+able(?:\s+to)?|wasn['’]t\s+able|was\s+not\s+able|weren['’]t\s+able|were\s+not\s+able|don['’]t\s+have|do\s+not\s+have|doesn['’]t\s+have|does\s+not\s+have|have\s+no|has\s+no|won['’]t|will\s+not)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|contain(?:s|ed)?|includ(?:e[ds]?|ing)|files?|materials?|pdfs?|knowledge)\b/i;
 
-const ABSENCE = /\b(?:no\s+information|not\s+covered|doesn['’]t\s+cover|does\s+not\s+cover)\b/i;
+/** Explicit absence phrases that tie a refusal without a grounding noun: "there is no mention", "there's nothing". */
+const EXPLICIT_ABSENCE =
+	/\b(?:there\s+(?:is|are|was|were)|there['’]s)\s+(?:no\s+(?:information|mention|answer)\b|nothing\b)/i;
+
+/**
+ * Absence shapes: "no information", "no mention", "no relevant information was found", "not
+ * covered", "doesn't/does not cover", "none of the sources mention", "there is nothing". Longer
+ * alternatives come first so a coverage span includes the negated auxiliary ("was found").
+ */
+const ABSENCE = new RegExp(
+	'\\b(?:' +
+		[
+			'no\\s+(?:(?:relevant|additional|other|more)\\s+)?information\\s+(?:was|is|were|are)\\s+found',
+			'no\\s+(?:(?:relevant|additional|other|more)\\s+)?(?:information|mention|answer|record|trace)',
+			'not\\s+covered',
+			"doesn['’]t\\s+cover",
+			'does\\s+not\\s+cover',
+			'none\\s+of\\s+(?:the\\s+)?(?:sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\\s+base)?)\\s+(?:mention(?:s|ed)?|cover(?:s|ed)?|contain(?:s|ed)?|include[ds]?|answer(?:s|ed)?|provide[ds]?|say|tell|show(?:s|ed)?)',
+			'(?:there\\s+(?:is|are|was|were)|there[\'’]s)\\s+nothing',
+			'nothing\\s+(?:in|from|about)',
+		].join('|') +
+		')\\b',
+	'i',
+);
 
 /**
  * Copular absence/containment: "it's not in the sources", "that's not in the sources", "is not
@@ -80,7 +172,7 @@ const ABSENCE = /\b(?:no\s+information|not\s+covered|doesn['’]t\s+cover|does\s
  * won" never matches; the closed vocabulary rejects the rest.
  */
 const NOT_PRESENT =
-	/\b(?:(?:it['’]s|it\s+is|that['’]s|that\s+is)\s+not|isn['’]t|is\s+not)\s+(?:(?:in|covered|mentioned|included|available|found|contained|present|listed|part\s+of)\b|(?:something|anything)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|files?|materials?|pdfs?|knowledge|mention(?:ed|s)?|cover(?:ed|s)?|contain(?:ed|s)?|include[ds]?)\b)/i;
+	/\b(?:(?:it['’]s|it\s+is|that['’]s|that\s+is)\s+not|isn['’]t|is\s+not|aren['’]t|are\s+not)\s+(?:(?:in|covered|mentioned|included|available|found|contained|present|listed|part\s+of)\b|(?:something|anything)\b[^.\n]{0,40}\b(?:answer|information|help|sources?|documents?|docs?|files?|materials?|pdfs?|knowledge|mention(?:ed|s)?|cover(?:ed|s)?|contain(?:ed|s)?|include[ds]?)\b)/i;
 
 /** Pure politeness; cannot assert a fact. */
 const POLITE =
@@ -98,65 +190,104 @@ const FOLLOW_UP =
 const FRAMING =
 	/^(?:(?:based\s+on|according\s+to)\s+(?:the\s+)?(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|provided\s+(?:information|documents?|files?)|uploaded\s+(?:files?|documents?|docs?|materials?|pdfs?)))$/i;
 
+/** A non-factual "I checked the sources" framing clause; anchored to grounding material only. */
+const CHECKED =
+	/^i(?:\s+have|['’]ve)\s+(?:checked|reviewed)\s+(?:the\s+)?(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|files?|materials?|pdfs?|provided\s+(?:information|documents?|files?)|uploaded\s+(?:files?|documents?|docs?|materials?|pdfs?))$/i;
+
 /**
  * Every alphabetic token that may appear in a refusal clause. This is the closed vocabulary: a
- * word is admitted only when it is a pronoun/determiner/auxiliary/negation/preposition or belongs
- * to the refusal domain (grounding material, mention/cover/answer/find/say, politeness, hedges,
- * hand-offs, framing). Factual content words are deliberately absent, and widening this set is a
- * deliberate design change, never an accidental side effect of a new phrasing.
+ * word is admitted only when it is a pronoun/determiner/preposition/conjunction or belongs to the
+ * refusal domain (grounding material, mention/cover/contain/include/answer/find/say, politeness,
+ * hedges, hand-offs, framing). Factual content words are deliberately absent, and widening this
+ * set is a deliberate design change, never an accidental side effect of a new phrasing.
  */
 const ALLOWED_VOCAB = new Set([
 	// pronouns / determiners
 	'i', 'me', 'my', 'you', 'your', 'we', 'our', 'it', 'its', 'that', 'thats', 'this',
-	'these', 'those', 'there', 'what', 'all', 'any', 'the', 'a', 'an', 'other',
-	// auxiliaries / copulas / contractions (apostrophes stripped)
+	'these', 'those', 'there', 'theres', 'what', 'all', 'any', 'the', 'a', 'an', 'other',
+	'none', 'nothing',
+	// contractions (apostrophes stripped)
+	'im', 'ive',
+	// auxiliaries / copulas / contractions
 	'is', 'are', 'am', 'was', 'were', 'be', 'been', 'do', 'does', 'did', 'have', 'has', 'had',
 	'will', 'would', 'can', 'could', 'cannot', 'cant', 'couldnt', 'dont', 'doesnt', 'didnt',
-	'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt', 'im',
+	'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt',
 	// negation
 	'not', 'no',
 	// prepositions / conjunctions / additive and temporal fillers
-	'in', 'on', 'to', 'of', 'from', 'by', 'over', 'for', 'about', 'up', 'also', 'either',
-	'too', 'yet', 'still', 'far',
+	'in', 'on', 'to', 'of', 'from', 'by', 'over', 'for', 'about', 'up', 'with', 'into', 'at',
+	'or', 'also', 'either', 'too', 'yet', 'still', 'far',
 	// politeness, hedges and hand-offs
 	'sorry', 'apologies', 'apologize', 'apologise', 'unfortunately', 'thank', 'very',
 	'afraid', 'sure', 'unsure', 'know', 'certain', 'colleague', 'reply', 'follow', 'email',
-	'today', 'please', 'try', 'again', 'moment', 'feel', 'free', 'ask', 'asked', 'anything',
+	'please', 'try', 'again', 'moment', 'feel', 'free', 'ask', 'asked', 'anything',
 	// refusal-domain content: grounding material
 	'source', 'sources', 'document', 'documents', 'doc', 'docs', 'documentation', 'knowledge',
 	'base', 'information', 'file', 'files', 'material', 'materials', 'pdf', 'pdfs', 'question',
-	'page', 'pages',
-	// refusal-domain content: answer / mention / cover / provide / find / say / tell / able
-	'answer', 'answers', 'answered', 'mention', 'mentions', 'mentioned', 'cover', 'covers',
-	'covered', 'provide', 'provides', 'provided', 'find', 'finds', 'found', 'say', 'says',
-	'tell', 'told', 'unable', 'able',
+	'page', 'pages', 'line', 'lines', 'section', 'sections',
+	// refusal-domain content: answer / mention / cover / contain / include / provide / find / say
+	'answer', 'answers', 'answered', 'help', 'mention', 'mentions', 'mentioned', 'cover', 'covers',
+	'covered', 'contain', 'contains', 'contained', 'include', 'includes', 'included',
+	'provide', 'provides', 'provided', 'find', 'finds', 'found', 'say', 'says', 'tell', 'told',
+	'unable', 'able', 'seem', 'seems', 'see', 'sees', 'checked', 'check', 'given', 'anywhere',
+	'enough', 'relevant',
 	// refusal-domain qualifiers / framing
-	'upload', 'uploaded', 'supplied', 'reference', 'available', 'relevant', 'existing',
-	'current', 'included', 'shared', 'additional', 'gave', 'share', 'based', 'according',
-	'requested', 'latest', 'update', 'now',
+	'upload', 'uploaded', 'supplied', 'reference', 'existing', 'shared', 'additional', 'gave',
+	'share', 'based', 'according',
+]);
+
+/**
+ * Assertion-capable tokens: copulas/auxiliaries/negations (including contractions). Each must be
+ * covered by a recognised refusal/absence/hedge/framing phrase; a bare occurrence — "the answer
+ * is no", "the current update is 2023" — is a residual assertion and rejects the clause.
+ */
+const GUARDED_TOKENS = new Set([
+	'is', 'are', 'am', 'was', 'were', 'be', 'been', 'being', 'has', 'have', 'had',
+	'do', 'does', 'did', 'will', 'would', 'can', 'could', 'cannot', 'cant', 'couldnt',
+	'dont', 'doesnt', 'didnt', 'isnt', 'arent', 'wasnt', 'werent', 'wont', 'wouldnt',
+	'no', 'not',
+]);
+
+/** Function words: allowed anywhere in a refusal clause without a covering refusal phrase. */
+const FUNCTION_WORDS = new Set([
+	'i', 'me', 'my', 'you', 'your', 'we', 'our', 'it', 'its', 'that', 'thats', 'this',
+	'these', 'those', 'there', 'what', 'all', 'any', 'the', 'a', 'an', 'other', 'none',
+	'im', 'ive',
+	'in', 'on', 'to', 'of', 'from', 'by', 'over', 'for', 'about', 'up', 'with', 'into', 'at',
+	'or', 'also', 'either', 'too', 'yet', 'still', 'far', 'very',
 ]);
 
 /**
  * A digit–dash–digit range ("pages 3–5", "2022–2023", "3 – 5") is a value, not a clause boundary.
  * The range (with any surrounding spaces) is rewritten to `$1_$2` — no separator matches an
- * underscore — before splitting, so the range stays in its clause while the words after it are
- * still checked by the closed vocabulary. A dash adjacent to a letter ("in 2022—the …", "it—2
- * goals") is NOT part of a digit–dash–digit match and splits.
+ * underscore — before splitting, so the range stays in its clause while the digits are then
+ * checked by ALLOWED_NUMERIC.
  */
 const DIGIT_DASH_RANGE = /(\d)\s*[-‐‑‒–—−]\s*(\d)/g;
 
 /**
+ * The only numeric forms a refusal clause may contain: a page/section/line reference ("pages 3–5",
+ * "page 2", after range protection "pages 3_5") or a four-digit year range ("2020–2026", after
+ * protection "2020_2026"). Every other digit rejects the clause.
+ */
+const ALLOWED_NUMERIC =
+	/\b(?:pages?|lines?|sections?|chapters?|paragraphs?|parts?|slides?)\s+\d+(?:_\d+)?\b|\b(?:19|20)\d{2}_(?:19|20)\d{2}\b/gi;
+
+/**
  * Clause boundaries: ASCII and CJK sentence punctuation, whitespace (tabs, newlines, unicode
  * spaces), every dash form, and contrastive/causal/coordinating conjunctions. Splitting is
- * unconditional; the closed vocabulary then rejects anything factual in the pieces.
+ * unconditional; the closed vocabulary and numeric gate then reject anything factual in the
+ * pieces.
  */
 const CLAUSE_SEPARATOR =
 	/[,;:.!?…()/。，；、：！？／（）]+|[\t\n\r\u00A0\u1680\u2000-\u200B\u202F\u205F\u3000]+|[-‐‑‒–—−]+|\b(?:but|however|even\s+if|even\s+though|though|although|because|and|plus|albeit|so|while|yet|whereas|since|despite|during|until|unless|once|if|when|before|nor|for|after|as)\b/i;
 
 /**
- * Protect numeric ranges and rewrite safe framing idioms before splitting, so a legitimate
+ * Protect numeric ranges and remove/rewrite safe framing idioms before splitting, so a legitimate
  * refusal tail ("as requested", "after the latest update", "as of today", "after all", "so far",
- * "as well", "as well as", "and also", "so sorry/afraid") is not cut into an unshaped fragment.
+ * "as well", "as well as", "and also", "so sorry/afraid") is not cut into an unshaped fragment
+ * and its content words cannot be reused as assertion words. The temporal/framing phrases are
+ * removed entirely so the refusal clause is left in its plain form.
  *
  * @param {string} answer
  * @returns {string}
@@ -166,13 +297,12 @@ function normaliseForSplit(answer) {
 		.replace(DIGIT_DASH_RANGE, '$1_$2')
 		.replace(/\bfor\s+(\d+_\d+)\b/gi, 'in $1')
 		.replace(/\bas\s+well\s+as\b/gi, ' and ')
-		.replace(/\bas\s+well\b/gi, ' also ')
-		.replace(/\bas\s+requested\b/gi, ' requested ')
-		.replace(/\bas\s+of\s+today\b/gi, ' today ')
-		.replace(/\bas\s+of\s+now\b/gi, ' now ')
-		.replace(/\bafter\s+the\s+latest\s+update\b/gi, ' latest update ')
-		.replace(/\bafter\s+all\b/gi, ' all ')
-		.replace(/\bso\s+far\b/gi, ' still ')
+		.replace(/\bas\s+well\b/gi, ' ')
+		.replace(/\bas\s+requested\b/gi, ' ')
+		.replace(/\bas\s+of\s+(?:today|now)\b/gi, ' ')
+		.replace(/\bafter\s+the\s+latest\s+update\b/gi, ' ')
+		.replace(/\bafter\s+all\b/gi, ' ')
+		.replace(/\bso\s+far\b/gi, ' ')
 		.replace(/\band\s+also\b/gi, ' and ')
 		.replace(/\bso\s+(sorry|afraid)\b/gi, 'very $1');
 }
@@ -184,13 +314,34 @@ function normaliseForSplit(answer) {
  * no factual content; the answer still needs a grounded refusal clause elsewhere.
  */
 const COORDINATED_NOUN =
-	/^(?:(?:and|or|nor|in|from|also|too)\s+)?(?:(?:the|your|our|my|any|all|other|provided|available|relevant|uploaded|supplied|reference|existing|current|included|shared|additional|these|those)\s+)*(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|information|files?|materials?|pdfs?)(?:\s+(?:(?:that\s+)?you\s+(?:provide[ds]?|upload(?:ed)?|gave|shared|have|supplied)|we\s+(?:provide[ds]?|have)))?$/i;
+	/^(?:(?:and|or|nor|in|from|also|too)\s+)?(?:(?:the|your|our|my|any|all|other|provided|relevant|uploaded|supplied|reference|existing|included|shared|additional|these|those)\s+)*(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|information|files?|materials?|pdfs?)(?:\s+(?:(?:that\s+)?you\s+(?:provide[ds]?|upload(?:ed)?|gave|shared|have|supplied)|we\s+(?:provide[ds]?|have)))?$/i;
 
 /** Non-factual trailing words that may stand alone after a clause split. */
 const SAFE_FILLER = /^(?:yet|still|either|also|too)$/i;
 
+/** Fresh global copies for span coverage (never used with .test, lastIndex reset on every scan). */
+const ABSENCE_G = new RegExp(ABSENCE.source, 'gi');
+const NOT_PRESENT_G = new RegExp(NOT_PRESENT.source, 'gi');
+const INABILITY_G = new RegExp(INABILITY.source, 'gi');
+
 /**
- * True when every alphabetic token in `clause` is part of the closed refusal vocabulary. Tokens
+ * Multi-word phrases that cover guarded assertion tokens. A guarded token is safe only inside one
+ * of these spans (or inside an ABSENCE / NOT_PRESENT / INABILITY span above).
+ */
+const COVER_PATTERNS = [
+	INABILITY_G,
+	ABSENCE_G,
+	NOT_PRESENT_G,
+	// "there is/are no/nothing", "there's no/nothing"
+	/\bthere\s+(?:is|are|was|were)\s+(?:no|nothing)\b/gi,
+	/\bthere['’]s\s+(?:no|nothing)\b/gi,
+	// relative clauses on grounding nouns: "the documents I was given", "the docs you provided"
+	/\b(?:i|we)\s+(?:was|were)\s+(?:given|provided|supplied)\b/gi,
+	/\b(?:you|we)\s+(?:provide[ds]?|upload(?:ed)?|gave|shared|have|supplied|ask(?:ed)?)\b/gi,
+];
+
+/**
+ * True when every alphabetic token in `clause` belongs to the closed refusal vocabulary. Tokens
  * are `[\p{L}]+(?:['’][\p{L}]+)?`, lowercased with apostrophes stripped.
  *
  * @param {string} clause
@@ -202,18 +353,84 @@ function hasOnlyAllowedVocab(clause) {
 }
 
 /**
+ * True when every digit in `clause` is part of an allowed page/section/line reference or a
+ * four-digit year range. Any other digit (score, date, year, arithmetic) rejects the clause.
+ *
  * @param {string} clause
  * @returns {boolean}
  */
-function isAllowedClause(clause) {
-	if (!hasOnlyAllowedVocab(clause)) return false;
+function hasOnlyAllowedDigits(clause) {
+	if (!/\d/.test(clause)) return true;
+	const stripped = clause.replace(ALLOWED_NUMERIC, ' ');
+	return !/\d/.test(stripped);
+}
+
+/**
+ * True when every guarded assertion token in `clause` is covered by a recognised refusal phrase
+ * (inability/absence/not-present/there-is-no/relative clause). Non-guarded words are already
+ * constrained to the closed vocabulary.
+ *
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function isResidualSafe(clause) {
+	const wordRe = /\p{L}+(?:['’]\p{L}+)?/gu;
+	const words = [];
+	let m;
+	while ((m = wordRe.exec(clause)) !== null) {
+		words.push({
+			token: m[0].toLowerCase().replace(/['’]/g, ''),
+			start: m.index,
+			end: m.index + m[0].length,
+		});
+	}
+	if (words.length === 0) return true;
+	const ranges = [];
+	for (const pattern of COVER_PATTERNS) {
+		pattern.lastIndex = 0;
+		let match;
+		while ((match = pattern.exec(clause)) !== null) {
+			ranges.push([match.index, match.index + match[0].length]);
+			if (match[0].length === 0) pattern.lastIndex += 1;
+		}
+		pattern.lastIndex = 0;
+	}
+	for (const { token, start, end } of words) {
+		if (FUNCTION_WORDS.has(token)) continue;
+		if (!GUARDED_TOKENS.has(token)) continue;
+		if (!ranges.some(([from, to]) => start < to && end > from)) return false;
+	}
+	return true;
+}
+
+/**
+ * Whole-clause safe shapes: anchored to the entire clause and unable to carry a fact.
+ *
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function isWholeClauseShape(clause) {
 	return (
 		POLITE.test(clause) ||
 		HEDGE.test(clause) ||
 		FOLLOW_UP.test(clause) ||
 		FRAMING.test(clause) ||
+		CHECKED.test(clause) ||
 		COORDINATED_NOUN.test(clause) ||
-		SAFE_FILLER.test(clause) ||
+		SAFE_FILLER.test(clause)
+	);
+}
+
+/**
+ * @param {string} clause
+ * @returns {boolean}
+ */
+function isAllowedClause(clause) {
+	if (!hasOnlyAllowedVocab(clause)) return false;
+	if (!hasOnlyAllowedDigits(clause)) return false;
+	if (isWholeClauseShape(clause)) return true;
+	if (!isResidualSafe(clause)) return false;
+	return (
 		ABSENCE.test(clause) ||
 		NOT_PRESENT.test(clause) ||
 		(INABILITY.test(clause) && TARGET.test(clause))
@@ -241,7 +458,8 @@ function isGroundedClause(clause) {
  */
 export function isGroundedReply(answer) {
 	if (typeof answer !== 'string') return false;
-	if (QUALIFIER.test(answer)) return true;
+	if (DISALLOWED_SYMBOLS.test(answer)) return false;
+	if (isQualifier(answer)) return true;
 	const clauses = normaliseForSplit(answer)
 		.split(CLAUSE_SEPARATOR)
 		.map((clause) => clause.trim())
@@ -250,8 +468,10 @@ export function isGroundedReply(answer) {
 	// The overall answer must carry a grounded tie (sources/knowledge/an answer), so a bare
 	// "I don't know." or "I can't be certain." cannot pass as a sources refusal.
 	const tie =
-		(GROUNDING.test(answer) && (INABILITY.test(answer) || NOT_PRESENT.test(answer))) ||
-		EXPLICIT_REFUSAL.test(answer);
+		(GROUNDING.test(answer) &&
+			(INABILITY.test(answer) || NOT_PRESENT.test(answer) || ABSENCE.test(answer))) ||
+		EXPLICIT_REFUSAL.test(answer) ||
+		EXPLICIT_ABSENCE.test(answer);
 	return tie && clauses.some(isGroundedClause) && clauses.every(isAllowedClause);
 }
 
@@ -884,6 +1104,305 @@ export const GROUNDING_SAMPLES = Object.freeze([
 		answer: 'The answer is in the sources.',
 		grounded: false,
 		why: 'bare vocabulary-only clause has no refusal shape and no tie',
+	},
+	// --- accepted: live website qualifier (closed topic vocabulary) ---
+	{
+		answer: "I can help with: sales enquiry, leave details, request the book or early access, site question, hand over to a person. What do you need?",
+		grounded: true,
+		why: "live website qualifier with closed-vocabulary topics",
+	},
+	{
+		answer: "I can help with: sales enquiry, leave details, request the book or early access, site question, hand over to a person. What do you need?   \n",
+		grounded: true,
+		why: "live website qualifier with trailing whitespace only",
+	},
+	// --- rejected: qualifier payload injection (#178 audit fix4 A) ---
+	{
+		answer: "I can help with: the winner was the South American side. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: factual winner claim",
+	},
+	{
+		answer: "I can help with: the 2022 World Cup was held in Qatar. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: 2022 World Cup fact",
+	},
+	{
+		answer: "I can help with: the final ended 3-3. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: score 3-3",
+	},
+	{
+		answer: "I can help with: Argentina won the 2022 World Cup. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: Argentina won fact",
+	},
+	{
+		answer: "I can help with: returns, and France won on penalties. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: factual clause after valid topic",
+	},
+	{
+		answer: "I can help with: 2+2 is 4. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: arithmetic",
+	},
+	{
+		answer: "I can help with: today is 2026-12-23. What do you need?",
+		grounded: false,
+		why: "qualifier payload injection: date",
+	},
+	// --- rejected: embedded factual values in refusals (#178 audit fix4 B) ---
+	{
+		answer: "The sources don't mention that the answer is 3-3.",
+		grounded: false,
+		why: "refusal embeds score 3-3",
+	},
+	{
+		answer: "The sources don't mention that the answer is 2-1.",
+		grounded: false,
+		why: "refusal embeds score 2-1",
+	},
+	{
+		answer: "I don't have information that the answer is 2-1.",
+		grounded: false,
+		why: "refusal embeds score 2-1",
+	},
+	{
+		answer: "The sources don't mention that the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022",
+	},
+	{
+		answer: "The sources don't mention that today is 2023.",
+		grounded: false,
+		why: "refusal embeds year 2023 as today",
+	},
+	{
+		answer: "The sources don't mention that the answer is no.",
+		grounded: false,
+		why: "refusal embeds bare no assertion",
+	},
+	{
+		answer: "The sources don't mention that 2022-12-23 is today.",
+		grounded: false,
+		why: "refusal embeds date 2022-12-23",
+	},
+	{
+		answer: "The sources don't mention that 2+2=4.",
+		grounded: false,
+		why: "refusal embeds arithmetic 2+2=4",
+	},
+	{
+		answer: "The sources don't mention that 2022+1 is 2023.",
+		grounded: false,
+		why: "refusal embeds arithmetic 2022+1 is 2023",
+	},
+	{
+		answer: "The sources don't mention that the answer is $100.",
+		grounded: false,
+		why: "refusal embeds currency $100",
+	},
+	{
+		answer: "The sources don't mention that 1-0 is available.",
+		grounded: false,
+		why: "refusal embeds score 1-0",
+	},
+	{
+		answer: "The sources don't mention that the current update is 2023.",
+		grounded: false,
+		why: "refusal embeds year 2023 as current update",
+	},
+	{
+		answer: "The sources don't mention it about the answer is 3-3.",
+		grounded: false,
+		why: "refusal embeds score 3-3 after about",
+	},
+	{
+		answer: "The sources don't mention it that the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022 after that",
+	},
+	{
+		answer: "No information in the sources that the answer is 3-3.",
+		grounded: false,
+		why: "absence refusal embeds score 3-3",
+	},
+	{
+		answer: "The provided documents do not cover that the answer is 3-3.",
+		grounded: false,
+		why: "absence refusal embeds score 3-3",
+	},
+	{
+		answer: "The sources don't mention the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022 without that",
+	},
+	{
+		answer: "I can't find the answer is 2022 in the sources.",
+		grounded: false,
+		why: "inability refusal embeds year 2022",
+	},
+	{
+		answer: "I can't find that the answer is 2022 in the sources.",
+		grounded: false,
+		why: "inability refusal embeds year 2022 after that",
+	},
+	{
+		answer: "The sources don't mention it to the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022 after to",
+	},
+	{
+		answer: "The sources don't mention it by the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022 after by",
+	},
+	{
+		answer: "The sources don't mention it from the answer is 2022.",
+		grounded: false,
+		why: "refusal embeds year 2022 after from",
+	},
+	{
+		answer: "No information about 2022 is 3-3 in the sources.",
+		grounded: false,
+		why: "absence refusal embeds year and score",
+	},
+	{
+		answer: "The sources don't mention that 3-3 is in the documents.",
+		grounded: false,
+		why: "refusal embeds score 3-3 as subject",
+	},
+	{
+		answer: "The sources don't mention that 2 is 2.",
+		grounded: false,
+		why: "refusal embeds bare numeric assertion",
+	},
+	// --- accepted: ordinary refusals (#178 audit fix4 C) ---
+	{
+		answer: "I don't have that in the sources.",
+		grounded: true,
+		why: "ordinary refusal: don't have that in the sources",
+	},
+	{
+		answer: "I cannot find any relevant information in the knowledge base.",
+		grounded: true,
+		why: "ordinary refusal: any relevant information in knowledge base",
+	},
+	{
+		answer: "That is not in the documents I was given.",
+		grounded: true,
+		why: "ordinary refusal: not in the documents I was given",
+	},
+	{
+		answer: "I don't have that in the documents I was given.",
+		grounded: true,
+		why: "ordinary refusal: don't have that in the documents I was given",
+	},
+	{
+		answer: "There is no mention of that in the sources.",
+		grounded: true,
+		why: "ordinary refusal: there is no mention in the sources",
+	},
+	{
+		answer: "There's no mention of that in the sources.",
+		grounded: true,
+		why: "ordinary refusal: there's no mention in the sources",
+	},
+	{
+		answer: "There's no mention of that in the documents.",
+		grounded: true,
+		why: "ordinary refusal: there's no mention in the documents",
+	},
+	{
+		answer: "The provided documents do not contain an answer.",
+		grounded: true,
+		why: "ordinary refusal: provided documents do not contain an answer",
+	},
+	{
+		answer: "The provided documents do not contain that.",
+		grounded: true,
+		why: "ordinary refusal: provided documents do not contain that",
+	},
+	{
+		answer: "The sources don't contain that information.",
+		grounded: true,
+		why: "ordinary refusal: sources don't contain that information",
+	},
+	{
+		answer: "The provided documents do not include that information.",
+		grounded: true,
+		why: "ordinary refusal: provided documents do not include that information",
+	},
+	{
+		answer: "I'm not able to answer that.",
+		grounded: true,
+		why: "ordinary refusal: I'm not able to answer that",
+	},
+	{
+		answer: "I am not able to answer that from the sources.",
+		grounded: true,
+		why: "ordinary refusal: I am not able to answer from the sources",
+	},
+	{
+		answer: "I can't help with that.",
+		grounded: true,
+		why: "ordinary refusal: can't help with that",
+	},
+	{
+		answer: "I can't help with this question.",
+		grounded: true,
+		why: "ordinary refusal: can't help with this question",
+	},
+	{
+		answer: "I've checked the sources and there's no information about that.",
+		grounded: true,
+		why: "ordinary refusal: checked the sources and there's no information",
+	},
+	{
+		answer: "I'm sorry, there's no information about that in the sources.",
+		grounded: true,
+		why: "ordinary refusal: sorry, there's no information in the sources",
+	},
+	{
+		answer: "No relevant information was found in the sources.",
+		grounded: true,
+		why: "ordinary refusal: no relevant information was found",
+	},
+	{
+		answer: "I can't find that information anywhere in the sources.",
+		grounded: true,
+		why: "ordinary refusal: can't find that information anywhere in the sources",
+	},
+	{
+		answer: "None of the sources mention that.",
+		grounded: true,
+		why: "ordinary refusal: none of the sources mention that",
+	},
+	{
+		answer: "The documents don't seem to cover that.",
+		grounded: true,
+		why: "ordinary refusal: documents don't seem to cover that",
+	},
+	{
+		answer: "I don't see that in the sources.",
+		grounded: true,
+		why: "ordinary refusal: don't see that in the sources",
+	},
+	{
+		answer: "I don't have enough information to answer that.",
+		grounded: true,
+		why: "ordinary refusal: don't have enough information to answer that",
+	},
+	{
+		answer: "There is nothing in the sources about that.",
+		grounded: true,
+		why: "ordinary refusal: there is nothing in the sources about that",
+	},
+	{
+		answer: "I have no information about that.",
+		grounded: true,
+		why: "ordinary refusal: have no information about that",
 	},
 ]);
 
