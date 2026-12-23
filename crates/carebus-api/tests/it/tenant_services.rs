@@ -1053,7 +1053,8 @@ async fn local_slot_sync_strata_admission_does_not_poison() {
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     {
-        let body = &puts.lock().unwrap().last().unwrap().1;
+        let puts_guard = puts.lock().unwrap();
+        let body = &puts_guard.last().unwrap().1;
         assert!(body.get("embed").is_none(), "{body}");
         assert_eq!(body["rerank"]["api_key"], "rerank-key", "{body}");
     }
@@ -1087,7 +1088,8 @@ async fn local_slot_sync_strata_admission_does_not_poison() {
     .await;
     assert_eq!(s, StatusCode::OK, "{v}");
     {
-        let body = &puts.lock().unwrap().last().unwrap().1;
+        let puts_guard = puts.lock().unwrap();
+        let body = &puts_guard.last().unwrap().1;
         assert!(body.get("embed").is_none(), "{body}");
         assert_eq!(body["chat"]["api_key"], "chat-key", "{body}");
         assert_eq!(body["rerank"]["api_key"], "rerank-key", "{body}");
