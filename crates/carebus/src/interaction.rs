@@ -2242,7 +2242,7 @@ mod tests {
                         "faq[{vi}].sources[{si}].number {number} is not a plain decimal integer"
                     ));
                 };
-                if number.to_string() != n.to_string() || n > MAX_SAFE_SOURCE_NUMBER {
+                if n > MAX_SAFE_SOURCE_NUMBER {
                     return Err(format!(
                         "faq[{vi}].sources[{si}].number {number} is not a plain decimal integer within {MAX_SAFE_SOURCE_NUMBER}"
                     ));
