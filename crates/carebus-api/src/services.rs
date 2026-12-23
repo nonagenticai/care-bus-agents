@@ -1877,6 +1877,9 @@ const SLOT_SYNC_TENANT_BATCH: i32 = 200;
 const SLOT_SYNC_RECONCILE_BATCH: i32 = 200;
 const SLOT_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(900);
+/// How long a per-tenant drain lease is held (renewed before each claimed row); longer than one
+/// provider push timeout (`SLOT_SYNC_TIMEOUT`), short enough that a crashed drainer recovers.
+const SLOT_SYNC_LEASE_SECS: f64 = 600.0;
 
 fn slot_owner_app(owner: &str) -> Option<StrataApp> {
     match owner {
@@ -2272,108 +2275,234 @@ pub struct SlotSyncDrained {
     pub failed: usize,
 }
 
-/// Drain the tenant's due slot-sync outbox rows: each due row pushes its strata owner's full
-/// provider set and is marked `succeeded`, or `failed` with `attempts`, a bounded error (never a
-/// token) and a doubling backoff (`next_attempt_at`). A row is due while `pending` or once a
-/// `failed` row's backoff elapsed; a save/delete before the drain folds into the same active row.
-///
-/// Drains are serialised per tenant with a transaction-scoped advisory lock (across replicas), so
-/// two drains cannot push the same owner's provider set out of order. A drain that cannot take
-/// the lock leaves the rows for the ticker; the per-row revision guard still stops an in-flight
-/// pass from marking a newer save (which bumped `revision`) succeeded.
-pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncDrained> {
+/// One outbox row claimed for a push (held only in memory while the HTTP call runs; no
+/// transaction or row lock is open across the push).
+struct ClaimedSlotSync {
+    id: i64,
+    service: String,
+    attempts: i32,
+    force_push: bool,
+    revision: i64,
+}
+
+/// The outcome of one claimed row's push, applied in a new short transaction.
+enum SlotSyncOutcome {
+    Pushed,
+    Failed(String),
+}
+
+/// Claim the per-tenant drain lease for this pass (short transaction; released by
+/// [`release_slot_sync_lease`]). `false` means another drainer holds a live lease or the pass
+/// lost it; the rows stay queued for the ticker.
+async fn acquire_slot_sync_lease(st: &AppState, tenant: Uuid, owner: Uuid) -> ApiResult<bool> {
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
-    let locked: bool =
-        sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))")
-            .bind(format!("carebus_slot_sync_drain:{tenant}"))
-            .fetch_one(&mut *tx)
-            .await?;
-    if !locked {
-        return Ok(SlotSyncDrained::default());
-    }
-    let due: Vec<(i64, String, i32, bool, i64)> = sqlx::query_as(
-        "SELECT id, service, attempts, force_push, revision
-           FROM slot_sync_outbox
-          WHERE status <> 'succeeded' AND next_attempt_at <= now()
-          ORDER BY created_at, id
-          LIMIT $1",
+    let won: Option<Uuid> = sqlx::query_scalar(
+        "INSERT INTO slot_sync_lease (tenant_id, owner, lease_until)
+         VALUES ($1, $2, now() + make_interval(secs => $3))
+         ON CONFLICT (tenant_id) DO UPDATE
+            SET owner = EXCLUDED.owner, lease_until = EXCLUDED.lease_until
+          WHERE slot_sync_lease.lease_until <= now()
+         RETURNING tenant_id",
     )
-    .bind(SLOT_SYNC_BATCH)
-    .fetch_all(&mut *tx)
+    .bind(tenant)
+    .bind(owner)
+    .bind(SLOT_SYNC_LEASE_SECS)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
+    Ok(won.is_some())
+}
+
+/// Release this pass's lease (a short transaction; a lease held by another owner is untouched).
+async fn release_slot_sync_lease(st: &AppState, tenant: Uuid, owner: Uuid) {
+    let mut tx = match begin_scoped(&st.db, tenant, None).await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::warn!(%tenant, error = %e, "slot_sync_lease_release_failed");
+            return;
+        }
+    };
+    if let Err(e) = sqlx::query("DELETE FROM slot_sync_lease WHERE tenant_id = $1 AND owner = $2")
+        .bind(tenant)
+        .bind(owner)
+        .execute(&mut *tx)
+        .await
+    {
+        tracing::warn!(%tenant, error = %e, "slot_sync_lease_release_failed");
+        return;
+    }
+    if let Err(e) = tx.commit().await {
+        tracing::warn!(%tenant, error = %e, "slot_sync_lease_release_failed");
+    }
+}
+
+/// Claim one due outbox row (`running`) in a short transaction: renews this pass's lease, then
+/// takes the oldest due row with `FOR UPDATE SKIP LOCKED` and commits. No lock is held across the
+/// push. `None` when the lease was lost or no row is due.
+async fn claim_slot_sync_row(
+    st: &AppState,
+    tenant: Uuid,
+    lease_owner: Uuid,
+) -> ApiResult<Option<ClaimedSlotSync>> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    let renewed: Option<Uuid> = sqlx::query_scalar(
+        "UPDATE slot_sync_lease
+            SET lease_until = now() + make_interval(secs => $3)
+          WHERE tenant_id = $1 AND owner = $2 AND lease_until > now()
+          RETURNING tenant_id",
+    )
+    .bind(tenant)
+    .bind(lease_owner)
+    .bind(SLOT_SYNC_LEASE_SECS)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if renewed.is_none() {
+        tx.rollback().await?;
+        return Ok(None);
+    }
+    let row: Option<(i64, String, i32, bool, i64)> = sqlx::query_as(
+        "WITH next AS (
+             SELECT id FROM slot_sync_outbox
+              WHERE tenant_id = $1
+                AND status <> 'succeeded'
+                AND next_attempt_at <= now()
+              ORDER BY created_at, id
+              LIMIT 1
+              FOR UPDATE SKIP LOCKED
+         )
+         UPDATE slot_sync_outbox o
+            SET status = 'running', updated_at = now()
+           FROM next
+          WHERE o.id = next.id
+         RETURNING o.id, o.service, o.attempts, o.force_push, o.revision",
+    )
+    .bind(tenant)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(row.map(
+        |(id, service, attempts, force_push, revision)| ClaimedSlotSync {
+            id,
+            service,
+            attempts,
+            force_push,
+            revision,
+        },
+    ))
+}
+
+/// Apply one claimed row's outcome in a new short transaction, guarded by the claimed revision
+/// and `running` status: a concurrent save (which reset the row to `pending` and bumped
+/// `revision`) leaves it queued for the fresh state instead of being marked with a stale result.
+async fn finalize_slot_sync_row(
+    st: &AppState,
+    tenant: Uuid,
+    row: &ClaimedSlotSync,
+    outcome: SlotSyncOutcome,
+) -> ApiResult<bool> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    let n = match outcome {
+        SlotSyncOutcome::Pushed => sqlx::query(
+            "UPDATE slot_sync_outbox
+                SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
+                    force_push = false, updated_at = now()
+              WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status = 'running'",
+        )
+        .bind(tenant)
+        .bind(row.id)
+        .bind(row.revision)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected(),
+        SlotSyncOutcome::Failed(message) => {
+            let attempts_next = row.attempts.saturating_add(1);
+            let backoff = crate::metering::backoff_secs(attempts_next) as i64;
+            let message: String = message.chars().take(500).collect();
+            let n = sqlx::query(
+                "UPDATE slot_sync_outbox
+                    SET status = 'failed', attempts = $4, last_error = $5,
+                        next_attempt_at = now() + make_interval(secs => $6),
+                        updated_at = now()
+                  WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status = 'running'",
+            )
+            .bind(tenant)
+            .bind(row.id)
+            .bind(row.revision)
+            .bind(attempts_next)
+            .bind(&message)
+            .bind(backoff)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+            if n > 0 {
+                tracing::warn!(
+                    %tenant,
+                    service = %row.service,
+                    attempts = attempts_next,
+                    error = %message,
+                    "slot_sync_failed"
+                );
+            }
+            n
+        }
+    };
+    tx.commit().await?;
+    Ok(n > 0)
+}
+
+/// One drained pass under a held lease: claim each due row in a short transaction, push outside
+/// any transaction, then finalize in a new short transaction. Bounded to `SLOT_SYNC_BATCH` rows.
+async fn drain_slot_sync_leased(
+    st: &AppState,
+    tenant: Uuid,
+    lease_owner: Uuid,
+) -> ApiResult<SlotSyncDrained> {
     let mut out = SlotSyncDrained::default();
-    for (id, service, attempts, force_push, revision) in due {
-        let owner = match spec(&service).and_then(|s| s.slot_sync.as_ref()) {
-            Some(slot) => slot.owner.clone(),
-            None => {
-                sqlx::query(
-                    "UPDATE slot_sync_outbox
-                        SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
-                            updated_at = now()
-                      WHERE tenant_id = $1 AND id = $2 AND revision = $3",
-                )
-                .bind(tenant)
-                .bind(id)
-                .bind(revision)
-                .execute(&mut *tx)
-                .await?;
-                continue;
-            }
+    for _ in 0..SLOT_SYNC_BATCH {
+        let Some(claimed) = claim_slot_sync_row(st, tenant, lease_owner).await? else {
+            break;
         };
-        let outcome = sync_slot_owner(st, tenant, &owner, force_push).await;
-        match outcome {
-            Ok(()) => {
-                let n = sqlx::query(
-                    "UPDATE slot_sync_outbox
-                        SET status = 'succeeded', attempts = attempts + 1, last_error = NULL,
-                            force_push = false, updated_at = now()
-                      WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status <> 'succeeded'",
-                )
-                .bind(tenant)
-                .bind(id)
-                .bind(revision)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                if n > 0 {
-                    out.succeeded += 1;
-                }
-            }
-            Err(message) => {
-                let attempts_next = attempts.saturating_add(1);
-                let backoff = crate::metering::backoff_secs(attempts_next) as i64;
-                let message: String = message.chars().take(500).collect();
-                let n = sqlx::query(
-                    "UPDATE slot_sync_outbox
-                        SET status = 'failed', attempts = $4, last_error = $5,
-                            next_attempt_at = now() + make_interval(secs => $6),
-                            updated_at = now()
-                      WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status <> 'succeeded'",
-                )
-                .bind(tenant)
-                .bind(id)
-                .bind(revision)
-                .bind(attempts_next)
-                .bind(&message)
-                .bind(backoff)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-                if n > 0 {
-                    out.failed += 1;
-                    tracing::warn!(
-                        %tenant,
-                        service = %service,
-                        attempts = attempts_next,
-                        error = %message,
-                        "slot_sync_failed"
-                    );
-                }
+        let owner_slot = spec(&claimed.service)
+            .and_then(|s| s.slot_sync.as_ref())
+            .map(|slot| slot.owner.clone());
+        let (outcome, pushed) = match owner_slot {
+            Some(owner) => match sync_slot_owner(st, tenant, &owner, claimed.force_push).await {
+                Ok(()) => (SlotSyncOutcome::Pushed, true),
+                Err(message) => (SlotSyncOutcome::Failed(message), false),
+            },
+            // Unknown service rows are never produced by the trigger; drop them quietly.
+            None => (SlotSyncOutcome::Pushed, true),
+        };
+        if finalize_slot_sync_row(st, tenant, &claimed, outcome).await? {
+            if pushed {
+                out.succeeded += 1;
+            } else {
+                out.failed += 1;
             }
         }
     }
-    tx.commit().await?;
     Ok(out)
+}
+
+/// Drain the tenant's due slot-sync outbox rows: each due row pushes its strata owner's full
+/// provider set and is marked `succeeded`, or `failed` with `attempts`, a bounded error (never a
+/// token) and a doubling backoff (`next_attempt_at`). A row is due while `pending`/`running` or
+/// once a `failed` row's backoff elapsed; a save/delete before the drain folds into the same
+/// active row.
+///
+/// Drains are serialised per tenant with a lease row (across replicas), so two drains cannot push
+/// the same owner's provider set out of order; a drain that cannot take the lease leaves the rows
+/// for the ticker. The lease, row claim and finalize are each short transactions around the push:
+/// no DB transaction or row lock is held across the provider HTTP call. The per-row revision guard
+/// stops an in-flight push from marking a newer save (which bumped `revision`) succeeded.
+pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncDrained> {
+    let lease_owner = Uuid::new_v4();
+    if !acquire_slot_sync_lease(st, tenant, lease_owner).await? {
+        return Ok(SlotSyncDrained::default());
+    }
+    let result = drain_slot_sync_leased(st, tenant, lease_owner).await;
+    release_slot_sync_lease(st, tenant, lease_owner).await;
+    result
 }
 
 /// What one [`reconcile_slot_sync`] pass did.

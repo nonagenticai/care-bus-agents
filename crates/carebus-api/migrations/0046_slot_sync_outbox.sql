@@ -14,8 +14,11 @@
 --
 -- `slot_sync_drift` records strata's current provider capabilities that differ from the tenant's
 -- local rows (source/base_url/model/dialect); the reconcile pass enqueues the repair in the
--- outbox and deletes the drift row once the slot is aligned or skipped. Three tenant-scoped
--- tables under RLS like every table with a tenant_id. Expand-only: no existing relation changes.
+-- outbox and deletes the drift row once the slot is aligned or skipped. `slot_sync_reconcile`
+-- is the reconcile rotation cursor (least recently reconciled tenants are visited first) and
+-- `slot_sync_lease` is the per-tenant drain lease (one drainer per tenant; no transaction or row
+-- lock is held across the provider HTTP call). Five tenant-scoped tables under RLS like every
+-- table with a tenant_id. Expand-only: no existing relation changes.
 
 CREATE TABLE slot_sync_outbox (
     id              bigserial PRIMARY KEY,
@@ -23,7 +26,7 @@ CREATE TABLE slot_sync_outbox (
     service         text NOT NULL CHECK (service IN (
                         'embedding', 'reranker', 'llm_medium', 'ocr', 'vlm', 'asr')),
     status          text NOT NULL DEFAULT 'pending'
-                    CHECK (status IN ('pending', 'succeeded', 'failed')),
+                    CHECK (status IN ('pending', 'running', 'succeeded', 'failed')),
     attempts        integer NOT NULL DEFAULT 0 CHECK (attempts >= 0),
     next_attempt_at timestamptz NOT NULL DEFAULT now(),
     last_error      text CHECK (last_error IS NULL OR char_length(last_error) <= 500),
@@ -33,7 +36,8 @@ CREATE TABLE slot_sync_outbox (
     updated_at      timestamptz NOT NULL DEFAULT now()
 );
 
--- One active update per (tenant, service): pending and failed fold into one row until succeeded.
+-- One active update per (tenant, service): pending, running and failed fold into one row until
+-- succeeded.
 CREATE UNIQUE INDEX slot_sync_outbox_active_idx
     ON slot_sync_outbox (tenant_id, service)
     WHERE status <> 'succeeded';
@@ -95,6 +99,19 @@ CREATE POLICY tenant_isolation ON slot_sync_reconcile FOR ALL
     USING (tenant_id = app_current_tenant())
     WITH CHECK (tenant_id = app_current_tenant());
 GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_reconcile TO carebus_app;
+
+-- Per-tenant drain lease: one drainer per tenant at a time (across replicas). Claimed in a short
+-- transaction, renewed per claimed row, released at the end; rows of a crashed drainer become
+-- claimable again when the lease expires. No transaction or row lock is held across HTTP.
+CREATE TABLE slot_sync_lease (
+    tenant_id   uuid PRIMARY KEY DEFAULT app_current_tenant() REFERENCES tenants (id) ON DELETE CASCADE,
+    lease_until timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE slot_sync_lease ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON slot_sync_lease FOR ALL
+    USING (tenant_id = app_current_tenant())
+    WITH CHECK (tenant_id = app_current_tenant());
+GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_lease TO carebus_app;
 
 -- Enqueue one active outbox row whenever a slot-synced endpoint row changes. SECURITY DEFINER so
 -- migrations/backfills running as the owner with no tenant GUC still enqueue the row derived from

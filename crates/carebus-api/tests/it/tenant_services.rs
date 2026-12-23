@@ -1310,6 +1310,132 @@ async fn slot_sync_failure_is_queued_and_retried() {
     assert_eq!(body["chat"]["api_key"], "chat-secret-outbox");
 }
 
+/// A stalled drain of two due rows must not hold a DB transaction or row lock across the provider
+/// HTTP call: a concurrent save for the same tenant completes while the drain is blocked on its
+/// first push, and the drain still converges every outbox row to succeeded with the new state.
+#[tokio::test]
+async fn slot_sync_drain_does_not_block_a_concurrent_save() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let log: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let (s_started, s_release, s_calls, s_log) =
+        (started.clone(), release.clone(), calls.clone(), log.clone());
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |Json(body): Json<Value>| {
+            let (started, release, calls, log) = (
+                s_started.clone(),
+                s_release.clone(),
+                s_calls.clone(),
+                s_log.clone(),
+            );
+            async move {
+                log.lock().unwrap().push(body);
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Json(json!({}))
+            }
+        }),
+    );
+    let rag = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-slot-drain-concurrent", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+    let owner = crate::common::pool(&e);
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    // Two due rows (embedding and reranker); each trigger insert enqueues one pending outbox row.
+    for (service, api_format, model, settings) in [
+        (
+            "embedding",
+            "openai_embeddings",
+            "embed-1",
+            json!({"dimensions": 1024}),
+        ),
+        ("reranker", "cohere_rerank", "rerank-1", json!({})),
+    ] {
+        sqlx::query(
+            "INSERT INTO tenant_service_endpoint
+                 (tenant_id, service, destination_url, api_format, model, settings, secret_id,
+                  version, updated_by)
+             VALUES ($1, $2, 'https://93.184.216.34/v1', $3, $4, $5, $6, 1, 'test')",
+        )
+        .bind(tenant)
+        .bind(service)
+        .bind(api_format)
+        .bind(model)
+        .bind(settings)
+        .bind(Uuid::new_v4())
+        .execute(owner)
+        .await
+        .unwrap();
+    }
+    let due: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_outbox WHERE tenant_id = $1 AND status <> 'succeeded'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(due, 2, "two due outbox rows");
+
+    let drain_state = e.state.clone();
+    let drain =
+        tokio::spawn(async move { carebus_api::services::drain_due_slot_sync(&drain_state).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the drain reached its first provider push");
+
+    // The drain is stalled on the first push; a save for the same tenant/service must complete
+    // promptly (no row lock or pool connection is held across the HTTP call).
+    let save = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-2",
+            "token": "emb-key",
+            "settings": {"dimensions": 1024}
+        }),
+    );
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(5), save)
+        .await
+        .expect("a concurrent save must not wait on the stalled drain");
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), drain)
+        .await
+        .expect("the drain finishes once the push is released")
+        .expect("drain task")
+        .expect("drain result");
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_outbox WHERE tenant_id = $1 AND status <> 'succeeded'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(active, 0, "every outbox row converges to succeeded");
+    let puts = log.lock().unwrap().clone();
+    assert!(puts.len() >= 2, "the drain pushed the owner set: {puts:?}");
+    assert_eq!(
+        puts.last().unwrap()["embed"]["model"],
+        "embed-2",
+        "the final push carries the concurrent save's state"
+    );
+}
+
 /// @verify=TSCF.4.2
 #[tokio::test]
 async fn slot_sync_drift_is_detected_repaired_and_cleared() {
