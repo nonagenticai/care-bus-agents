@@ -276,11 +276,12 @@
 			</header>
 			<div class="log" aria-live="polite">
 				{#each store.chat as m (`${m.conversation_id}|${m.role}|${m.at_ms}|${m.case_id ?? ''}|${m.text}`)}
+					{const who = $derived(bubbleSpeaker(m.role))}
 					{#if m.role === 'system'}
 						<div class="note" dir="auto">{m.text}</div>
 					{:else}
 						<div class="bub {m.role === 'customer' ? 'user' : 'agent'}">
-							{#if bubbleSpeaker(m.role)}<b class="bwho">{bubbleSpeaker(m.role)}</b>{/if}
+							{#if who}<b class={['bwho']}>{who}</b>{/if}
 							<span class="txt" dir="auto">
 								{m.text}
 							</span>
