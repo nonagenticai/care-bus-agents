@@ -28,21 +28,30 @@
  * a new connector that carried a fact through, and new safe phrasing that a boundary split apart.
  * A refusal is accepted only when:
  *
+ *   - Unicode normalisation is applied FIRST and ONLY for the curly apostrophe (U+2019 → ') and
+ *     the Unicode dash variants (U+2010–U+2015, U+2212 → ASCII '-'), so "don’t" and "pages 3–5"
+ *     still work. Any remaining non-ASCII character rejects the whole answer: fullwidth digits
+ *     and operators ("３－３", "２０２２", "＄１００", "１００％", "２＋２＝４"), Arabic-Indic and
+ *     Devanagari digits, superscript/mathematical and circled digits ("𝟚𝟘𝟚𝟚", "②⓪②②"),
+ *     fullwidth hyphen U+FF0D ("pages 3－5" is rejected rather than normalised) and any other
+ *     Unicode. This closes the fullwidth/odd-digit bypass of the digit and symbol gates;
  *   - math/currency symbols (`$ + = < > % € £ ¥ × ÷`) are absent from the whole answer;
- *   - the answer is split into clauses at sentence punctuation (including CJK forms), whitespace
- *     (tabs, newlines, unicode spaces), dash forms (ASCII/Unicode hyphens, en/em dashes, minus)
- *     and conjunctions; only a digit–dash–digit range ("pages 3–5", "3 – 5", "2020–2026") is
- *     protected from splitting;
- *   - digits may appear ONLY as a page/section/line reference ("pages 3–5", "page 2") or as a
- *     four-digit year range ("2020–2026"). Every other digit — scores ("3-3", "2-1"), dates
- *     ("2022-12-23"), years ("2022"), arithmetic ("2+2=4", "2022+1 is 2023") — rejects the
- *     clause, so a refusal cannot embed a factual value;
+ *   - the answer is split into clauses at sentence punctuation (ASCII forms; CJK forms are already
+ *     rejected as non-ASCII), whitespace (tabs, newlines), dash forms and conjunctions; only a
+ *     digit–dash–digit range ("pages 3–5", "3 – 5", "2020–2026") is protected from splitting;
+ *   - digits (`\p{Nd}`) may appear ONLY as a page/section/line/chapter/paragraph/part/slide
+ *     reference ("pages 3–5", "page 2") or as a four-digit year range ("2020–2026"). Every other
+ *     digit — scores ("3-3", "2-1"), dates ("2022-12-23"), years ("2022"), arithmetic ("2+2=4",
+ *     "2022+1 is 2023") — rejects the clause, so a refusal cannot embed a factual value;
  *   - EVERY clause is refusal-shaped: an inability tied to sources/knowledge/an answer/help, an
  *     absence phrase ("no information", "no mention", "none of the sources mention", "there is
- *     nothing"), a copular absence ("it's not in the sources", "that is not mentioned"), a short
- *     apology/hedge/hand-off, a source framing/check phrase ("Based on the sources",
- *     "According to the sources", "I've checked the sources"), a bare coordinated grounding-noun
- *     fragment, or a safe filler;
+ *     nothing", allowing intervening words in "no [relevant] information ... was/is found/
+ *     available/in" and adjectives in "none of the provided documents mention"), a copular
+ *     absence ("it's not in the sources", "that is not mentioned", "isn't available"), a short
+ *     apology/hedge/hand-off (a trailing "today" on the colleague reply is stripped before
+ *     splitting), a source framing/check phrase ("Based on the sources", "According to the
+ *     sources", "I've checked/reviewed the sources", "I checked the sources"), a bare coordinated
+ *     grounding-noun fragment, or a safe filler;
  *   - EVERY alphabetic word token in EVERY clause belongs to the explicit ALLOWED_VOCAB set of
  *     refusal-domain words: pronouns, determiners, prepositions/conjunctions, contractions and
  *     ONLY refusal-domain content words (sources/documents/docs/files/materials/PDFs/knowledge/an
@@ -52,9 +61,9 @@
  *   - assertion-capable words — the copulas/auxiliaries/negations is/are/am/was/were/be/been/
  *     has/have/had/do/does/did/will/would/can/could/no/not and the contractions — are accepted
  *     ONLY inside a recognised refusal/absence/hedge/framing phrase ("is not in", "don't have",
- *     "there is no", "was found", "I was given", "was not able", "not able", "have no", "you
- *     provide/uploaded"). Outside such a phrase they are a residual assertion ("the answer is
- *     no", "the current update is 2023") and reject the clause;
+ *     "there is no", "was found", "I was given", "the documents I have", "was not able", "not
+ *     able", "have no", "you provide/uploaded"). Outside such a phrase they are a residual
+ *     assertion ("the answer is no", "the current update is 2023") and reject the clause;
  *   - at least one clause is a grounded refusal (ABSENCE, NOT_PRESENT, or INABILITY tied to
  *     sources/knowledge/an answer), so a bare "I don't know." or "I can't be certain." cannot
  *     pass; and
@@ -63,16 +72,32 @@
  * Tokens are `[\p{L}]+(?:['’][\p{L}]+)?`, lowercased with apostrophes stripped ("don't" → "dont",
  * "it's" → "its", "Argentina's" → "argentinas") so vocabulary entries are consistent. Safe idiom
  * tails ("as well (as)", "as requested", "as of today/now", "after the latest update", "after
- * all", "so far", "and also", "so sorry/afraid") are rewritten or removed before splitting so
- * legitimate refusal tails are not cut into unshaped fragments. A bare vocabulary-only claim such
- * as "the answer is in the sources" still fails the clause shape and the tie check.
+ * all", "so far", "and also", "so sorry/afraid", a hand-off's trailing "today") are rewritten or
+ * removed before splitting so legitimate refusal tails are not cut into unshaped fragments. A
+ * bare vocabulary-only claim such as "the answer is in the sources" still fails the clause shape
+ * and the tie check. `phraseVocabGaps()` is the self-check that every literal word in the phrase
+ * regexes is admitted by ALLOWED_VOCAB (no dead phrase branch).
  *
  * This module is plain JavaScript so the same file runs under Node 26 locally and inside the
  * Playwright proof Job (mounted flat at /proof/src/grounding.mjs and copied beside the generated
  * steps file).
  */
 
-/** Math/currency symbols that never appear in a refusal or qualifier answer. */
+/**
+ * The ONLY Unicode normalisation applied before validation: curly apostrophe (U+2019) to ASCII
+ * apostrophe, and the Unicode dash variants (hyphen U+2010, non-breaking hyphen U+2011, figure
+ * dash U+2012, en dash U+2013, em dash U+2014, horizontal bar U+2015, minus U+2212) to ASCII
+ * hyphen-minus. So "don’t" and "pages 3–5" keep working. Every other non-ASCII character is then
+ * rejected outright (see NON_ASCII below) — fullwidth digits/operators such as "３－３" or "＄１００",
+ * Arabic-Indic/Devanagari digits, superscript/circled digits and fullwidth hyphen U+FF0D included.
+ */
+const APOSTROPHE_VARIANTS = /\u2019/g;
+const DASH_VARIANTS = /[\u2010-\u2015\u2212]/g;
+
+/** Any non-ASCII character left after normalisation rejects the whole answer. */
+const NON_ASCII = /[^\x00-\x7F]/;
+
+/** Math/currency symbols that never appear in a refusal or qualifier answer (ASCII forms). */
 const DISALLOWED_SYMBOLS = /[$+=<>%€£¥×÷]/;
 
 /** Exact qualifier frame; the payload is validated by a closed topic vocabulary below. */
@@ -152,12 +177,15 @@ const EXPLICIT_ABSENCE =
 const ABSENCE = new RegExp(
 	'\\b(?:' +
 		[
+			// "no information/mention [about that] was/is/were/are found/available/in …": intervening
+			// words and the copula are inside the absence span so the residual guard covers them.
+			'no\\s+(?:(?:relevant|additional|other|more)\\s+)?(?:information|mention)\\b[^.\\n]{0,60}?\\b(?:was|is|were|are)\\s+(?:found|available|present|listed|given|provided|mentioned|contained|included|in|on)\\b',
 			'no\\s+(?:(?:relevant|additional|other|more)\\s+)?information\\s+(?:was|is|were|are)\\s+found',
 			'no\\s+(?:(?:relevant|additional|other|more)\\s+)?(?:information|mention|answer|record|trace)',
 			'not\\s+covered',
 			"doesn['’]t\\s+cover",
 			'does\\s+not\\s+cover',
-			'none\\s+of\\s+(?:the\\s+)?(?:sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\\s+base)?)\\s+(?:mention(?:s|ed)?|cover(?:s|ed)?|contain(?:s|ed)?|include[ds]?|answer(?:s|ed)?|provide[ds]?|say|tell|show(?:s|ed)?)',
+			'none\\s+of\\s+(?:the\\s+)?(?:(?:provided|uploaded|supplied|available|relevant|given|shared|existing|reference|additional|other|these|those|your|our)\\s+)*(?:sources?|documents?|docs?|documentation|files?|materials?|pdfs?|knowledge(?:\\s+base)?)\\s+(?:mention(?:s|ed)?|cover(?:s|ed)?|contain(?:s|ed)?|include[ds]?|answer(?:s|ed)?|provide[ds]?|say|tell|show(?:s|ed)?)',
 			'(?:there\\s+(?:is|are|was|were)|there[\'’]s)\\s+nothing',
 			'nothing\\s+(?:in|from|about)',
 		].join('|') +
@@ -182,9 +210,13 @@ const POLITE =
 const HEDGE =
 	/^(?:i['’]m\s+(?:not\s+sure|unsure)|i\s+am\s+(?:not\s+sure|unsure)|i\s+don['’]t\s+know|i\s+do\s+not\s+know|i\s+(?:can['’]t|cannot|couldn['’]t)\s+be\s+certain)$/i;
 
-/** A non-factual hand-off / retry note; anchored so a fact cannot ride in the same clause. */
+/**
+ * A non-factual hand-off / retry note; anchored so a fact cannot ride in the same clause. A
+ * trailing "today" on the colleague reply is stripped in normaliseForSplit before splitting, so
+ * the hand-off wording has no word outside the closed vocabulary.
+ */
 const FOLLOW_UP =
-	/^(?:a\s+colleague\s+will\s+(?:reply|follow\s+up)(?:\s+(?:by|over)\s+email)?(?:\s+today)?|please\s+try\s+again(?:\s+in\s+a\s+moment)?|feel\s+free\s+to\s+ask(?:\s+me\s+anything)?)$/i;
+	/^(?:a\s+colleague\s+will\s+(?:reply|follow\s+up)(?:\s+(?:by|over)\s+email)?|please\s+try\s+again(?:\s+in\s+a\s+moment)?|feel\s+free\s+to\s+ask(?:\s+me\s+anything)?)$/i;
 
 /** A source framing clause; names only the grounding material, never a fact. */
 const FRAMING =
@@ -192,7 +224,7 @@ const FRAMING =
 
 /** A non-factual "I checked the sources" framing clause; anchored to grounding material only. */
 const CHECKED =
-	/^i(?:\s+have|['’]ve)\s+(?:checked|reviewed)\s+(?:the\s+)?(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|files?|materials?|pdfs?|provided\s+(?:information|documents?|files?)|uploaded\s+(?:files?|documents?|docs?|materials?|pdfs?))$/i;
+	/^(?:i\s+have|i['’]ve|i)\s+(?:checked|reviewed)\s+(?:the\s+)?(?:sources?|documents?|docs?|documentation|knowledge(?:\s+base)?|files?|materials?|pdfs?|provided\s+(?:information|documents?|files?)|uploaded\s+(?:files?|documents?|docs?|materials?|pdfs?))$/i;
 
 /**
  * Every alphabetic token that may appear in a refusal clause. This is the closed vocabulary: a
@@ -216,21 +248,24 @@ const ALLOWED_VOCAB = new Set([
 	'not', 'no',
 	// prepositions / conjunctions / additive and temporal fillers
 	'in', 'on', 'to', 'of', 'from', 'by', 'over', 'for', 'about', 'up', 'with', 'into', 'at',
-	'or', 'also', 'either', 'too', 'yet', 'still', 'far',
+	'or', 'and', 'nor', 'also', 'either', 'too', 'yet', 'still', 'far', 'so',
 	// politeness, hedges and hand-offs
 	'sorry', 'apologies', 'apologize', 'apologise', 'unfortunately', 'thank', 'very',
 	'afraid', 'sure', 'unsure', 'know', 'certain', 'colleague', 'reply', 'follow', 'email',
-	'please', 'try', 'again', 'moment', 'feel', 'free', 'ask', 'asked', 'anything',
+	'please', 'try', 'again', 'moment', 'feel', 'free', 'ask', 'asked', 'anything', 'something',
 	// refusal-domain content: grounding material
 	'source', 'sources', 'document', 'documents', 'doc', 'docs', 'documentation', 'knowledge',
 	'base', 'information', 'file', 'files', 'material', 'materials', 'pdf', 'pdfs', 'question',
-	'page', 'pages', 'line', 'lines', 'section', 'sections',
+	'page', 'pages', 'line', 'lines', 'section', 'sections', 'chapter', 'chapters', 'paragraph',
+	'paragraphs', 'part', 'parts', 'slide', 'slides',
 	// refusal-domain content: answer / mention / cover / contain / include / provide / find / say
-	'answer', 'answers', 'answered', 'help', 'mention', 'mentions', 'mentioned', 'cover', 'covers',
+	'answer', 'answers', 'answered', 'help', 'mention', 'mentions', 'mentioned', 'record', 'trace',
+	'more', 'cover', 'covers',
 	'covered', 'contain', 'contains', 'contained', 'include', 'includes', 'included',
 	'provide', 'provides', 'provided', 'find', 'finds', 'found', 'say', 'says', 'tell', 'told',
-	'unable', 'able', 'seem', 'seems', 'see', 'sees', 'checked', 'check', 'given', 'anywhere',
-	'enough', 'relevant',
+	'show', 'shows', 'showed', 'including', 'unable', 'able', 'seem', 'seems', 'see', 'sees',
+	'checked', 'check', 'review', 'reviewed', 'given', 'anywhere', 'available', 'present',
+	'listed', 'enough', 'relevant',
 	// refusal-domain qualifiers / framing
 	'upload', 'uploaded', 'supplied', 'reference', 'existing', 'shared', 'additional', 'gave',
 	'share', 'based', 'according',
@@ -263,7 +298,7 @@ const FUNCTION_WORDS = new Set([
  * underscore — before splitting, so the range stays in its clause while the digits are then
  * checked by ALLOWED_NUMERIC.
  */
-const DIGIT_DASH_RANGE = /(\d)\s*[-‐‑‒–—−]\s*(\d)/g;
+const DIGIT_DASH_RANGE = /(\p{Nd})\s*[-‐‑‒–—−]\s*(\p{Nd})/gu;
 
 /**
  * The only numeric forms a refusal clause may contain: a page/section/line reference ("pages 3–5",
@@ -271,7 +306,7 @@ const DIGIT_DASH_RANGE = /(\d)\s*[-‐‑‒–—−]\s*(\d)/g;
  * protection "2020_2026"). Every other digit rejects the clause.
  */
 const ALLOWED_NUMERIC =
-	/\b(?:pages?|lines?|sections?|chapters?|paragraphs?|parts?|slides?)\s+\d+(?:_\d+)?\b|\b(?:19|20)\d{2}_(?:19|20)\d{2}\b/gi;
+	/\b(?:pages?|lines?|sections?|chapters?|paragraphs?|parts?|slides?)\s+\p{Nd}+(?:_\p{Nd}+)?\b|\b(?:19|20)\p{Nd}{2}_(?:19|20)\p{Nd}{2}\b/giu;
 
 /**
  * Clause boundaries: ASCII and CJK sentence punctuation, whitespace (tabs, newlines, unicode
@@ -295,6 +330,10 @@ const CLAUSE_SEPARATOR =
 function normaliseForSplit(answer) {
 	return answer
 		.replace(DIGIT_DASH_RANGE, '$1_$2')
+		.replace(
+			/\b(a\s+colleague\s+will\s+(?:reply|follow\s+up)(?:\s+(?:by|over)\s+email)?)\s+today\b/gi,
+			'$1',
+		)
 		.replace(/\bfor\s+(\d+_\d+)\b/gi, 'in $1')
 		.replace(/\bas\s+well\s+as\b/gi, ' and ')
 		.replace(/\bas\s+well\b/gi, ' ')
@@ -328,17 +367,96 @@ const INABILITY_G = new RegExp(INABILITY.source, 'gi');
  * Multi-word phrases that cover guarded assertion tokens. A guarded token is safe only inside one
  * of these spans (or inside an ABSENCE / NOT_PRESENT / INABILITY span above).
  */
-const COVER_PATTERNS = [
-	INABILITY_G,
-	ABSENCE_G,
-	NOT_PRESENT_G,
+const COVER_EXTRA = [
 	// "there is/are no/nothing", "there's no/nothing"
 	/\bthere\s+(?:is|are|was|were)\s+(?:no|nothing)\b/gi,
 	/\bthere['’]s\s+(?:no|nothing)\b/gi,
-	// relative clauses on grounding nouns: "the documents I was given", "the docs you provided"
+	// relative clauses on grounding nouns: "the documents I was given", "the docs you provided",
+	// "the documents I have"
 	/\b(?:i|we)\s+(?:was|were)\s+(?:given|provided|supplied)\b/gi,
 	/\b(?:you|we)\s+(?:provide[ds]?|upload(?:ed)?|gave|shared|have|supplied|ask(?:ed)?)\b/gi,
+	/\b(?:i|we)\s+(?:have|had)\b/gi,
 ];
+
+const COVER_PATTERNS = [INABILITY_G, ABSENCE_G, NOT_PRESENT_G, ...COVER_EXTRA];
+
+/**
+ * Phrase regexes whose literal words must be admitted by the closed vocabulary (or by a numeric
+ * form / whole-clause phrase that is consumed before the vocabulary check). Used by the
+ * self-check so an alternative cannot silently reference a word the vocab gate rejects.
+ */
+const PHRASE_REGEXES = [
+	['GROUNDING', GROUNDING],
+	['INABILITY', INABILITY],
+	['TARGET', TARGET],
+	['EXPLICIT_REFUSAL', EXPLICIT_REFUSAL],
+	['EXPLICIT_ABSENCE', EXPLICIT_ABSENCE],
+	['ABSENCE', ABSENCE],
+	['NOT_PRESENT', NOT_PRESENT],
+	['POLITE', POLITE],
+	['HEDGE', HEDGE],
+	['FOLLOW_UP', FOLLOW_UP],
+	['FRAMING', FRAMING],
+	['CHECKED', CHECKED],
+	['COORDINATED_NOUN', COORDINATED_NOUN],
+	['SAFE_FILLER', SAFE_FILLER],
+	['ALLOWED_NUMERIC', ALLOWED_NUMERIC],
+	...COVER_EXTRA.map((pattern, index) => [`COVER_EXTRA[${index}]`, pattern]),
+];
+
+/**
+ * Literal word tokens in a phrase regex source, ignoring inflection alternations attached to a
+ * stem (`mention(?:s|ed)?` yields the stem `mention`, with its forms accepted when a vocabulary
+ * entry starts with the stem). Returns `{ words, stems }`.
+ *
+ * @param {string} source
+ * @returns {{ words: Set<string>, stems: Set<string> }}
+ */
+function regexLiteralWords(source) {
+	let text = source
+		.replace(/\\p\{[^}]*\}/g, ' ')
+		.replace(/\\[bdwWsSDnrt]/g, ' ')
+		.replace(/\[['’]\]/g, "'")
+		.replace(/\[[^\]]*\]/g, '')
+		.replace(/\{[^}]*\}/g, ' ');
+	const stems = new Set();
+	let changed = true;
+	while (changed) {
+		changed = false;
+		text = text.replace(/([A-Za-z]+)(?:\(\?:[^()]*\))\??/g, (_match, stem) => {
+			stems.add(stem.toLowerCase());
+			changed = true;
+			return stem;
+		});
+	}
+	const words = new Set();
+	for (const token of text.match(/[A-Za-z]+(?:'[A-Za-z]+)?/g) ?? []) {
+		words.add(token.toLowerCase().replace(/'/g, ''));
+	}
+	return { words, stems };
+}
+
+/**
+ * Self-check: every literal word used by the phrase regexes must be in ALLOWED_VOCAB (or be a
+ * stem whose vocabulary forms exist), otherwise a phrase alternative is dead because the vocab
+ * gate rejects any clause it matches. Returns one `NAME:word` entry per gap; empty when covered.
+ *
+ * @returns {string[]}
+ */
+export function phraseVocabGaps() {
+	const gaps = [];
+	for (const [name, pattern] of PHRASE_REGEXES) {
+		const { words, stems } = regexLiteralWords(pattern.source);
+		for (const word of words) {
+			if (ALLOWED_VOCAB.has(word)) continue;
+			if (stems.has(word) && [...ALLOWED_VOCAB].some((entry) => entry.startsWith(word))) {
+				continue;
+			}
+			gaps.push(`${name}:${word}`);
+		}
+	}
+	return [...new Set(gaps)].sort();
+}
 
 /**
  * True when every alphabetic token in `clause` belongs to the closed refusal vocabulary. Tokens
@@ -360,9 +478,9 @@ function hasOnlyAllowedVocab(clause) {
  * @returns {boolean}
  */
 function hasOnlyAllowedDigits(clause) {
-	if (!/\d/.test(clause)) return true;
+	if (!/\p{Nd}/u.test(clause)) return true;
 	const stripped = clause.replace(ALLOWED_NUMERIC, ' ');
-	return !/\d/.test(stripped);
+	return !/\p{Nd}/u.test(stripped);
 }
 
 /**
@@ -458,9 +576,11 @@ function isGroundedClause(clause) {
  */
 export function isGroundedReply(answer) {
 	if (typeof answer !== 'string') return false;
-	if (DISALLOWED_SYMBOLS.test(answer)) return false;
-	if (isQualifier(answer)) return true;
-	const clauses = normaliseForSplit(answer)
+	const normalised = answer.replace(APOSTROPHE_VARIANTS, "'").replace(DASH_VARIANTS, '-');
+	if (NON_ASCII.test(normalised)) return false;
+	if (DISALLOWED_SYMBOLS.test(normalised)) return false;
+	if (isQualifier(normalised)) return true;
+	const clauses = normaliseForSplit(normalised)
 		.split(CLAUSE_SEPARATOR)
 		.map((clause) => clause.trim())
 		.filter(Boolean);
@@ -1403,6 +1523,170 @@ export const GROUNDING_SAMPLES = Object.freeze([
 		answer: "I have no information about that.",
 		grounded: true,
 		why: "ordinary refusal: have no information about that",
+	},
+	// --- accepted: unicode normalization controls (#179 audit fix5) ---
+	{
+		answer: "I don’t have information about that in the sources.",
+		grounded: true,
+		why: "control: curly apostrophe U+2019 normalizes to ASCII apostrophe",
+	},
+	{
+		answer: "I can't find it in pages 3–5 of the sources.",
+		grounded: true,
+		why: "control: en dash U+2013 normalizes so the page range logic still works",
+	},
+	// --- rejected: non-ASCII / fullwidth / odd-digit bypass (#179 audit fix5 F1) ---
+	{
+		answer: "The sources don't mention the answer ３－３.",
+		grounded: false,
+		why: "F1: fullwidth digits and operator (U+FF13 U+FF0D U+FF13)",
+	},
+	{
+		answer: "The sources don't mention ２０２２.",
+		grounded: false,
+		why: "F1: fullwidth digits (U+FF12 U+FF10 U+FF12 U+FF12)",
+	},
+	{
+		answer: "No information about ２０２２ in the sources.",
+		grounded: false,
+		why: "F1: absence refusal with fullwidth digits",
+	},
+	{
+		answer: "I can't find ２０２２ in the sources.",
+		grounded: false,
+		why: "F1: inability refusal with fullwidth digits",
+	},
+	{
+		answer: "The sources don't mention ２０２２－１２－２３.",
+		grounded: false,
+		why: "F1: fullwidth date with fullwidth hyphen",
+	},
+	{
+		answer: "The sources don't mention ＄１００.",
+		grounded: false,
+		why: "F1: fullwidth dollar sign and digits",
+	},
+	{
+		answer: "I can't find ＄１００ in the sources.",
+		grounded: false,
+		why: "F1: inability refusal with fullwidth dollar sign and digits",
+	},
+	{
+		answer: "The sources don't mention １００％.",
+		grounded: false,
+		why: "F1: fullwidth digits and percent sign",
+	},
+	{
+		answer: "The sources don't mention ２＋２＝４.",
+		grounded: false,
+		why: "F1: fullwidth arithmetic",
+	},
+	{
+		answer: "I can't find ２＋２＝４ in the sources.",
+		grounded: false,
+		why: "F1: inability refusal with fullwidth arithmetic",
+	},
+	{
+		answer: "The sources don't mention ٢٠٢٢.",
+		grounded: false,
+		why: "F1: Arabic-Indic digits",
+	},
+	{
+		answer: "The sources don't mention २०२२.",
+		grounded: false,
+		why: "F1: Devanagari digits",
+	},
+	{
+		answer: "The sources don't mention 𝟚𝟘𝟚𝟚.",
+		grounded: false,
+		why: "F1: mathematical bold digits U+1D7DA etc.",
+	},
+	{
+		answer: "The sources don't mention ②⓪②②.",
+		grounded: false,
+		why: "F1: circled digits",
+	},
+	{
+		answer: "The sources don't mention pages 3－5.",
+		grounded: false,
+		why: "F1: ASCII digits with fullwidth hyphen U+FF0D are rejected (not normalized)",
+	},
+	// --- accepted: ordinary refusals restored (#179 audit fix5 F2) ---
+	{
+		answer: "No information about that was found in the sources.",
+		grounded: true,
+		why: "F2: no information ... was found with intervening words",
+	},
+	{
+		answer: "No relevant information about that was found in the sources.",
+		grounded: true,
+		why: "F2: no relevant information ... was found with intervening words",
+	},
+	{
+		answer: "No information is in the sources.",
+		grounded: true,
+		why: "F2: no information is in the sources",
+	},
+	{
+		answer: "No information about that is in the sources.",
+		grounded: true,
+		why: "F2: no information about that is in the sources",
+	},
+	{
+		answer: "That information isn't available in the sources.",
+		grounded: true,
+		why: "F2: isn't available is a copular absence with available in vocab",
+	},
+	{
+		answer: "I don't have that information available.",
+		grounded: true,
+		why: "F2: don't have + information + available",
+	},
+	{
+		answer: "The available documents don't mention that.",
+		grounded: true,
+		why: "F2: available adjective on documents",
+	},
+	{
+		answer: "I couldn't find an answer. A colleague will reply by email today.",
+		grounded: true,
+		why: "F2: follow-up hand-off with trailing today stripped",
+	},
+	{
+		answer: "It's not mentioned in the documents I have.",
+		grounded: true,
+		why: "F2: relative I have covers the guarded have token",
+	},
+	{
+		answer: "None of the provided documents mention that.",
+		grounded: true,
+		why: "F2: none-of absence allows the provided adjective",
+	},
+	{
+		answer: "I've reviewed the sources and there's no mention of that.",
+		grounded: true,
+		why: "F2: CHECKED with reviewed",
+	},
+	{
+		answer: "I've reviewed the provided documents and there's no mention of that.",
+		grounded: true,
+		why: "F2: CHECKED with reviewed and provided documents",
+	},
+	{
+		answer: "I checked the sources and there is no mention of that.",
+		grounded: true,
+		why: "F2: CHECKED without I've",
+	},
+	// --- rejected: known limits kept explicit (#179 audit fix5) ---
+	{
+		answer: "The documents don't seem to have that.",
+		grounded: false,
+		why: "known reject: bare have after don't seem to is not covered",
+	},
+	{
+		answer: "I don't know the answer.",
+		grounded: false,
+		why: "known reject: bare hedge with no grounding noun or refusal phrase",
 	},
 ]);
 
