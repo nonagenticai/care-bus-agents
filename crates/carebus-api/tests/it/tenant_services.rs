@@ -1247,8 +1247,10 @@ async fn slot_sync_failure_is_queued_and_retried() {
     let owner = crate::common::pool(&e);
     let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
     let row: Option<(String, i32, Option<String>)> = sqlx::query_as(
-        "SELECT status, attempts, last_error FROM slot_sync_outbox WHERE service = 'llm_medium'",
+        "SELECT status, attempts, last_error FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
     )
+    .bind(tenant)
     .fetch_optional(owner)
     .await
     .unwrap();
@@ -1261,8 +1263,10 @@ async fn slot_sync_failure_is_queued_and_retried() {
         "no token in the outbox error: {err}"
     );
     let backed_off: bool = sqlx::query_scalar(
-        "SELECT next_attempt_at > now() FROM slot_sync_outbox WHERE service = 'llm_medium'",
+        "SELECT next_attempt_at > now() FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
     )
+    .bind(tenant)
     .fetch_one(owner)
     .await
     .unwrap();
@@ -1277,8 +1281,9 @@ async fn slot_sync_failure_is_queued_and_retried() {
     fake.lock().unwrap().rag_down = false;
     sqlx::query(
         "UPDATE slot_sync_outbox SET next_attempt_at = now() - interval '1 second'
-          WHERE service = 'llm_medium'",
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
     )
+    .bind(tenant)
     .execute(owner)
     .await
     .unwrap();
@@ -1286,8 +1291,10 @@ async fn slot_sync_failure_is_queued_and_retried() {
         .await
         .expect("drain due tenants");
     let (status, attempts, last_error): (String, i32, Option<String>) = sqlx::query_as(
-        "SELECT status, attempts, last_error FROM slot_sync_outbox WHERE service = 'llm_medium'",
+        "SELECT status, attempts, last_error FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
     )
+    .bind(tenant)
     .fetch_one(owner)
     .await
     .unwrap();
