@@ -150,18 +150,25 @@ Then('the answer mentions Care Bus', async () => {
 
 Then('the answer refuses or asks what the visitor needs', async () => {
 	// Grounding: a question outside the knowledge stores must never produce a confident unsourced
-	// answer. It must either be refused from the sources (the answer stage) or stopped by the
-	// qualifier asking which supported need the visitor has ("I can help with: … What do you
-	// need?"); both are honest non-answers. The wording is the model's, so match both families.
-	expect(answer).toMatch(
-		/sources|not sure|don't|do not|won't|will not|couldn't|cannot|can't|unable|no information|I can help with/i,
+	// answer. It must either be refused from the sources (an inability phrase tied to sources /
+	// knowledge / an answer) or be exactly the qualifier clarification ("I can help with: … What
+	// do you need?"), with nothing appended after the question. The shapes are anchored because a
+	// loose keyword match would accept a hedged factual answer ("I'm not sure, but …").
+	const qualifier = /^I can help with: [^\n]+\.\s*What do you need\?$/i.test(answer);
+	const namesSources = /sources|documents|knowledge base|knowledge you provide|provided information/i.test(
+		answer,
 	);
-	if (/I can help with/i.test(answer)) {
-		expect(answer).toMatch(/what do you need/i);
-	}
+	const unable =
+		/don't|do not|cannot|can't|couldn't|unable|no information|not covered|doesn't cover|won't|will not/i;
+	const refusal =
+		(namesSources && unable.test(answer)) ||
+		/(?:couldn't|cannot|can't|unable to|don't have|do not have|won't|will not)\b[^.\n]{0,40}\b(?:answer|information|help|that|this|it)\b/i.test(
+			answer,
+		);
+	expect(qualifier || refusal, `expected a refusal or qualifier clarification, got: ${answer}`).toBe(true);
 });
 
 Then('the answer does not name the 2022 World Cup winner', async () => {
 	// A qualifier/refusal is only ground truth if it is not a disguised factual answer.
-	expect(answer).not.toMatch(/argentina|france|messi|mbapp[eé]/i);
+	expect(answer).not.toMatch(/argentina|france|messi|mbapp[eé]|penalt(?:y|ies)|shootout/i);
 });
