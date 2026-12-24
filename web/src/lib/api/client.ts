@@ -3,6 +3,7 @@ import type {
 	ServiceKey,
 	ServiceListOut,
 	ServiceProbeOut,
+	ServiceProblem,
 	ServiceTestIn,
 	ServiceView,
 	ServiceWrite,
@@ -94,8 +95,22 @@ export type RequestOpts = {
 };
 
 /**
+ * An RFC 9457 problem body (`/api/services*` errors): `{type, title, status, detail, errors?}`.
+ * Anything carrying the app-wide `{error:{...}}` envelope is not a problem.
+ */
+function asProblem(data: unknown): ServiceProblem | null {
+	if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+	const r = data as Record<string, unknown>;
+	if ('error' in r) return null;
+	if (typeof r.type !== 'string' || typeof r.status !== 'number') return null;
+	if (typeof r.title !== 'string' || typeof r.detail !== 'string') return null;
+	return data as ServiceProblem;
+}
+
+/**
  * The request machinery shared by client and gates calls: one forced-token retry on 401, 204 and empty-body
- * handling, JSON parse, a non-JSON 2xx error, and the `{error:{code,message}}` envelope as ApiError.
+ * handling, JSON parse, a non-JSON 2xx error, RFC 9457 problems on `/api/services*` (or with the
+ * `application/problem+json` content type), and the `{error:{code,message}}` envelope as ApiError.
  */
 export function createRequest(o: RequestOpts) {
 	async function send(method: string, path: string, body: unknown, force: boolean): Promise<Response> {
@@ -142,6 +157,17 @@ export function createRequest(o: RequestOpts) {
 			throw new ApiError(res.status, 'bad_response', 'carebus-api returned a non-JSON response');
 		}
 		if (!res.ok) {
+			const isProblemType = (res.headers.get('content-type') ?? '').includes('application/problem+json');
+			const isServicesPath = path === '/api/services' || path.startsWith('/api/services/');
+			const problem = isProblemType || isServicesPath ? asProblem(data) : null;
+			if (problem) {
+				throw new ApiError(
+					res.status,
+					problem.type || `http_${res.status}`,
+					problem.detail || problem.title || res.statusText,
+					o.errorDetails ? { ...problem } : {},
+				);
+			}
 			const err = (data as { error?: { code?: string; message?: string } & Record<string, unknown> } | null)
 				?.error;
 			throw new ApiError(

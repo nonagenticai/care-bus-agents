@@ -1,7 +1,16 @@
-//! Where carebus-api may send a request on a customer's behalf. Only public internet addresses: never
-//! loopback, private, link-local, CGNAT (the tailnet), cluster or LAN names. Used on save for every source URL and
-//! LLM provider base_url and again, after DNS resolution, before every outbound call ([`pinned_builder`]: api
-//! test-connection, the provider test, the laya gates call, the tenant's qualify client).
+//! Where carebus-api may send a request on a customer's behalf. Two separate destination guards live here:
+//!
+//! - The source/webhook guard ([`pinned_builder`], [`check_url`], [`check_addrs`]): public internet addresses
+//!   only — never loopback, private, link-local, CGNAT (the tailnet), cluster or LAN names. Used on save for
+//!   every source URL and again, after DNS resolution, before every outbound call (api test-connection, the
+//!   webhook/source guards, the laya gates call, the tenant's qualify client).
+//! - The tenant-services destination policy (`docs/contracts/tenant-services/v1/destination-policy.json`,
+//!   [`service_check_and_pin`], [`service_client`], [`service_validate_destination`]): HTTPS only; allows public
+//!   unicast, RFC1918, Tailscale 100.64.0.0/10, IPv6 ULA, `*.internal` and `api.nonagentic.ai`; refuses loopback,
+//!   link-local/metadata, unspecified and multicast; DNS is resolved, every address checked and the connection
+//!   pinned to a checked address at connect.
+//!
+//! The two guards are separate: neither is reused or weakened for the other.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
 use serde::Serialize;

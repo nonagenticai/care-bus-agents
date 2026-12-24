@@ -104,14 +104,19 @@ export interface ServiceProbeOut {
 	detail: string | null;
 }
 
-/** Error envelope: `{"error":{"code":"...","message":"...","fields":[...]}}`. */
+/** One field issue inside an RFC 9457 problem (`errors[]`). */
 export interface ServiceErrorField {
 	field: string;
 	code: string;
 	detail: string;
 }
-export interface ServiceErrorBody {
-	error: { code: string; message: string; fields?: ServiceErrorField[] };
+/** RFC 9457 problem details for `/api/services*` errors (`application/problem+json`). */
+export interface ServiceProblem {
+	type: string;
+	title: string;
+	status: number;
+	detail: string;
+	errors?: ServiceErrorField[];
 }
 
 const VIEW = keyMap<ServiceView>()({
@@ -136,7 +141,13 @@ const PROBE = keyMap<ServiceProbeOut>()({
 	detail: true,
 });
 const ERROR_FIELD = keyMap<ServiceErrorField>()({ field: true, code: true, detail: true });
-const ERROR_BODY = keyMap<ServiceErrorBody>()({ error: true });
+const PROBLEM = keyMap<ServiceProblem>()({
+	type: true,
+	title: true,
+	status: true,
+	detail: true,
+	errors: 'optional',
+});
 
 /** Key maps the services fixtures are held to (tests/unit/services.test.ts). */
 export const SERVICE_SHAPES = {
@@ -144,7 +155,7 @@ export const SERVICE_SHAPES = {
 	VIEW,
 	PROBE,
 	ERROR_FIELD,
-	ERROR_BODY,
+	PROBLEM,
 } as const;
 
 // ---- catalogue -------------------------------------------------------------------------------------------------
@@ -817,16 +828,40 @@ export function toServiceWrite(def: ServiceDefinition, draft: ServiceDraft): Ser
 	return body;
 }
 
-/** POST /api/services/{service}/test: draft overrides; omitted fields use the stored registration. */
-export function toServiceTestInput(def: ServiceDefinition, draft: ServiceDraft): ServiceTestIn {
+function sameSettings(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+	const keys = Object.keys(a);
+	return keys.length === Object.keys(b).length && keys.every((key) => key in b && a[key] === b[key]);
+}
+
+/**
+ * POST /api/services/{service}/test: only fields the operator actually changed from the loaded
+ * view are sent (plus a typed draft token). A probe with no edits sends `{}` so the server keeps
+ * the stored / standard-dependency source instead of marking the probe `draft`.
+ */
+export function toServiceTestInput(
+	def: ServiceDefinition,
+	draft: ServiceDraft,
+	view: ServiceView,
+): ServiceTestIn {
 	const input: ServiceTestIn = {};
 	const url = draft.destination_url.trim();
-	if (url) input.destination_url = url;
-	if (hasProvider(def) && draft.provider.trim()) input.provider = draft.provider.trim();
-	if (draft.api_format) input.api_format = draft.api_format;
-	if (hasModel(def) && draft.model.trim()) input.model = draft.model.trim();
+	if (url && url !== (view.destination_url ?? '')) input.destination_url = url;
+	if (hasProvider(def)) {
+		const provider = draft.provider.trim();
+		if (provider && provider !== (view.provider ?? '')) input.provider = provider;
+	}
+	const effectiveFormat = view.api_format ?? defaultFormat(def);
+	if (draft.api_format && draft.api_format !== effectiveFormat) input.api_format = draft.api_format;
+	if (hasModel(def)) {
+		const model = draft.model.trim();
+		const defaultedModel =
+			def.defaultModel !== null && draft.api_format === def.defaultModelFormat ? def.defaultModel : '';
+		const effectiveModel = view.model ?? defaultedModel;
+		if (model && model !== effectiveModel) input.model = model;
+	}
 	if (!draft.clearToken && draft.token.trim()) input.token = draft.token.trim();
-	input.settings = settingsValue(def, draft.settings);
+	const settings = settingsValue(def, draft.settings);
+	if (!sameSettings(settings, view.settings ?? {})) input.settings = settings;
 	return input;
 }
 
