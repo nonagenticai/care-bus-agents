@@ -20,8 +20,11 @@ use uuid::Uuid;
 pub const MAX_DOCUMENT_BYTES: usize = 10 * 1024 * 1024;
 /// `documents.create` of one 10 MiB image; generous for a slow upload.
 const CREATE_TIMEOUT: Duration = Duration::from_secs(120);
-/// `media.generate_svg` renders one document at a time (~85 s); a queued render must not be cut off.
-pub const SVG_TIMEOUT: Duration = Duration::from_secs(330);
+/// `media.generate_svg` renders one document at a time (~85 s; a hard render measured
+/// 482 s on the 900 s host ceiling). Conveyor's action budget is 1200 s, so this
+/// caller waits 1260 s (action + 60 s margin) and receives conveyor's typed timeout
+/// instead of cutting the call at the old 330 s.
+pub const SVG_TIMEOUT: Duration = Duration::from_secs(1260);
 
 /// conveyor's name as an upstream in log lines and error text.
 pub const NAME: &str = "conveyor";
