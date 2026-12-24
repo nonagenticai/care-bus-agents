@@ -719,6 +719,29 @@ fn check_settings_value(spec: &ServiceSpec, value: &Value, issues: &mut Vec<Fiel
     }
 }
 
+/// Whether `field` is listed for `spec` in `required_fields` or `optional_fields` (parity with
+/// the sibling apps' `check_write_fields`). `api_format` and `settings` are validated by their own
+/// rules (formats / closed settings schema) and are not gated here.
+fn field_allowed(spec: &ServiceSpec, field: &str) -> bool {
+    spec.required_fields.iter().any(|f| f == field)
+        || spec.optional_fields.iter().any(|f| f == field)
+}
+
+fn check_field_allowed(
+    spec: &ServiceSpec,
+    field: &str,
+    present: bool,
+    issues: &mut Vec<FieldIssue>,
+) {
+    if present && !field_allowed(spec, field) {
+        issues.push(issue(
+            field,
+            "invalid_field",
+            format!("{field} is not a field of {}", spec.key),
+        ));
+    }
+}
+
 fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec<FieldIssue>> {
     let Value::Object(map) = body else {
         return Err(vec![issue(
@@ -831,6 +854,16 @@ fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec
             }
             _ => {}
         }
+    }
+    // Per-service field set: a field outside required_fields ∪ optional_fields is refused like the
+    // sibling agent's check_write_fields (e.g. `provider` on image_gen, `model` on docling).
+    for (field, present) in [
+        ("destination_url", out.destination_url.is_some()),
+        ("provider", out.provider.is_some()),
+        ("model", out.model.is_some()),
+        ("token", out.token_supplied),
+    ] {
+        check_field_allowed(spec, field, present, &mut issues);
     }
     if issues.is_empty() {
         Ok(out)
@@ -1180,7 +1213,7 @@ pub async fn set(
     tx.commit().await?;
 
     if spec.slot_sync.is_some() {
-        // The endpoint trigger (migration 0046) enqueued the durable slot-sync row; attempt it
+        // The endpoint trigger (migrations 0046/0047) enqueued the durable slot-sync row; attempt it
         // inline, leaving a failure queued for the background drainer with backoff.
         if let Err(e) = drain_slot_sync(st, ctx.tenant).await {
             tracing::warn!(error = ?e, "inline slot sync drain failed");
@@ -1275,8 +1308,16 @@ fn parse_draft(spec: &ServiceSpec, body: &Value) -> Result<Draft, Vec<FieldIssue
                 if let Some(s) =
                     string_field("provider", value, &mut issues).filter(|s| !s.is_empty())
                 {
-                    d.provider = Some(s);
-                    d.used = true;
+                    if s.chars().count() > MAX_PROVIDER_CHARS {
+                        issues.push(issue(
+                            "provider",
+                            "invalid_field",
+                            format!("provider must be at most {MAX_PROVIDER_CHARS} characters"),
+                        ));
+                    } else {
+                        d.provider = Some(s);
+                        d.used = true;
+                    }
                 }
             }
             "api_format" => {
@@ -1298,8 +1339,16 @@ fn parse_draft(spec: &ServiceSpec, body: &Value) -> Result<Draft, Vec<FieldIssue
             "model" => {
                 if let Some(s) = string_field("model", value, &mut issues).filter(|s| !s.is_empty())
                 {
-                    d.model = Some(s);
-                    d.used = true;
+                    if s.chars().count() > MAX_MODEL_CHARS {
+                        issues.push(issue(
+                            "model",
+                            "invalid_field",
+                            format!("model must be at most {MAX_MODEL_CHARS} characters"),
+                        ));
+                    } else {
+                        d.model = Some(s);
+                        d.used = true;
+                    }
                 }
             }
             "token" => {
@@ -1330,6 +1379,32 @@ fn parse_draft(spec: &ServiceSpec, body: &Value) -> Result<Draft, Vec<FieldIssue
                 }
             }
             _ => {}
+        }
+    }
+    // Validation parity with the agent's draft merge: per-service fields, closed values and lengths.
+    for (field, present) in [
+        ("destination_url", d.destination_url.is_some()),
+        ("provider", d.provider.is_some()),
+        ("model", d.model.is_some()),
+        ("token", d.token.is_some()),
+    ] {
+        check_field_allowed(spec, field, present, &mut issues);
+    }
+    for (field, allowed) in &spec.closed_field_values {
+        let value = match field.as_str() {
+            "provider" => d.provider.as_deref(),
+            "api_format" => d.api_format.as_deref(),
+            "model" => d.model.as_deref(),
+            _ => None,
+        };
+        if let Some(v) = value
+            && !allowed.iter().any(|a| a == v)
+        {
+            issues.push(issue(
+                field,
+                "invalid_field",
+                format!("{field} must be one of: {}", allowed.join(", ")),
+            ));
         }
     }
     if issues.is_empty() {
@@ -1866,8 +1941,6 @@ async fn resolve_strata_target(
 
 // ---- local slot sync, durable outbox and drift reconcile ----------------------------------------
 
-/// The six canonical service keys whose registrations mirror into a strata provider slot.
-pub const SLOT_SERVICES: &[&str] = &["embedding", "reranker", "llm_medium", "ocr", "vlm", "asr"];
 /// Due outbox rows attempted per tenant per drain pass.
 const SLOT_SYNC_BATCH: i64 = 100;
 /// Tenants drained per background tick, and reconciled per reconcile pass (bounded). Bound as

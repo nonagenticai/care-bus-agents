@@ -34,7 +34,7 @@ fn sha256_hex(s: &str) -> String {
 fn contract_files_are_byte_pinned() {
     assert_eq!(
         sha256_hex(CATALOGUE),
-        "7092654efa5c4958c2583c9b28ea497d14357dab60287c9aa5ef993cbdc071cb"
+        "55917435d05f837bea30ecc2d882777dba11350bf2733b7aaddc6b71e1575d61"
     );
     assert_eq!(
         sha256_hex(DESTINATION_POLICY),
@@ -208,7 +208,7 @@ async fn the_services_api_is_admin_only_write_only_and_validated() {
     )
     .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
-    assert_eq!(b["error"]["code"], "clear_token_conflict");
+    assert_eq!(b["type"], "clear_token_conflict");
     let (s, b) = services_put(
         &e,
         "llm_small",
@@ -292,11 +292,11 @@ async fn the_services_api_is_admin_only_write_only_and_validated() {
     for (service, body, code) in cases {
         let (s, b) = services_put(&e, service, &admin(), body).await;
         assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{service} {code}: {b}");
-        assert_eq!(b["error"]["code"], code, "{service}: {b}");
+        assert_eq!(b["type"], code, "{service}: {b}");
     }
     let (s, b) = services_get(&e, "not_a_service").await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
-    assert_eq!(b["error"]["code"], "unknown_service");
+    assert_eq!(b["type"], "unknown_service");
 
     // Allowed destinations (the full policy vector set lives in netguard's unit test).
     for dest in [
@@ -1936,8 +1936,8 @@ async fn overlong_write_fields_are_422_invalid_field() {
     )
     .await;
     assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
-    assert_eq!(b["error"]["code"], "invalid_field", "{b}");
-    let mut fields: Vec<&str> = b["error"]["fields"]
+    assert_eq!(b["type"], "invalid_field", "{b}");
+    let mut fields: Vec<&str> = b["errors"]
         .as_array()
         .expect("field issues")
         .iter()
@@ -1946,7 +1946,7 @@ async fn overlong_write_fields_are_422_invalid_field() {
     fields.sort();
     assert_eq!(fields, ["api_format", "model", "provider"], "{b}");
     assert!(
-        b["error"]["fields"]
+        b["errors"]
             .as_array()
             .unwrap()
             .iter()

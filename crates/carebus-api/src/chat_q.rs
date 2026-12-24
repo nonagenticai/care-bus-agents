@@ -141,7 +141,11 @@ pub async fn qualifier_for(st: &AppState, tenant: Uuid) -> ApiResult<Arc<AnyQual
         st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
     )
     .await
-    .map_err(|r| ApiError::Unprocessable("destination_not_allowed", r.detail()))?;
+    .map_err(|r| match r.reason_code {
+        // A host that does not resolve is an availability failure, not a policy refusal (upstream.rs).
+        "unresolved_host" => ApiError::Upstream("llm_small"),
+        _ => ApiError::Unprocessable("destination_not_allowed", r.detail()),
+    })?;
     let http = builder
         .timeout(carebus::interaction::LLM_TIMEOUT)
         .build()

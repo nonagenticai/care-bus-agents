@@ -55,6 +55,7 @@ mod telegram;
 mod tenancy;
 mod tenancy_config;
 mod tenant_services;
+mod tenant_services_followup_v2;
 mod tenant_settings;
 mod tools;
 mod upstreams;

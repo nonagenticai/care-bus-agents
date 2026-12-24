@@ -60,11 +60,10 @@ Optional:
   `carebus` interaction REPL still accepts `VLLM_LICENSE_TOKEN`, `CAREBUS_LLM_BASE_URL` and `CAREBUS_MODEL` (all
   required together; no defaults in daemon mode).
 - `SERVICE_ACTOR_ID` - care-bus' Keycloak service-account sub (hyphenated, non-nil uuid; malformed stops startup;
-  unset = no actor). Set it on carebus-api, interaction and researcher. Platform-model calls (chat qualifier, research
-  model) made for a tenant send `X-Effective-Tenant-Id`, `X-App-Id: care-bus`, `X-Project-Id` (the tenant-level
-  project: the tenant uuid's 32 hex digits reversed) and `X-Actor-Id` (a research run's creator when it is a uuid
-  subject, else `SERVICE_ACTOR_ID`; omitted when neither). Every strata_rag call sends `X-App-Id: care-bus` and
-  `X-Actor-Id` (the calling person, else `SERVICE_ACTOR_ID`). A tenant's own model provider gets none of these.
+  unset = no actor). Set it on carebus-api, interaction and researcher. Identity headers are sent only to
+  strata_rag calls: every strata_rag call carries `X-Tenant-Id` (the tenant acted for), `X-App-Id: care-bus` and
+  `X-Actor-Id` (the calling person, else `SERVICE_ACTOR_ID`). strata_ingest is bearer-only, and a tenant's own
+  model provider (chat qualifier, research model) gets none of these headers.
 
 An upstream that is unset shows as `unconfigured` in the overview; one that is set but unreachable shows as `down` and as an
 attention item (its proxy routes answer 503 `upstream_unavailable`).

@@ -931,7 +931,7 @@ impl<L: Llm, T: ToolSet, R: Resolver> Runner<L, T, R> {
                         endpoints.insert(use_name, ep.clone());
                         ep
                     }
-                    Err(e) => return self.fail(s, &format!("llm_provider_unusable: {e:#}")).await,
+                    Err(e) => return self.fail(s, &format!("{e:#}")).await,
                 },
             };
             // A write turn offers `submit_report` alone: a model that ignores `tool_choice` cannot wander off.

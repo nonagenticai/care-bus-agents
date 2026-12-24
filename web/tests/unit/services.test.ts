@@ -131,10 +131,14 @@ describe('services fixtures match services.ts', () => {
 		expect(probe.status_class).toBe('2xx');
 
 		const err = read('service_error');
-		expect(keys(err)).toEqual(['error']);
-		expect(keys(err.error)).toEqual(['code', 'fields', 'message']);
-		expect(keys(err.error.fields[0])).toEqual(mapKeys(SERVICE_SHAPES.ERROR_FIELD));
-		expect(err.error.code).toBe('destination_not_allowed');
+		expect(keys(err)).toEqual(mapKeys(SERVICE_SHAPES.PROBLEM));
+		expect(err.title).toBeTruthy();
+		expect(err.status).toBe(422);
+		expect(err.type).toBe('destination_not_allowed');
+		expect(err.detail).toBeTruthy();
+		expect(keys(err.errors[0])).toEqual(mapKeys(SERVICE_SHAPES.ERROR_FIELD));
+		expect(err.errors[0].code).toBe('destination_not_allowed');
+		expect(err.errors[0].field).toBe('destination_url');
 	});
 });
 
@@ -325,21 +329,19 @@ describe('service drafts, validation and request bodies', () => {
 
 	it('Test body uses draft overrides and omits a blank/cleared token', () => {
 		const def = SERVICE_DEFINITIONS.llm_medium;
+		const view = viewOf('llm_medium');
 		const base = {
-			...serviceDraftFor(def, viewOf('llm_medium')),
+			...serviceDraftFor(def, view),
 			destination_url: 'https://draft.example/v1',
 		};
-		const blank = toServiceTestInput(def, base);
-		expect(blank).toEqual({
-			destination_url: 'https://draft.example/v1',
-			provider: 'acme',
-			api_format: 'openai_chat',
-			model: 'model-name',
-			settings: {},
-		});
+		const blank = toServiceTestInput(def, base, view);
+		expect(blank).toEqual({ destination_url: 'https://draft.example/v1' });
 		expect(blank).not.toHaveProperty('token');
-		expect(toServiceTestInput(def, { ...base, token: 'draft-secret' }).token).toBe('draft-secret');
-		expect(toServiceTestInput(def, { ...base, token: 'x', clearToken: true })).not.toHaveProperty('token');
+		expect(blank).not.toHaveProperty('settings');
+		expect(toServiceTestInput(def, { ...base, token: 'draft-secret' }, view).token).toBe('draft-secret');
+		expect(toServiceTestInput(def, { ...base, token: 'x', clearToken: true }, view)).not.toHaveProperty(
+			'token',
+		);
 	});
 
 	it('words source and probe states from the contract', () => {
@@ -383,10 +385,11 @@ describe('services client', () => {
 		expect(calls[4]!.body).toEqual({ provider: 'kling', token: 'draft-secret' });
 	});
 
-	it('passes the error envelope code and fields through', async () => {
+	it('passes the RFC 9457 problem type and errors through', async () => {
 		const fetch = (async () =>
 			new Response(JSON.stringify(read('service_error')), {
 				status: 422,
+				headers: { 'content-type': 'application/problem+json' },
 			})) as unknown as typeof globalThis.fetch;
 		const c = createClient({ baseUrl: 'http://api', token: async () => 't', fetch });
 		await expect(
@@ -394,7 +397,11 @@ describe('services client', () => {
 		).rejects.toMatchObject({
 			status: 422,
 			code: 'destination_not_allowed',
-			details: { fields: expect.any(Array) },
+			details: {
+				type: 'destination_not_allowed',
+				status: 422,
+				errors: expect.any(Array),
+			},
 		});
 	});
 });

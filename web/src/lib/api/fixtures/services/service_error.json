@@ -1,13 +1,13 @@
 {
-  "error": {
-    "code": "destination_not_allowed",
-    "message": "destination address is refused by the destination policy",
-    "fields": [
-      {
-        "field": "destination_url",
-        "code": "destination_not_allowed",
-        "detail": "address is link-local (169.254.0.0/16 or fe80::/10), including 169.254.169.254"
-      }
-    ]
-  }
+  "type": "destination_not_allowed",
+  "title": "Unprocessable Entity",
+  "status": 422,
+  "detail": "address is link-local (169.254.0.0/16 or fe80::/10), including 169.254.169.254",
+  "errors": [
+    {
+      "field": "destination_url",
+      "code": "destination_not_allowed",
+      "detail": "address is link-local (169.254.0.0/16 or fe80::/10), including 169.254.169.254"
+    }
+  ]
 }

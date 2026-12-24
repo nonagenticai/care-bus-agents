@@ -219,7 +219,17 @@ function serviceStore() {
 	const body = fx('services/services') as { services: ServiceRow[] };
 	const services: ServiceRow[] = body.services;
 	const bad = (route: Route, status: number, code: string, message: string) =>
-		ok(route, { error: { code, message } }, status);
+		route.fulfill({
+			status,
+			contentType: 'application/problem+json',
+			body: JSON.stringify({
+				type: code,
+				title: status === 404 ? 'Not Found' : 'Unprocessable Entity',
+				status,
+				detail: message,
+				errors: [{ field: 'service', code, detail: message }],
+			}),
+		});
 	const reset = (row: ServiceRow) => {
 		row.source = row.service.startsWith('strata_') ? 'standard_dependency' : 'unconfigured';
 		row.destination_url = null;

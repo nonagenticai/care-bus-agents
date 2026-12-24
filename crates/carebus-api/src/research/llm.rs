@@ -11,7 +11,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -122,8 +122,12 @@ impl Llm for OpenAiLlm {
 }
 
 /// The contract-format request for `req`: the format's path and auth header, and no care-bus identity
-/// headers (contract v1 BYO). Kept for callers/tests that build a request directly.
-pub fn chat_request(ep: &LlmEndpoint, req: &ChatRequest) -> reqwest::RequestBuilder {
+/// headers (contract v1 BYO). A request that cannot be built is returned as an error; it never
+/// degrades into a bare POST.
+pub fn chat_request(
+    ep: &LlmEndpoint,
+    req: &ChatRequest,
+) -> Result<reqwest::RequestBuilder, LlmError> {
     let endpoint = crate::chat_format::ChatEndpoint {
         api_format: &ep.api_format,
         destination_url: &ep.base_url,
@@ -137,11 +141,7 @@ pub fn chat_request(ep: &LlmEndpoint, req: &ChatRequest) -> reqwest::RequestBuil
         max_tokens: None,
         temperature: None,
     };
-    crate::chat_format::build_request(&ep.client, &endpoint, &request).unwrap_or_else(|_| {
-        ep.client
-            .post(format!("{}/", ep.base_url.trim_end_matches('/')))
-            .json(&json!({}))
-    })
+    crate::chat_format::build_request(&ep.client, &endpoint, &request).map_err(LlmError::from)
 }
 
 /// Parse an OpenAI-compatible chat-completions body through the shared adapter.
@@ -210,6 +210,7 @@ pub async fn resolve_endpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn a_retry_after_header_becomes_a_wait() {
@@ -270,7 +271,7 @@ mod tests {
             tools: vec![],
             tool_choice: None,
         };
-        let built = chat_request(&e, &req).build().unwrap();
+        let built = chat_request(&e, &req).unwrap().build().unwrap();
         assert_eq!(
             built.url().as_str(),
             "https://api.example.com/v1/chat/completions"

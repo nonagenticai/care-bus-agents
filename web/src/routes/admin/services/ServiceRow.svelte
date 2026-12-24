@@ -105,7 +105,7 @@
 		}
 		busy = 'test';
 		try {
-			probe = await api().testService(def.key, toServiceTestInput(def, draft));
+			probe = await api().testService(def.key, toServiceTestInput(def, draft, service));
 		} catch (e) {
 			probe = null;
 			rowError = errorText(e);
