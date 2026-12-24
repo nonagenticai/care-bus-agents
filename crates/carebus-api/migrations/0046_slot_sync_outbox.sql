@@ -45,11 +45,8 @@ CREATE INDEX slot_sync_outbox_due_idx
     ON slot_sync_outbox (tenant_id, next_attempt_at)
     WHERE status <> 'succeeded';
 
-ALTER TABLE slot_sync_outbox ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON slot_sync_outbox FOR ALL
-    USING (tenant_id = app_current_tenant())
-    WITH CHECK (tenant_id = app_current_tenant());
-GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_outbox TO carebus_app;
+-- Sequence usage is needed for the serial outbox id; the five tables get their RLS policy and
+-- carebus_app CRUD grant from the uniform loop below.
 GRANT USAGE, SELECT ON SEQUENCE slot_sync_outbox_id_seq TO carebus_app;
 
 CREATE TABLE slot_sync_state (
@@ -62,12 +59,6 @@ CREATE TABLE slot_sync_state (
     pushed_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (tenant_id, service)
 );
-
-ALTER TABLE slot_sync_state ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON slot_sync_state FOR ALL
-    USING (tenant_id = app_current_tenant())
-    WITH CHECK (tenant_id = app_current_tenant());
-GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_state TO carebus_app;
 
 CREATE TABLE slot_sync_drift (
     tenant_id   uuid NOT NULL DEFAULT app_current_tenant() REFERENCES tenants (id) ON DELETE CASCADE,
@@ -82,23 +73,12 @@ CREATE TABLE slot_sync_drift (
     PRIMARY KEY (tenant_id, service)
 );
 
-ALTER TABLE slot_sync_drift ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON slot_sync_drift FOR ALL
-    USING (tenant_id = app_current_tenant())
-    WITH CHECK (tenant_id = app_current_tenant());
-GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_drift TO carebus_app;
-
 -- The reconcile pass's per-tenant rotation cursor: least-recently-reconciled tenants are visited
 -- first, so a bounded batch visits every tenant eventually (not only the first p_limit by id).
 CREATE TABLE slot_sync_reconcile (
     tenant_id          uuid PRIMARY KEY DEFAULT app_current_tenant() REFERENCES tenants (id) ON DELETE CASCADE,
     last_reconciled_at timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE slot_sync_reconcile ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON slot_sync_reconcile FOR ALL
-    USING (tenant_id = app_current_tenant())
-    WITH CHECK (tenant_id = app_current_tenant());
-GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_reconcile TO carebus_app;
 
 -- Per-tenant drain lease: one drainer per tenant at a time (across replicas). Claimed in a short
 -- transaction, renewed per claimed row, released at the end; rows of a crashed drainer become
@@ -108,11 +88,28 @@ CREATE TABLE slot_sync_lease (
     owner       uuid NOT NULL,
     lease_until timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE slot_sync_lease ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON slot_sync_lease FOR ALL
-    USING (tenant_id = app_current_tenant())
-    WITH CHECK (tenant_id = app_current_tenant());
-GRANT SELECT, INSERT, UPDATE, DELETE ON slot_sync_lease TO carebus_app;
+
+-- Tenant isolation is identical for all five slot-sync tables: RLS on, one FOR ALL policy keyed on
+-- `tenant_id`, and CRUD granted to carebus_app. One loop keeps the five definitions aligned.
+DO $$
+DECLARE
+    tbl text;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'slot_sync_outbox',
+        'slot_sync_state',
+        'slot_sync_drift',
+        'slot_sync_reconcile',
+        'slot_sync_lease'
+    ] LOOP
+        EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tbl);
+        EXECUTE format(
+            'CREATE POLICY tenant_isolation ON %I FOR ALL USING (tenant_id = app_current_tenant()) WITH CHECK (tenant_id = app_current_tenant())',
+            tbl
+        );
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %I TO carebus_app', tbl);
+    END LOOP;
+END $$;
 
 -- Enqueue one active outbox row whenever a slot-synced endpoint row changes. SECURITY DEFINER so
 -- migrations/backfills running as the owner with no tenant GUC still enqueue the row derived from
@@ -152,44 +149,41 @@ CREATE TRIGGER tenant_service_endpoint_slot_sync
 AFTER INSERT OR UPDATE OR DELETE ON tenant_service_endpoint
 FOR EACH ROW EXECUTE FUNCTION slot_sync_enqueue_endpoint();
 
--- The reconcile pass's bounded read across tenants: tenants holding a slot-synced endpoint row,
--- a drift record or an active outbox row, ordered by the reconcile rotation cursor (never
--- reconciled first, then least recently reconciled, then id), so every tenant is eventually
--- visited even when more than p_limit hold slot rows. Only ids leave; the per-tenant work runs
--- inside that tenant's own context.
-CREATE FUNCTION carebus_slot_sync_tenants(p_limit integer)
+-- The bounded read across tenants, shared by both passes: with `p_due` false, reconcile's
+-- candidate tenants (a slot-synced endpoint row, a drift record or an active outbox row), ordered
+-- by the reconcile rotation cursor (never reconciled first, then least recently reconciled, then
+-- id), so every tenant is eventually visited even when more than p_limit hold slot rows; with
+-- `p_due` true, the drainer tick's tenants with an active outbox row due now. Only ids leave; the
+-- per-tenant work runs inside that tenant's own context.
+CREATE FUNCTION carebus_slot_sync_tenants(p_limit integer, p_due boolean)
     RETURNS TABLE (id uuid)
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path = public, pg_temp
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO public, pg_temp
     AS $$
-        SELECT x.tenant_id AS id
-          FROM (
-            SELECT tenant_id FROM tenant_service_endpoint
-             WHERE service IN ('embedding', 'reranker', 'llm_medium', 'ocr', 'vlm', 'asr')
-            UNION
-            SELECT tenant_id FROM slot_sync_drift
-            UNION
-            SELECT tenant_id FROM slot_sync_outbox WHERE status <> 'succeeded'
-        ) x
-          LEFT JOIN slot_sync_reconcile r ON r.tenant_id = x.tenant_id
-         ORDER BY r.last_reconciled_at NULLS FIRST, x.tenant_id
-         LIMIT greatest(p_limit, 0)
+    BEGIN
+        IF p_due THEN
+            RETURN QUERY
+                SELECT DISTINCT tenant_id AS id FROM slot_sync_outbox
+                 WHERE status <> 'succeeded' AND next_attempt_at <= now()
+                 ORDER BY id
+                 LIMIT greatest(p_limit, 0);
+        ELSE
+            RETURN QUERY
+                SELECT x.tenant_id AS id
+                  FROM (
+                    SELECT tenant_id FROM tenant_service_endpoint
+                     WHERE service IN ('embedding', 'reranker', 'llm_medium', 'ocr', 'vlm', 'asr')
+                    UNION
+                    SELECT tenant_id FROM slot_sync_drift
+                    UNION
+                    SELECT tenant_id FROM slot_sync_outbox WHERE status <> 'succeeded'
+                ) x
+                  LEFT JOIN slot_sync_reconcile r ON r.tenant_id = x.tenant_id
+                 ORDER BY r.last_reconciled_at NULLS FIRST, x.tenant_id
+                 LIMIT greatest(p_limit, 0);
+        END IF;
+    END;
     $$;
 
-REVOKE ALL ON FUNCTION carebus_slot_sync_tenants(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION carebus_slot_sync_tenants(integer) TO carebus_app;
-
--- The drainer tick's bounded read across tenants: tenants with an active outbox row due now.
-CREATE FUNCTION carebus_slot_sync_due_tenants(p_limit integer)
-    RETURNS TABLE (id uuid)
-    LANGUAGE sql STABLE SECURITY DEFINER
-    SET search_path = public, pg_temp
-    AS $$
-        SELECT DISTINCT tenant_id AS id FROM slot_sync_outbox
-         WHERE status <> 'succeeded' AND next_attempt_at <= now()
-         ORDER BY id
-         LIMIT greatest(p_limit, 0)
-    $$;
-
-REVOKE ALL ON FUNCTION carebus_slot_sync_due_tenants(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION carebus_slot_sync_due_tenants(integer) TO carebus_app;
+REVOKE ALL PRIVILEGES ON FUNCTION carebus_slot_sync_tenants(integer, boolean) FROM PUBLIC;
+GRANT ALL PRIVILEGES ON FUNCTION carebus_slot_sync_tenants(integer, boolean) TO carebus_app;
