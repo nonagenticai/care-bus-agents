@@ -1873,7 +1873,7 @@ const SLOT_SYNC_BATCH: i64 = 100;
 /// Tenants drained per background tick, and reconciled per reconcile pass (bounded). Bound as
 /// `integer` to match `carebus_slot_sync_tenants(integer, boolean)`.
 const SLOT_SYNC_TENANT_BATCH: i32 = 200;
-const SLOT_SYNC_RECONCILE_BATCH: i32 = 200;
+const SLOT_SYNC_RECONCILE_BATCH: i32 = SLOT_SYNC_TENANT_BATCH;
 const SLOT_SYNC_INTERVAL: Duration = Duration::from_secs(30);
 const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// How long a per-tenant drain lease is held (renewed before each claimed row); longer than one
