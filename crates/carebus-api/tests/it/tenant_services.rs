@@ -1277,7 +1277,7 @@ async fn slot_sync_failure_is_queued_and_retried() {
     );
 
     // Strata recovers; the backoff elapses (simulated) and the ticker drains through its SQL
-    // tenant-entry point (carebus_slot_sync_tenants(integer, boolean)).
+    // tenant-entry point (carebus_slot_sync_due_tenants).
     fake.lock().unwrap().rag_down = false;
     sqlx::query(
         "UPDATE slot_sync_outbox SET next_attempt_at = now() - interval '1 second'
@@ -1480,13 +1480,9 @@ async fn slot_sync_drift_is_detected_repaired_and_cleared() {
     .unwrap();
     let (slot, expected, observed) = drift.expect("drift recorded");
     assert_eq!(slot, "chat");
-    for (key, want) in [
-        ("source", "tenant"),
-        ("base_url", "https://93.184.216.34/v1"),
-        ("model", "chat-local"),
-    ] {
-        assert_eq!(expected[key], want, "expected.{key}");
-    }
+    assert_eq!(expected["source"], "tenant");
+    assert_eq!(expected["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(expected["model"], "chat-local");
     assert_eq!(observed["model"], "chat-stale");
     assert_eq!(observed["base_url"], "https://stale.example/v1");
 
