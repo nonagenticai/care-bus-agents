@@ -866,10 +866,12 @@ async fn local_slot_sync_skips_platform_internal_destinations() {
     assert!(body.get("embed").is_none(), "{body}");
 }
 
-/// Chat always pushes strata_rag's only accepted chat dialect (`openai`), whatever care-bus format the row
-/// saved.
+/// TSCF.1.1: strata_rag's chat client posts `{base_url}/chat/completions`, so only `openai_chat` is
+/// pushed as the `openai` chat dialect. This test previously asserted that every contract chat
+/// format mapped to `openai`; the #183 audit changed that intentionally: the other chat formats are
+/// skipped instead of being pushed wrong.
 #[tokio::test]
-async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
+async fn local_slot_sync_maps_only_openai_chat_to_the_openai_dialect() {
     let (rag, puts) = providers_stub().await;
     let e = crate::common::env_with("ts-slot-chat-dialect", |c| {
         c.source_fetch_allow_loopback = true;
@@ -878,10 +880,34 @@ async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
     })
     .await;
 
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-1",
+            "token": "chat-secret"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    {
+        let got = puts.lock().unwrap();
+        let (_, body) = got.last().expect("the openai_chat sync put");
+        assert_eq!(body["chat"]["dialect"], "openai", "{body}");
+        assert_eq!(body["chat"]["model"], "chat-1", "{body}");
+        assert_eq!(body["chat"]["api_key"], "chat-secret", "{body}");
+    }
+
     for (api_format, model) in [
+        ("inference_router", "router-1"),
         ("anthropic_messages", "claude-1"),
         ("google_generate_content", "gemini-1"),
     ] {
+        let before = puts.lock().unwrap().len();
         let (s, v) = services_put(
             &e,
             "llm_medium",
@@ -897,14 +923,647 @@ async fn local_slot_sync_maps_every_chat_format_to_the_openai_dialect() {
         .await;
         assert_eq!(s, StatusCode::OK, "{api_format}: {v}");
         let got = puts.lock().unwrap();
-        let (_, body) = got.last().expect("the chat sync put");
-        assert_eq!(body["chat"]["dialect"], "openai", "{api_format}: {body}");
-        assert_eq!(body["chat"]["model"], model, "{api_format}: {body}");
+        for (_, body) in got.iter().skip(before) {
+            assert!(
+                body.get("chat").is_none(),
+                "{api_format} must not be pushed as a chat slot: {body}"
+            );
+        }
+    }
+}
+
+/// @verify=TSCF.1.1
+#[tokio::test]
+async fn local_slot_sync_skips_non_openai_chat_formats() {
+    let (rag, puts) = providers_stub().await;
+    let e = crate::common::env_with("ts-slot-chat-skip", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-1",
+            "token": "emb-secret",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Each non-OpenAI chat format is skipped; the tenant's public embedding slot still syncs,
+    // and each save pushes the owner's set exactly once.
+    for (api_format, model) in [
+        ("anthropic_messages", "claude-1"),
+        ("google_generate_content", "gemini-1"),
+        ("inference_router", "router-1"),
+    ] {
+        let before = puts.lock().unwrap().len();
+        let (s, v) = services_put(
+            &e,
+            "llm_medium",
+            &admin(),
+            json!({
+                "destination_url": "https://93.184.216.34/v1",
+                "provider": "acme",
+                "api_format": api_format,
+                "model": model,
+                "token": "chat-secret"
+            }),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{api_format}: {v}");
+        let got = puts.lock().unwrap();
         assert_eq!(
-            body["chat"]["api_key"], "chat-secret",
+            got.len(),
+            before + 1,
+            "{api_format}: one save must push exactly one provider PUT"
+        );
+        let (_, body) = got.get(before).expect("the owner's full-set put");
+        assert!(
+            body.get("chat").is_none(),
+            "{api_format} was pushed as chat: {body}"
+        );
+        assert_eq!(body["embed"]["model"], "embed-1", "{api_format}: {body}");
+        assert_eq!(
+            body["embed"]["api_key"], "emb-secret",
             "{api_format}: {body}"
         );
     }
+}
+
+/// @verify=TSCF.2.1
+#[tokio::test]
+async fn malformed_destination_is_skipped() {
+    let hits: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let log = hits.clone();
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |Json(body): Json<Value>| {
+            let log = log.clone();
+            async move {
+                log.lock().unwrap().push(body);
+                Json(json!({}))
+            }
+        }),
+    );
+    let ingest = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-slot-malformed-dest", |c| {
+        c.service_allow_loopback = true;
+        c.strata_ingest_url = Some(ingest);
+        c.strata_ingest_token = Some(crate::common::fakes::INGEST_TOKEN.into());
+    })
+    .await;
+    let owner = crate::common::pool(&e);
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+
+    for bad in [
+        "not a url",
+        "http://93.184.216.34/v1",
+        "file:///tmp/ocr",
+        "https://user:pw@93.184.216.34/v1",
+    ] {
+        assert_eq!(
+            carebus_api::services::slot_sync_skip_reason(bad)
+                .await
+                .map(|(reason, _)| reason),
+            Some("invalid_destination"),
+            "{bad}"
+        );
+    }
+
+    // The write API refuses a malformed/non-https destination, so seed the row directly: the
+    // slot-sync path itself must fail closed and send no strata PUT.
+    sqlx::query(
+        "INSERT INTO tenant_service_endpoint
+             (tenant_id, service, destination_url, api_format, model, settings, secret_id,
+              version, updated_by)
+         VALUES ($1, 'ocr', 'not a url', '/v1/ocr', 'ocr-1', '{}'::jsonb, $2, 1, 'test')",
+    )
+    .bind(tenant)
+    .bind(Uuid::new_v4())
+    .execute(owner)
+    .await
+    .unwrap();
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
+        .await
+        .expect("drain");
+    assert!(
+        hits.lock().unwrap().is_empty(),
+        "no strata PUT for an unparseable destination"
+    );
+
+    for bad in [
+        "http://93.184.216.34/v1",
+        "file:///tmp/ocr",
+        "https://user:pw@93.184.216.34/v1",
+    ] {
+        sqlx::query(
+            "UPDATE tenant_service_endpoint SET destination_url = $1 WHERE service = 'ocr'",
+        )
+        .bind(bad)
+        .execute(owner)
+        .await
+        .unwrap();
+        carebus_api::services::drain_slot_sync(&e.state, tenant)
+            .await
+            .expect("drain");
+        assert!(hits.lock().unwrap().is_empty(), "no strata PUT for {bad}");
+    }
+
+    // Positive control: a valid public destination does push the ocr slot.
+    sqlx::query(
+        "UPDATE tenant_service_endpoint
+            SET destination_url = 'https://93.184.216.34/v1'
+          WHERE service = 'ocr'",
+    )
+    .execute(owner)
+    .await
+    .unwrap();
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
+        .await
+        .expect("drain");
+    let got = hits.lock().unwrap().clone();
+    assert_eq!(
+        got.len(),
+        1,
+        "the valid row must push exactly once: {got:?}"
+    );
+    assert_eq!(got[0]["ocr"]["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(got[0]["ocr"]["dialect"], "mistral");
+}
+
+/// @verify=TSCF.3.1
+#[tokio::test]
+async fn strata_ingest_requests_are_bearer_only() {
+    type Req = (
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let seen: Arc<Mutex<Vec<Req>>> = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().fallback(
+        move |method: axum::http::Method, uri: axum::http::Uri, h: HeaderMap| {
+            let log = log.clone();
+            async move {
+                let hdr = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+                log.lock().unwrap().push((
+                    method.to_string(),
+                    uri.path().to_string(),
+                    hdr("authorization"),
+                    hdr("x-tenant-id"),
+                    hdr("x-app-id"),
+                    hdr("x-actor-id"),
+                ));
+                match uri.path() {
+                    "/api/ingest/jobs" => Json(json!({"jobs": [], "next": null})).into_response(),
+                    _ => Json(json!({})).into_response(),
+                }
+            }
+        },
+    );
+    let stub = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-ingest-bearer", |c| {
+        c.service_allow_loopback = true;
+        c.strata_ingest_url = Some(stub.clone());
+        c.strata_ingest_token = Some(crate::common::fakes::INGEST_TOKEN.into());
+        c.strata_rag_url = Some(stub.clone());
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+
+    // 1. An ingest call.
+    let (s, b) = send(&e.app, get("/api/ingest/jobs", Some(&admin()))).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    // 2. An ingest probe.
+    let (s, b) = services_test(&e, "strata_ingest", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    // 3. An ingest slot sync (ocr -> strata_ingest.ocr).
+    let (s, v) = services_put(
+        &e,
+        "ocr",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "/v1/ocr",
+            "model": "ocr-1",
+            "token": "ocr-secret"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    // 4. A strata_rag probe and slot sync still carry X-Tenant-Id + X-App-Id.
+    let (s, b) = services_test(&e, "strata_rag", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    let (s, v) = services_put(
+        &e,
+        "embedding",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-1",
+            "token": "emb-secret",
+            "settings": {"dimensions": 1024}
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    let got = seen.lock().unwrap().clone();
+    let ingest_auth = format!("Bearer {}", crate::common::fakes::INGEST_TOKEN);
+    let rag_auth = format!("Bearer {}", crate::common::fakes::RAG_TOKEN);
+    let ingest_calls: Vec<&Req> = got
+        .iter()
+        .filter(|r| r.2.as_deref() == Some(ingest_auth.as_str()))
+        .collect();
+    assert!(
+        ingest_calls.len() >= 3,
+        "ingest call, probe and slot sync reached strata_ingest: {got:?}"
+    );
+    let paths: Vec<&str> = ingest_calls.iter().map(|r| r.1.as_str()).collect();
+    assert!(paths.contains(&"/api/ingest/jobs"), "{got:?}");
+    assert!(paths.contains(&"/health"), "{got:?}");
+    assert!(paths.contains(&"/api/tenant/providers"), "{got:?}");
+    for r in &ingest_calls {
+        assert_eq!(r.3, None, "no X-Tenant-Id on strata_ingest: {r:?}");
+        assert_eq!(r.4, None, "no X-App-Id on strata_ingest: {r:?}");
+        assert_eq!(r.5, None, "no X-Actor-Id on strata_ingest: {r:?}");
+    }
+    let rag_calls: Vec<&Req> = got
+        .iter()
+        .filter(|r| r.2.as_deref() == Some(rag_auth.as_str()))
+        .collect();
+    assert!(
+        rag_calls.len() >= 2,
+        "probe and slot sync reached strata_rag: {got:?}"
+    );
+    for r in &rag_calls {
+        assert_eq!(
+            r.3.as_deref(),
+            Some(crate::common::BOOT_TENANT),
+            "X-Tenant-Id on strata_rag: {r:?}"
+        );
+        assert_eq!(
+            r.4.as_deref(),
+            Some("care-bus"),
+            "X-App-Id on strata_rag: {r:?}"
+        );
+    }
+}
+
+/// @verify=TSCF.4.1
+#[tokio::test]
+async fn slot_sync_failure_is_queued_and_retried() {
+    let (e, fake) = crate::common::fakes::sources_env("ts-slot-outbox").await;
+    fake.lock().unwrap().rag_down = true;
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-1",
+            "token": "chat-secret-outbox"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let owner = crate::common::pool(&e);
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let row: Option<(String, i32, Option<String>)> = sqlx::query_as(
+        "SELECT status, attempts, last_error FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
+    )
+    .bind(tenant)
+    .fetch_optional(owner)
+    .await
+    .unwrap();
+    let (status, attempts, last_error) = row.expect("the failed sync persists in the outbox");
+    assert_eq!(status, "failed");
+    assert_eq!(attempts, 1);
+    let err = last_error.expect("a failed row keeps its last error");
+    assert!(
+        !err.contains("chat-secret-outbox"),
+        "no token in the outbox error: {err}"
+    );
+    let backed_off: bool = sqlx::query_scalar(
+        "SELECT next_attempt_at > now() FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert!(backed_off, "a failed sync waits for its backoff");
+    assert!(
+        fake.lock().unwrap().provider_puts.is_empty(),
+        "strata was down: no PUT reached it"
+    );
+
+    // Strata recovers; the backoff elapses (simulated) and the ticker drains through its SQL
+    // tenant-entry point (carebus_slot_sync_due_tenants).
+    fake.lock().unwrap().rag_down = false;
+    sqlx::query(
+        "UPDATE slot_sync_outbox SET next_attempt_at = now() - interval '1 second'
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
+    )
+    .bind(tenant)
+    .execute(owner)
+    .await
+    .unwrap();
+    carebus_api::services::drain_due_slot_sync(&e.state)
+        .await
+        .expect("drain due tenants");
+    let (status, attempts, last_error): (String, i32, Option<String>) = sqlx::query_as(
+        "SELECT status, attempts, last_error FROM slot_sync_outbox
+          WHERE tenant_id = $1 AND service = 'llm_medium'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(status, "succeeded");
+    assert!(attempts >= 2, "attempts counted: {attempts}");
+    assert_eq!(last_error, None);
+    let puts = fake.lock().unwrap().provider_puts.clone();
+    let (service, body) = puts.last().expect("the retried provider push");
+    assert_eq!(service.as_str(), "rag");
+    assert_eq!(body["chat"]["model"], "chat-1");
+    assert_eq!(body["chat"]["dialect"], "openai");
+    assert_eq!(body["chat"]["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(body["chat"]["api_key"], "chat-secret-outbox");
+}
+
+/// A stalled drain of two due rows must not hold a DB transaction or row lock across the provider
+/// HTTP call: a concurrent save for the same tenant completes while the drain is blocked on its
+/// first push, and the drain still converges every outbox row to succeeded with the new state.
+#[tokio::test]
+async fn slot_sync_drain_does_not_block_a_concurrent_save() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::sync::Notify;
+
+    let started = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let log: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let (s_started, s_release, s_calls, s_log) =
+        (started.clone(), release.clone(), calls.clone(), log.clone());
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::put(move |Json(body): Json<Value>| {
+            let (started, release, calls, log) = (
+                s_started.clone(),
+                s_release.clone(),
+                s_calls.clone(),
+                s_log.clone(),
+            );
+            async move {
+                log.lock().unwrap().push(body);
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    started.notify_one();
+                    release.notified().await;
+                }
+                Json(json!({}))
+            }
+        }),
+    );
+    let rag = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-slot-drain-concurrent", |c| {
+        c.source_fetch_allow_loopback = true;
+        c.strata_rag_url = Some(rag);
+        c.strata_rag_token = Some(crate::common::fakes::RAG_TOKEN.into());
+    })
+    .await;
+    let owner = crate::common::pool(&e);
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    // Two due rows (embedding and reranker); each trigger insert enqueues one pending outbox row.
+    for (service, api_format, model, settings) in [
+        (
+            "embedding",
+            "openai_embeddings",
+            "embed-1",
+            json!({"dimensions": 1024}),
+        ),
+        ("reranker", "cohere_rerank", "rerank-1", json!({})),
+    ] {
+        sqlx::query(
+            "INSERT INTO tenant_service_endpoint
+                 (tenant_id, service, destination_url, api_format, model, settings, secret_id,
+                  version, updated_by)
+             VALUES ($1, $2, 'https://93.184.216.34/v1', $3, $4, $5, $6, 1, 'test')",
+        )
+        .bind(tenant)
+        .bind(service)
+        .bind(api_format)
+        .bind(model)
+        .bind(settings)
+        .bind(Uuid::new_v4())
+        .execute(owner)
+        .await
+        .unwrap();
+    }
+    let due: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_outbox WHERE tenant_id = $1 AND status <> 'succeeded'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(due, 2, "two due outbox rows");
+
+    let drain_state = e.state.clone();
+    let drain =
+        tokio::spawn(async move { carebus_api::services::drain_due_slot_sync(&drain_state).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .expect("the drain reached its first provider push");
+
+    // The drain is stalled on the first push; a save for the same tenant/service must complete
+    // promptly (no row lock or pool connection is held across the HTTP call).
+    let admin_token = admin();
+    let save = services_put(
+        &e,
+        "embedding",
+        &admin_token,
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "api_format": "openai_embeddings",
+            "model": "embed-2",
+            "token": "emb-key",
+            "settings": {"dimensions": 1024}
+        }),
+    );
+    let (s, v) = tokio::time::timeout(std::time::Duration::from_secs(5), save)
+        .await
+        .expect("a concurrent save must not wait on the stalled drain");
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    release.notify_one();
+    tokio::time::timeout(std::time::Duration::from_secs(10), drain)
+        .await
+        .expect("the drain finishes once the push is released")
+        .expect("drain task")
+        .expect("drain result");
+    let active: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_outbox WHERE tenant_id = $1 AND status <> 'succeeded'",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(active, 0, "every outbox row converges to succeeded");
+    let puts = log.lock().unwrap().clone();
+    assert!(puts.len() >= 2, "the drain pushed the owner set: {puts:?}");
+    let last = puts.last().expect("the final provider push");
+    assert_eq!(
+        last["embed"]["model"], "embed-2",
+        "the final push carries the concurrent save's state"
+    );
+}
+
+/// @verify=TSCF.4.2
+#[tokio::test]
+async fn slot_sync_drift_is_detected_repaired_and_cleared() {
+    let (e, fake) = crate::common::fakes::sources_env("ts-slot-drift").await;
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": "https://93.184.216.34/v1",
+            "provider": "acme",
+            "api_format": "openai_chat",
+            "model": "chat-local",
+            "token": "chat-secret-drift"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+
+    // Strata's current chat slot drifted to another registration.
+    fake.lock().unwrap().rag_providers.insert(
+        "chat".into(),
+        json!({
+            "source": "tenant",
+            "base_url": "https://stale.example/v1",
+            "dialect": "openai",
+            "model": "chat-stale",
+            "has_api_key": true
+        }),
+    );
+    let report = carebus_api::services::reconcile_slot_sync(&e.state)
+        .await
+        .unwrap();
+    assert_eq!(report.drift_found, 1, "{report:?}");
+    let owner = crate::common::pool(&e);
+    let drift: Option<(String, Value, Value)> = sqlx::query_as(
+        "SELECT slot, expected, observed FROM slot_sync_drift WHERE service = 'llm_medium'",
+    )
+    .fetch_optional(owner)
+    .await
+    .unwrap();
+    let (slot, expected, observed) = drift.expect("drift recorded");
+    assert_eq!(slot, "chat");
+    assert_eq!(expected["source"], "tenant");
+    assert_eq!(expected["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(expected["model"], "chat-local");
+    assert_eq!(observed["model"], "chat-stale");
+    assert_eq!(observed["base_url"], "https://stale.example/v1");
+
+    // The reconcile enqueued the repair; draining pushes the local registration.
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let drained = carebus_api::services::drain_slot_sync(&e.state, tenant)
+        .await
+        .unwrap();
+    assert_eq!(drained.succeeded, 1, "{drained:?}");
+    let puts = fake.lock().unwrap().provider_puts.clone();
+    let (_, body) = puts.last().expect("the repair push");
+    assert_eq!(body["chat"]["model"], "chat-local");
+    assert_eq!(body["chat"]["base_url"], "https://93.184.216.34/v1");
+    assert_eq!(body["chat"]["dialect"], "openai");
+
+    // A second reconcile sees the repaired provider set and clears the drift record.
+    let report = carebus_api::services::reconcile_slot_sync(&e.state)
+        .await
+        .unwrap();
+    assert_eq!(report.drift_cleared, 1, "{report:?}");
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM slot_sync_drift")
+        .fetch_one(owner)
+        .await
+        .unwrap();
+    assert_eq!(left, 0, "drift cleared once aligned");
+    // The reconcile rotation cursor advanced for the visited tenant.
+    let cursor: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM slot_sync_reconcile WHERE tenant_id = $1 AND last_reconciled_at IS NOT NULL",
+    )
+    .bind(tenant)
+    .fetch_one(owner)
+    .await
+    .unwrap();
+    assert_eq!(cursor, 1, "the reconcile rotation cursor records the visit");
+}
+
+/// @verify=TSCF.5.1
+#[tokio::test]
+async fn anthropic_probe_sends_version_header() {
+    type Seen = Arc<Mutex<Vec<(Option<String>, Option<String>)>>>;
+    let seen: Seen = Arc::default();
+    let log = seen.clone();
+    let app = Router::new().route(
+        "/v1/models",
+        axum::routing::get(move |h: HeaderMap| {
+            let log = log.clone();
+            async move {
+                let hdr = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(str::to_string);
+                log.lock()
+                    .unwrap()
+                    .push((hdr("x-api-key"), hdr("anthropic-version")));
+                Json(json!({"data": []}))
+            }
+        }),
+    );
+    let stub = crate::common::fakes::serve(app).await;
+    let e = crate::common::env_with("ts-anthropic-probe", |c| {
+        c.source_fetch_allow_loopback = true;
+    })
+    .await;
+    let (s, v) = services_put(
+        &e,
+        "llm_medium",
+        &admin(),
+        json!({
+            "destination_url": stub,
+            "provider": "acme",
+            "api_format": "anthropic_messages",
+            "model": "claude-1",
+            "token": "anthropic-secret"
+        }),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let (s, b) = services_test(&e, "llm_medium", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["state"], "reachable", "{b}");
+    let got = seen.lock().unwrap().clone();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0.as_deref(), Some("anthropic-secret"));
+    assert_eq!(got[0].1.as_deref(), Some("2023-06-01"));
 }
 
 /// G3 + G2: every synced slot carries its stored api_key (first sync with a sibling row and a
@@ -1027,14 +1686,9 @@ async fn local_slot_sync_strata_admission_does_not_poison() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "dimensions 768 must stay saveable: {v}");
+    // A skipped row that was never pushed sends no provider PUT at all.
     assert!(
-        puts.lock()
-            .unwrap()
-            .last()
-            .unwrap()
-            .1
-            .get("embed")
-            .is_none(),
+        puts.lock().unwrap().is_empty(),
         "an embedding with dims 768 must not be sent to strata"
     );
 

@@ -9,8 +9,9 @@
 //! 201 `{token, expires_at, tenant_id, bundle, app, license_id, token_id}`) as the client-credentials SA
 //! `care-bus-bundle-minter` (secure-apps, realm role `bundle-token-minter`; token URL `LICENSE_SA_TOKEN_URL`). The
 //! token is on the tenant's dependency licence for that tool (licences 078: care-bus requires mcp, strata-rag,
-//! strata-ingest), so strata introspects it, requires its app key and takes the tenant from the licence. We still
-//! send `X-Tenant-Id` (always the same tenant: strata refuses a different one with 403 `tenant_mismatch`).
+//! strata-ingest), so strata introspects it, requires its app key and takes the tenant from the licence. `strata_rag`
+//! still carries `X-Tenant-Id` (always the same tenant: strata refuses a different one with 403 `tenant_mismatch`);
+//! `strata_ingest` is Authorization Bearer only (no `X-Tenant-Id`, `X-App-Id` or `X-Actor-Id`, contract v1).
 //!
 //! A minted token is reused until shortly before its `expires_at` and never logged. Refusals:
 //! - licences 404 (`no_bundle`, `app_not_in_bundle`, `no_app_licence`): 409 `strata_not_licensed_for_tenant`;
@@ -131,10 +132,14 @@ impl BundleTokenConfig {
     }
 }
 
-/// What one strata call is sent with: the bearer and the tenant it acts for.
+/// What one strata call is sent with: the bearer and, for strata_rag, the tenant/app/actor it acts for.
+/// `strata_ingest` is Bearer-only per the tenant-services contract (its token names the tenant; no
+/// `X-Tenant-Id`, `X-App-Id` or `X-Actor-Id` header is sent).
 pub struct StrataCred {
     token: Option<String>,
     tenant: Uuid,
+    /// Which strata service this credential is for: selects the header set in [`Self::auth`].
+    service: StrataApp,
     /// `X-App-Id` (strata_rag only: it relays it to inference-router as the calling app).
     app: Option<&'static str>,
     /// `X-Actor-Id` of a call that names no person (strata_rag only): `SERVICE_ACTOR_ID`.
@@ -157,17 +162,26 @@ impl StrataCred {
         Self {
             token: Some(token),
             tenant,
+            service: app,
             app: app_id,
             actor,
         }
     }
 
     pub fn auth(&self) -> Auth<'_> {
-        Auth {
-            token: self.token.as_deref(),
-            tenant: Some(self.tenant),
-            app: self.app,
-            actor: self.actor,
+        match self.service {
+            // strata_ingest is Authorization Bearer only (contract: the tenant comes from the token,
+            // no tenant/app/actor header). strata_rag requires X-Tenant-Id plus X-App-Id/X-Actor-Id.
+            StrataApp::Ingest => Auth {
+                token: self.token.as_deref(),
+                ..Auth::default()
+            },
+            StrataApp::Rag => Auth {
+                token: self.token.as_deref(),
+                tenant: Some(self.tenant),
+                app: self.app,
+                actor: self.actor,
+            },
         }
     }
 }
@@ -177,6 +191,7 @@ impl std::fmt::Debug for StrataCred {
         f.debug_struct("StrataCred")
             .field("token", &self.token.as_ref().map(|_| "[redacted]"))
             .field("tenant", &self.tenant)
+            .field("service", &self.service)
             .field("app", &self.app)
             .field("actor", &self.actor)
             .finish()
@@ -263,6 +278,7 @@ impl StrataTokens {
             return Ok(StrataCred {
                 token: static_token.map(str::to_string),
                 tenant,
+                service: app,
                 app: app_id,
                 actor,
             });
@@ -271,6 +287,7 @@ impl StrataTokens {
         Ok(StrataCred {
             token: Some(token),
             tenant,
+            service: app,
             app: app_id,
             actor,
         })
