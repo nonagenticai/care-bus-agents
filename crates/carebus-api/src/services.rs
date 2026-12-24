@@ -1867,26 +1867,24 @@ async fn resolve_strata_target(
 // ---- local slot sync, durable outbox and drift reconcile ----------------------------------------
 
 /// The six canonical service keys whose registrations mirror into a strata provider slot.
-pub const SLOT_SERVICES: [&str; 6] = ["embedding", "reranker", "llm_medium", "ocr", "vlm", "asr"];
+pub const SLOT_SERVICES: &[&str] = &["embedding", "reranker", "llm_medium", "ocr", "vlm", "asr"];
 /// Due outbox rows attempted per tenant per drain pass.
 const SLOT_SYNC_BATCH: i64 = 100;
 /// Tenants drained per background tick, and reconciled per reconcile pass (bounded). Bound as
 /// `integer` to match `carebus_slot_sync_due_tenants(integer)` /
 /// `carebus_slot_sync_tenants(integer)`.
 const SLOT_SYNC_TENANT_BATCH: i32 = 200;
-const SLOT_SYNC_RECONCILE_BATCH: i32 = 200;
+const SLOT_SYNC_RECONCILE_BATCH: i32 = SLOT_SYNC_TENANT_BATCH;
 const SLOT_SYNC_INTERVAL: Duration = Duration::from_secs(30);
-const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(900);
+const SLOT_SYNC_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// How long a per-tenant drain lease is held (renewed before each claimed row); longer than one
 /// provider push timeout (`SLOT_SYNC_TIMEOUT`), short enough that a crashed drainer recovers.
 const SLOT_SYNC_LEASE_SECS: f64 = 600.0;
 
 fn slot_owner_app(owner: &str) -> Option<StrataApp> {
-    match owner {
-        "strata_rag" => Some(StrataApp::Rag),
-        "strata_ingest" => Some(StrataApp::Ingest),
-        _ => None,
-    }
+    [StrataApp::Rag, StrataApp::Ingest]
+        .into_iter()
+        .find(|app| strata_app_name(*app) == owner)
 }
 
 fn strata_app_name(app: StrataApp) -> &'static str {
@@ -2099,8 +2097,9 @@ async fn slot_entry(
     if let Some(dims) = dims {
         obj["dims"] = json!(dims);
     }
-    if let Some(token) = token.filter(|t| !t.is_empty()) {
-        obj["api_key"] = json!(token);
+    let token = token.filter(|t| !t.is_empty());
+    if let Some(api_key) = token {
+        obj["api_key"] = Value::String(api_key);
     }
     let entry = obj.as_object().cloned().unwrap_or_default();
     SlotDecision::Entry {
@@ -2272,17 +2271,17 @@ async fn sync_slot_owner(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SlotSyncDrained {
     pub succeeded: usize,
-    pub failed: usize,
+    failed: usize,
 }
 
 /// One outbox row claimed for a push (held only in memory while the HTTP call runs; no
-/// transaction or row lock is open across the push).
+/// transaction or row lock is open across the push). `key` is `(id, revision)`: the finalize
+/// UPDATE guards the row by both.
 struct ClaimedSlotSync {
-    id: i64,
+    key: (i64, i64),
     service: String,
     attempts: i32,
     force_push: bool,
-    revision: i64,
 }
 
 /// The outcome of one claimed row's push, applied in a new short transaction.
@@ -2382,11 +2381,10 @@ async fn claim_slot_sync_row(
     tx.commit().await?;
     Ok(row.map(
         |(id, service, attempts, force_push, revision)| ClaimedSlotSync {
-            id,
+            key: (id, revision),
             service,
             attempts,
             force_push,
-            revision,
         },
     ))
 }
@@ -2400,6 +2398,7 @@ async fn finalize_slot_sync_row(
     row: &ClaimedSlotSync,
     outcome: SlotSyncOutcome,
 ) -> ApiResult<bool> {
+    let (id, revision) = row.key;
     let mut tx = begin_scoped(&st.db, tenant, None).await?;
     let n = match outcome {
         SlotSyncOutcome::Pushed => sqlx::query(
@@ -2409,8 +2408,8 @@ async fn finalize_slot_sync_row(
               WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status = 'running'",
         )
         .bind(tenant)
-        .bind(row.id)
-        .bind(row.revision)
+        .bind(id)
+        .bind(revision)
         .execute(&mut *tx)
         .await?
         .rows_affected(),
@@ -2426,8 +2425,8 @@ async fn finalize_slot_sync_row(
                   WHERE tenant_id = $1 AND id = $2 AND revision = $3 AND status = 'running'",
             )
             .bind(tenant)
-            .bind(row.id)
-            .bind(row.revision)
+            .bind(id)
+            .bind(revision)
             .bind(attempts_next)
             .bind(&message)
             .bind(backoff)
@@ -2508,7 +2507,7 @@ pub async fn drain_slot_sync(st: &AppState, tenant: Uuid) -> ApiResult<SlotSyncD
 /// What one [`reconcile_slot_sync`] pass did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SlotSyncReconcile {
-    pub tenants: usize,
+    tenants: usize,
     pub drift_found: usize,
     pub drift_cleared: usize,
     pub unreachable: usize,
@@ -2567,10 +2566,7 @@ async fn reconcile_slot_sync_tenant(
     let mut cleared = 0;
     let mut unreachable = 0;
     for app in [StrataApp::Rag, StrataApp::Ingest] {
-        let owner = match app {
-            StrataApp::Rag => "strata_rag",
-            StrataApp::Ingest => "strata_ingest",
-        };
+        let owner = strata_app_name(app);
         let (base, cred) = match strata_target(st, tenant, app).await {
             Ok(Some(t)) => t,
             Ok(None) => continue,
@@ -2708,6 +2704,19 @@ async fn mark_reconcile_cursor(st: &AppState, tenant: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
+/// Bounded cross-tenant read shared by the drain and reconcile passes; only tenant ids leave it.
+async fn slot_sync_tenant_ids(
+    st: &AppState,
+    sql: &'static str,
+    limit: i32,
+) -> ApiResult<Vec<Uuid>> {
+    let tenants = sqlx::query_scalar::<_, Uuid>(sql)
+        .bind(limit)
+        .fetch_all(&st.db)
+        .await?;
+    Ok(tenants)
+}
+
 /// Reconcile a bounded batch of tenants that hold slot-synced rows (or drift/outbox rows):
 /// compare the tenant-owned slots against strata's current provider capabilities, record drift in
 /// `slot_sync_drift` and enqueue the repair, and clear a drift record when the slot is aligned or
@@ -2715,11 +2724,12 @@ async fn mark_reconcile_cursor(st: &AppState, tenant: Uuid) -> ApiResult<()> {
 /// The batch is rotated by `slot_sync_reconcile.last_reconciled_at` (least recently reconciled
 /// first), so every tenant is eventually visited even beyond one batch.
 pub async fn reconcile_slot_sync(st: &AppState) -> ApiResult<SlotSyncReconcile> {
-    let tenants: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM carebus_slot_sync_tenants($1::integer)")
-            .bind(SLOT_SYNC_RECONCILE_BATCH)
-            .fetch_all(&st.db)
-            .await?;
+    let tenants = slot_sync_tenant_ids(
+        st,
+        "SELECT id FROM carebus_slot_sync_tenants($1::integer)",
+        SLOT_SYNC_RECONCILE_BATCH,
+    )
+    .await?;
     let mut report = SlotSyncReconcile::default();
     for tenant in tenants {
         match reconcile_slot_sync_tenant(st, tenant).await {
@@ -2743,13 +2753,14 @@ pub async fn reconcile_slot_sync(st: &AppState) -> ApiResult<SlotSyncReconcile> 
 }
 
 /// Drain due outbox rows for a bounded batch of tenants (the background ticker's pass, and the
-/// SQL entry point that lists tenants through `carebus_slot_sync_due_tenants`).
+/// SQL entry point that lists tenants through `carebus_slot_sync_due_tenants(integer)`).
 pub async fn drain_due_slot_sync(st: &AppState) -> ApiResult<()> {
-    let tenants: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM carebus_slot_sync_due_tenants($1::integer)")
-            .bind(SLOT_SYNC_TENANT_BATCH)
-            .fetch_all(&st.db)
-            .await?;
+    let tenants = slot_sync_tenant_ids(
+        st,
+        "SELECT id FROM carebus_slot_sync_due_tenants($1::integer)",
+        SLOT_SYNC_TENANT_BATCH,
+    )
+    .await?;
     for tenant in tenants {
         if let Err(e) = drain_slot_sync(st, tenant).await {
             tracing::warn!(%tenant, error = %e, "slot_sync_drain_failed");
