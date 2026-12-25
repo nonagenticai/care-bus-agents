@@ -124,11 +124,11 @@ async fn services_error_is_an_rfc9457_problem() {
 fn contract_files_match_the_new_catalogue_pin() {
     assert_eq!(
         sha256_hex(CATALOGUE),
-        "55917435d05f837bea30ecc2d882777dba11350bf2733b7aaddc6b71e1575d61"
+        "2693128a1813a4e67dbeae6c94f044424b2e96984b03ccca041296c9415db909"
     );
     assert_eq!(
         sha256_hex(DESTINATION_POLICY),
-        "bf1d9082552955492bfe56c9337a523827de2ac1bf3d7702491f6e7170f729b4"
+        "dbc6f095fb67fb3c70e08a050d7e4c97c9e8642db2d876ebc7ccc4ffcaa14f0f"
     );
 }
 

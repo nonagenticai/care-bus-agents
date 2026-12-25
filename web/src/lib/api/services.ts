@@ -30,6 +30,7 @@ export const SERVICE_KEYS = [
 	'unlimited_svg',
 	'jeveration',
 	'docling',
+	'media_discovery',
 	'strata_rag',
 	'strata_ingest',
 ] as const;
@@ -116,6 +117,8 @@ export interface ServiceProblem {
 	title: string;
 	status: number;
 	detail: string;
+	instance?: string | null;
+	request_id?: string | null;
 	errors?: ServiceErrorField[];
 }
 
@@ -146,6 +149,8 @@ const PROBLEM = keyMap<ServiceProblem>()({
 	title: true,
 	status: true,
 	detail: true,
+	instance: 'optional-null',
+	request_id: 'optional-null',
 	errors: 'optional',
 });
 
@@ -191,6 +196,7 @@ export const SERVICE_GROUPS: readonly ServiceGroupDefinition[] = [
 			'unlimited_svg',
 			'jeveration',
 			'docling',
+			'media_discovery',
 		],
 	},
 	{ key: 'strata', titleKey: 'admin.services.group.strata', services: ['strata_rag', 'strata_ingest'] },
@@ -460,6 +466,21 @@ export const SERVICE_DEFINITIONS: Record<ServiceKey, ServiceDefinition> = {
 		settings: {},
 		strataStandardDependency: false,
 	},
+	media_discovery: {
+		key: 'media_discovery',
+		label: 'Media discovery',
+		group: 'models',
+		providerLabel: null,
+		formats: ['native'],
+		requiredFields: ['destination_url', 'token'],
+		optionalFields: [],
+		requiredAnyOf: [],
+		closedFieldValues: {},
+		defaultModel: null,
+		defaultModelFormat: null,
+		settings: {},
+		strataStandardDependency: false,
+	},
 	strata_rag: {
 		key: 'strata_rag',
 		label: 'Strata RAG',
@@ -584,13 +605,19 @@ function ipv4Parts(host: string): [number, number, number, number] | null {
 	return [nums[0]!, nums[1]!, nums[2]!, nums[3]!];
 }
 
-/** Refused IPv4 literals: loopback, link-local/metadata, unspecified, multicast and reserved. */
-function ipv4Refused([a, b]: [number, number, number, number]): boolean {
+/** Refused IPv4 literals: loopback, link-local/metadata, unspecified, multicast and reserved (destination-policy.json). */
+function ipv4Refused([a, b, c]: [number, number, number, number]): boolean {
 	return (
 		a === 0 || // unspecified 0.0.0.0/8
-		a === 127 || // loopback
-		(a === 169 && b === 254) || // link-local / metadata
-		a >= 224 // multicast 224/4 and reserved 240/4
+		a === 127 || // loopback 127.0.0.0/8
+		(a === 169 && b === 254) || // link-local / metadata 169.254.0.0/16
+		a >= 224 || // multicast 224.0.0.0/4 and reserved 240.0.0.0/4
+		(a === 192 && b === 0 && c === 0) || // 192.0.0.0/24 IETF protocol assignments
+		(a === 192 && b === 0 && c === 2) || // 192.0.2.0/24 documentation
+		(a === 192 && b === 88 && c === 99) || // 192.88.99.0/24 6to4 relay anycast
+		(a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15 benchmarking
+		(a === 198 && b === 51 && c === 100) || // 198.51.100.0/24 documentation
+		(a === 203 && b === 0 && c === 113) // 203.0.113.0/24 documentation
 	);
 }
 
@@ -622,7 +649,7 @@ function v6Segments(raw: string): number[] | null {
 	return segs.length === 8 ? segs : null;
 }
 
-/** Refused IPv6 literals: loopback, link-local, metadata, unspecified, multicast (mapped v4 evaluated as v4). */
+/** Refused IPv6 literals: loopback, link-local, metadata, unspecified, multicast and reserved (destination-policy.json). */
 function ipv6Refused(segs: number[]): boolean {
 	const [s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0] = segs;
 	const allZero = segs.every((x) => x === 0);
@@ -632,7 +659,12 @@ function ipv6Refused(segs: number[]): boolean {
 	if (s0 === 0 && s1 === 0 && s2 === 0 && s3 === 0 && s4 === 0 && s5 === 0xffff) {
 		const hi = s6;
 		const lo = s7;
-		return ipv4Refused([hi >> 8, hi & 0xff, lo >> 8, lo & 0xff]);
+		return ipv4Refused([hi >> 8, hi & 0xff, lo >> 8, lo & 0xff]); // IPv4-mapped as IPv4
+	}
+	if (s0 === 0x64 && s1 === 0xff9b && s2 === 0 && s3 === 0 && s4 === 0 && s5 === 0) {
+		const hi = s6;
+		const lo = s7;
+		return ipv4Refused([hi >> 8, hi & 0xff, lo >> 8, lo & 0xff]); // NAT64 embedded IPv4
 	}
 	if (
 		s0 === 0xfd00 &&
@@ -647,12 +679,19 @@ function ipv6Refused(segs: number[]): boolean {
 		return true; // fd00:ec2::254 (IPv6 metadata)
 	if ((s0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
 	if ((s0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+	if (s0 === 0 && s1 === 0 && s2 === 0 && s3 === 0 && s4 === 0 && s5 === 0) return true; // ::/96 IPv4-compatible
+	if (s0 === 0x0100 && s1 === 0 && s2 === 0 && s3 === 0) return true; // 100::/64 discard-only
+	if (s0 === 0x2001 && s1 === 0) return true; // 2001::/32 Teredo
+	if (s0 === 0x2001 && s1 === 0x0db8) return true; // 2001:db8::/32 documentation
+	if (s0 === 0x2002) return true; // 2002::/16 6to4
+	if ((s0 & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local
 	return false;
 }
 
 function hostRefused(hostname: string): boolean {
 	const host = hostname.replace(/\.+$/u, '').toLowerCase();
 	if (host === 'localhost' || host.endsWith('.localhost')) return true;
+	if (host === 'internal') return true; // bare host `internal`; only the `.internal` suffix is allowed
 	if (host.startsWith('[') && host.endsWith(']')) {
 		const segs = v6Segments(host.slice(1, -1));
 		return !segs || ipv6Refused(segs);
@@ -664,9 +703,10 @@ function hostRefused(hostname: string): boolean {
 
 /**
  * The destination-policy.json URL rule the browser can apply before sending: HTTPS only, no userinfo,
- * and refused literal loopback/link-local/unspecified/multicast/metadata addresses. RFC1918, Tailscale,
- * IPv6 ULA, `*.internal`, `api.nonagentic.ai` and public hosts are allowed; DNS resolution and address
- * pinning stay server-side. Returns the problem, or '' when the URL is acceptable.
+ * no fragment, and refused literal loopback/link-local/unspecified/multicast/metadata/reserved
+ * addresses and bare host `internal`. RFC1918, Tailscale, IPv6 ULA, `*.internal`, `api.nonagentic.ai`
+ * and public hosts are allowed; a query string is allowed; DNS resolution and address pinning stay
+ * server-side. Returns the problem, or '' when the URL is acceptable.
  */
 export function destinationUrlProblem(raw: string, tr: Translate = english): string {
 	const s = raw.trim();
@@ -682,6 +722,7 @@ export function destinationUrlProblem(raw: string, tr: Translate = english): str
 	if (!u.hostname) return tr('admin.services.err.url_not_url');
 	const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/iu.exec(s)?.[1] ?? '';
 	if (u.username || u.password || authority.includes('@')) return tr('admin.services.err.url_credentials');
+	if (s.includes('#')) return tr('admin.services.err.url_fragment');
 	if (hostRefused(u.hostname)) return tr('admin.services.err.url_refused');
 	return '';
 }
@@ -762,7 +803,9 @@ export function validateServiceDraft(
 		if (problem) e.destination_url = problem;
 	} else if (forSave) {
 		if (isStrata(def)) {
-			const hasToken = !draft.clearToken && (draft.token.trim().length > 0 || view.token_present);
+			// A blank destination_url is not a carrier: the PUT needs a token typed (a token-only
+			// override clears the stored URL; blank/null URL alone is refused by the server).
+			const hasToken = !draft.clearToken && draft.token.trim().length > 0;
 			if (!hasToken) e.destination_url = tr('admin.services.err.strata_any');
 		} else if (def.requiredFields.includes('destination_url')) {
 			e.destination_url = tr('admin.services.err.required', {

@@ -396,6 +396,7 @@ export const de: LocaleCatalog = {
 	'admin.services.err.url_https': 'Verwenden Sie eine https-URL.',
 	'admin.services.err.url_credentials':
 		'Kein Benutzer und kein Passwort in der URL; verwenden Sie das Token.',
+	'admin.services.err.url_fragment': 'Eine URL darf kein #fragment enthalten.',
 	'admin.services.err.url_refused': 'Diese Zieladresse wird von der Zielrichtlinie abgelehnt.',
 	'admin.services.err.format': 'Wählen Sie eines der aufgeführten Formate.',
 	'admin.services.err.provider': 'Wählen Sie einen der aufgeführten Anbieter.',

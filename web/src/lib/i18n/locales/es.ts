@@ -398,6 +398,7 @@ export const es: LocaleCatalog = {
 	'admin.services.err.url_not_url': 'No es una URL.',
 	'admin.services.err.url_https': 'Use una URL https.',
 	'admin.services.err.url_credentials': 'Sin usuario ni contraseña en la URL; use el token.',
+	'admin.services.err.url_fragment': 'Una URL no puede contener un #fragment.',
 	'admin.services.err.url_refused': 'La política de destino rechaza esta dirección de destino.',
 	'admin.services.err.format': 'Elija uno de los formatos listados.',
 	'admin.services.err.provider': 'Elija uno de los proveedores listados.',

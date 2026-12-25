@@ -56,10 +56,12 @@ pub fn router(state: state::AppState) -> Router {
         .fallback(error::fallback)
         .method_not_allowed_fallback(error::method_not_allowed)
         .with_state(state);
-    match cors {
+    let app = match cors {
         Some(layer) => app.layer(layer),
         None => app,
-    }
+    };
+    // Outermost: every response carries `x-request-id`, and handlers can read the extension.
+    app.layer(axum::middleware::from_fn(error::request_id_layer))
 }
 
 /// `None` when no origin is configured: no CORS headers are ever sent.

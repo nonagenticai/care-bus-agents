@@ -418,6 +418,7 @@ export const ar: LocaleCatalog = {
 	'admin.services.err.url_not_url': 'ليس عنوان URL.',
 	'admin.services.err.url_https': 'استخدم عنوان https.',
 	'admin.services.err.url_credentials': 'لا مستخدم ولا كلمة مرور في العنوان؛ استخدم الرمز.',
+	'admin.services.err.url_fragment': 'يجب ألا يحتوي عنوان URL على #fragment.',
 	'admin.services.err.url_refused': 'سياسة الوجهة ترفض هذا العنوان.',
 	'admin.services.err.format': 'اختر أحد التنسيقات المدرجة.',
 	'admin.services.err.provider': 'اختر أحد المزوّدين المدرجين.',

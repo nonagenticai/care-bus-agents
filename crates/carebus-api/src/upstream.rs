@@ -220,12 +220,8 @@ pub async fn call_pinned(
         extra,
     )
     .await?;
-    if reply.status.is_redirection() {
-        return Err(ApiError::Unprocessable(
-            "destination_not_allowed",
-            "the destination answered a redirect, which is not followed".to_string(),
-        ));
-    }
+    crate::netguard::service_status_decision(reply.status.as_u16())
+        .map_err(|denied| ApiError::Unprocessable("destination_not_allowed", denied.detail()))?;
     Ok(reply)
 }
 

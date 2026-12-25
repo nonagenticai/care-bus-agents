@@ -26,9 +26,31 @@ describe('services RFC 9457 problems', () => {
 		expect(err.message).toBe(problem.detail);
 		const details = err.details as unknown as ServiceProblem;
 		expect(details.type).toBe('destination_not_allowed');
+		expect(details.instance).toBe('/api/services/llm_medium');
+		expect(details.request_id).toBe(problem.request_id);
 		expect(details.errors?.[0]).toMatchObject({
 			field: 'destination_url',
 			code: 'destination_not_allowed',
+		});
+	});
+
+	it('accepts a problem without instance or request_id (both optional)', async () => {
+		const problem = {
+			type: 'not_found',
+			title: 'Not Found',
+			status: 404,
+			detail: 'route not found',
+		};
+		const fetch = (async () =>
+			new Response(JSON.stringify(problem), {
+				status: 404,
+				headers: { 'content-type': 'application/problem+json' },
+			})) as unknown as typeof globalThis.fetch;
+		const c = createClient({ baseUrl: 'http://api', token: async () => 't', fetch });
+		await expect(c.service('llm_medium')).rejects.toMatchObject({
+			status: 404,
+			code: 'not_found',
+			message: 'route not found',
 		});
 	});
 });

@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '../../src/lib/api/client';
 import type { Api } from '../../src/lib/api/client';
 import type { ServiceProbeOut, ServiceView } from '../../src/lib/api/services';
 import { app } from '../../src/lib/app.svelte';
@@ -123,6 +124,7 @@ describe('services page structure', () => {
 					'SVG generation',
 					'Jeveration',
 					'Docling conversion',
+					'Media discovery',
 				],
 			],
 			['Data plane', ['Strata RAG', 'Strata ingest']],
@@ -323,6 +325,27 @@ describe('services page actions', () => {
 		await flush();
 		expect(api.saveService).not.toHaveBeenCalled();
 		expect(within(row).getByRole('alert').textContent).toBe('Enter a token for the first save.');
+	});
+
+	it('shows the problem errors[] field issues on a refused save', async () => {
+		const api = fakeApi();
+		(api.saveService as unknown as { mockRejectedValueOnce: (v: unknown) => void }).mockRejectedValueOnce(
+			new ApiError(422, 'invalid_field', 'unknown field bogus', {
+				type: 'invalid_field',
+				title: 'Unprocessable Entity',
+				status: 422,
+				detail: 'unknown field bogus',
+				instance: '/api/services/llm_medium',
+				request_id: 'req-1',
+				errors: [{ field: 'bogus', code: 'invalid_field', detail: 'unknown field bogus' }],
+			}),
+		);
+		render(ServicesPage);
+		await screen.findByRole('heading', { name: 'LLM tiers' });
+		const row = screen.getByRole('row', { name: /Medium LLM/ });
+		await fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
+		await flush();
+		expect(within(row).getByRole('alert').textContent).toContain('bogus: unknown field bogus');
 	});
 
 	it('a tenant_user sees read-only controls with the role hint', async () => {

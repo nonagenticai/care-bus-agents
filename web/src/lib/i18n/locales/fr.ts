@@ -399,6 +399,7 @@ export const fr: LocaleCatalog = {
 	'admin.services.err.url_https': 'Utilisez une URL https.',
 	'admin.services.err.url_credentials':
 		'Pas d’utilisateur ni de mot de passe dans l’URL ; utilisez le jeton.',
+	'admin.services.err.url_fragment': 'Une URL ne doit pas contenir de #fragment.',
 	'admin.services.err.url_refused':
 		'Cette adresse de destination est refusée par la politique de destination.',
 	'admin.services.err.format': 'Choisissez l’un des formats listés.',

@@ -429,11 +429,8 @@ impl LiveTools {
         if raw == reqwest::StatusCode::UNAUTHORIZED {
             return StrataAttempt::Unauthorized;
         }
-        if raw.is_redirection() {
-            return StrataAttempt::Failed(
-                "destination_not_allowed: the destination answered a redirect, which is not followed"
-                    .to_string(),
-            );
+        if let Err(denied) = crate::netguard::service_status_decision(raw.as_u16()) {
+            return StrataAttempt::Failed(format!("destination_not_allowed: {}", denied.detail()));
         }
         if raw.is_server_error() || raw == reqwest::StatusCode::FORBIDDEN {
             tracing::warn!(

@@ -1,5 +1,6 @@
 // Tenant services contract v1: catalogue mirror, DTO types/fixtures, destination policy vectors,
 // form validation and the /api/services client routes.
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -31,6 +32,21 @@ const contract = () =>
 	JSON.parse(readFileSync('../docs/contracts/tenant-services/v1/catalogue.json', 'utf8'));
 const policy = () =>
 	JSON.parse(readFileSync('../docs/contracts/tenant-services/v1/destination-policy.json', 'utf8'));
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex');
+
+describe('contract v2 files are pinned', () => {
+	it('catalogue.json, destination-policy.json and contract.md match the v2 SHA-256 pins', () => {
+		expect(sha256('../docs/contracts/tenant-services/v1/catalogue.json')).toBe(
+			'2693128a1813a4e67dbeae6c94f044424b2e96984b03ccca041296c9415db909',
+		);
+		expect(sha256('../docs/contracts/tenant-services/v1/destination-policy.json')).toBe(
+			'dbc6f095fb67fb3c70e08a050d7e4c97c9e8642db2d876ebc7ccc4ffcaa14f0f',
+		);
+		expect(sha256('../docs/contracts/tenant-services/v1/contract.md')).toBe(
+			'1bdab2519c8321ebea5f265fb0dab355e2ff661851607fcf30849b5ef072c9a6',
+		);
+	});
+});
 
 const viewOf = (key: string, over: Partial<ServiceView> = {}): ServiceView => {
 	const fixture = read('services').services.find((s: ServiceView) => s.service === key);
@@ -102,7 +118,7 @@ describe('services catalogue matches contract catalogue.json', () => {
 });
 
 describe('services fixtures match services.ts', () => {
-	it('lists all 17 services in catalogue order with exact ServiceView keys and no token', () => {
+	it('lists all 18 services in catalogue order with exact ServiceView keys and no token', () => {
 		const body = read('services');
 		expect(keys(body)).toEqual(mapKeys(SERVICE_SHAPES.LIST));
 		expect(body.services.map((s: ServiceView) => s.service)).toEqual([...SERVICE_KEYS]);
@@ -136,9 +152,24 @@ describe('services fixtures match services.ts', () => {
 		expect(err.status).toBe(422);
 		expect(err.type).toBe('destination_not_allowed');
 		expect(err.detail).toBeTruthy();
+		expect(err.instance).toBe('/api/services/llm_medium');
+		expect(typeof err.request_id).toBe('string');
 		expect(keys(err.errors[0])).toEqual(mapKeys(SERVICE_SHAPES.ERROR_FIELD));
 		expect(err.errors[0].code).toBe('destination_not_allowed');
 		expect(err.errors[0].field).toBe('destination_url');
+	});
+
+	it('includes media_discovery in catalogue order and the Models group', () => {
+		expect(SERVICE_KEYS).toContain('media_discovery');
+		expect(SERVICE_KEYS.indexOf('media_discovery')).toBe(SERVICE_KEYS.indexOf('docling') + 1);
+		expect(SERVICE_GROUPS.find((g) => g.key === 'models')!.services).toContain('media_discovery');
+		expect(SERVICE_DEFINITIONS.media_discovery.label).toBe('Media discovery');
+		expect(SERVICE_DEFINITIONS.media_discovery.formats).toEqual(['native']);
+		expect(SERVICE_DEFINITIONS.media_discovery.requiredFields).toEqual(['destination_url', 'token']);
+		const body = read('services');
+		const row = body.services.find((s: ServiceView) => s.service === 'media_discovery');
+		expect(row).toBeTruthy();
+		expect(SERVICE_KEYS).toContain(row.service);
 	});
 });
 
@@ -158,13 +189,41 @@ describe('destination policy vectors', () => {
 		}
 	});
 
-	it('rejects empty, spaces, non-URLs, queries? no — only the contract rules', () => {
+	it('rejects empty, spaces, non-URLs, credentials and fragments; allows a query', () => {
 		expect(destinationUrlProblem('', tr as never)).toBeTruthy();
 		expect(destinationUrlProblem('https://api.example.com/a b', tr as never)).toBeTruthy();
 		expect(destinationUrlProblem('not-a-url', tr as never)).toBeTruthy();
 		expect(destinationUrlProblem('http://api.example.com/v1', tr as never)).toBeTruthy();
 		expect(destinationUrlProblem('https://u:p@api.example.com/v1', tr as never)).toBeTruthy();
+		expect(destinationUrlProblem('https://api.example.com/v1#frag', tr as never)).toBeTruthy();
 		expect(destinationUrlProblem('https://api.example.com/v1?x=1', tr as never)).toBe('');
+	});
+
+	it('mirrors the contract reserved ranges and refuses bare host internal', () => {
+		for (const url of [
+			'https://192.0.2.10/v1',
+			'https://198.18.0.1/v1',
+			'https://240.0.0.1/v1',
+			'https://255.255.255.255/v1',
+			'https://[2001:db8::1]/v1',
+			'https://[::127.0.0.1]/v1',
+			'https://[100::1]/v1',
+			'https://[fec0::1]/v1',
+			'https://internal/v1',
+			'https://internal./v1',
+		])
+			expect(destinationUrlProblem(url, tr as never), url).toBeTruthy();
+		for (const url of [
+			'https://10.0.0.5/v1',
+			'https://172.16.5.4/v1',
+			'https://192.168.1.10/v1',
+			'https://93.184.216.34/v1',
+			'https://[fd12:3456::10]/v1',
+			'https://model.internal/v1',
+			'https://api.nonagentic.ai/v1',
+			'https://api.example.com/v1?api-version=2024-02-01',
+		])
+			expect(destinationUrlProblem(url, tr as never), url).toBe('');
 	});
 });
 
@@ -304,14 +363,17 @@ describe('service drafts, validation and request bodies', () => {
 		expect(toServiceWrite(def, urlOnly)).toMatchObject({ destination_url: 'https://model.internal/v1' });
 	});
 
-	it('clearing a strata URL sends the clearing signal and keeps the stored token', () => {
+	it('clearing a strata URL requires a typed token and sends a token-only override', () => {
 		const def = SERVICE_DEFINITIONS.strata_ingest;
 		const view = viewOf('strata_ingest');
 		const draft = { ...serviceDraftFor(def, view), destination_url: '' };
-		expect(validateServiceDraft(def, draft, view)).toEqual({});
-		const write = toServiceWrite(def, draft);
+		// A blank destination alone is not a carrier (the server refuses it missing_required_field).
+		expect(validateServiceDraft(def, draft, view).destination_url).toBeTruthy();
+		const tokenOnly = { ...draft, token: 'tok' };
+		expect(validateServiceDraft(def, tokenOnly, view)).toEqual({});
+		const write = toServiceWrite(def, tokenOnly);
 		expect(write.destination_url).toBe('');
-		expect(write).not.toHaveProperty('token');
+		expect(write.token).toBe('tok');
 	});
 
 	it('decision_model systemone_jev allows a blank model and omits it so jev-latest applies', () => {

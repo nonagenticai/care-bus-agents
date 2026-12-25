@@ -7,8 +7,8 @@
 //! - The tenant-services destination policy (`docs/contracts/tenant-services/v1/destination-policy.json`,
 //!   [`service_check_and_pin`], [`service_client`], [`service_validate_destination`]): HTTPS only; allows public
 //!   unicast, RFC1918, Tailscale 100.64.0.0/10, IPv6 ULA, `*.internal` and `api.nonagentic.ai`; refuses loopback,
-//!   link-local/metadata, unspecified and multicast; DNS is resolved, every address checked and the connection
-//!   pinned to a checked address at connect.
+//!   link-local/metadata, unspecified, multicast and reserved/non-public ranges; refuses bare host `internal`;
+//!   DNS is resolved, every address checked and the connection pinned to a checked address at connect.
 //!
 //! The two guards are separate: neither is reused or weakened for the other.
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -56,32 +56,40 @@ fn public_v4(ip: Ipv4Addr) -> bool {
         || a == 0 // 0/8 "this network"
         || (a == 100 && (64..=127).contains(&b)) // 100.64/10 CGNAT (the tailnet)
         || (a == 192 && b == 0 && c == 0) // 192.0.0/24 IETF protocol assignments
+        || (a == 192 && b == 88 && c == 99) // 192.88.99/24 6to4 relay anycast (deprecated)
         || (a == 198 && (b == 18 || b == 19)) // 198.18/15 benchmarking
         || a >= 240) // 240/4 reserved
+}
+
+/// 64:ff9b::/96 NAT64 embeds an IPv4 address in its last 32 bits.
+fn nat64_embedded(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let s = ip.segments();
+    (s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0]).then_some(Ipv4Addr::new(
+        (s[6] >> 8) as u8,
+        s[6] as u8,
+        (s[7] >> 8) as u8,
+        s[7] as u8,
+    ))
 }
 
 fn public_v6(ip: Ipv6Addr) -> bool {
     if let Some(v4) = ip.to_ipv4_mapped() {
         return public_v4(v4); // ::ffff:a.b.c.d
     }
-    let s = ip.segments();
-    if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
-        // 64:ff9b::/96 NAT64 embeds an IPv4 address
-        return public_v4(Ipv4Addr::new(
-            (s[6] >> 8) as u8,
-            s[6] as u8,
-            (s[7] >> 8) as u8,
-            s[7] as u8,
-        ));
+    if let Some(v4) = nat64_embedded(ip) {
+        return public_v4(v4); // 64:ff9b::/96 NAT64
     }
+    let s = ip.segments();
     !(ip.is_unspecified()
         || ip.is_loopback()
         || ip.is_multicast()
         || (s[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
         || (s[0] & 0xffc0) == 0xfe80 // fe80::/10 link local
+        || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // 100::/64 discard-only
         || (s[0] == 0x2001 && s[1] == 0x0db8) // 2001:db8::/32 documentation
         || s[0] == 0x2002 // 2002::/16 6to4 embeds an IPv4 address that is not checked
         || (s[0] == 0x2001 && s[1] == 0) // 2001::/32 Teredo embeds an IPv4 address that is not checked
+        || (s[0] & 0xffc0) == 0xfec0 // fec0::/10 site-local
         || s[0..6] == [0, 0, 0, 0, 0, 0]) // ::/96 IPv4-compatible (deprecated), incl. ::a.b.c.d
 }
 
@@ -227,23 +235,31 @@ impl ServiceDenied {
 
 const SVC_LOOPBACK: ServiceDenied = ServiceDenied {
     reason_code: "loopback",
-    message: "address is loopback",
+    message: "address is 127.0.0.0/8, ::1 or an IPv4-mapped loopback",
 };
 const SVC_LINK_LOCAL: ServiceDenied = ServiceDenied {
     reason_code: "link_local",
-    message: "address is link-local",
+    message: "address is link-local (169.254.0.0/16 or fe80::/10), including 169.254.169.254",
 };
 const SVC_IPV6_METADATA: ServiceDenied = ServiceDenied {
     reason_code: "ipv6_metadata",
-    message: "address is the IPv6 metadata address fd00:ec2::254",
+    message: "address is fd00:ec2::254",
 };
 const SVC_UNSPECIFIED: ServiceDenied = ServiceDenied {
     reason_code: "unspecified",
-    message: "address is unspecified",
+    message: "address is 0.0.0.0/8 or ::",
 };
 const SVC_MULTICAST: ServiceDenied = ServiceDenied {
     reason_code: "multicast",
-    message: "address is multicast",
+    message: "address is IPv4 224.0.0.0/4 or IPv6 ff00::/8",
+};
+const SVC_NOT_PUBLIC: ServiceDenied = ServiceDenied {
+    reason_code: "not_public",
+    message: "address is not a globally routable unicast address (reserved, documentation, benchmarking, broadcast, IPv6-compatible, Teredo, 6to4 or site-local range)",
+};
+const SVC_HOST_NOT_ALLOWED: ServiceDenied = ServiceDenied {
+    reason_code: "host_not_allowed",
+    message: "host name is not allowed: only api.nonagentic.ai, the .internal suffix, or a host resolving to an allowed address; bare host internal is refused",
 };
 const SVC_INSECURE_SCHEME: ServiceDenied = ServiceDenied {
     reason_code: "insecure_scheme",
@@ -255,11 +271,15 @@ const SVC_CREDENTIALS: ServiceDenied = ServiceDenied {
 };
 const SVC_INVALID_URL: ServiceDenied = ServiceDenied {
     reason_code: "invalid_url",
-    message: "destination_url is not a valid https URL",
+    message: "URL is not an absolute https URL (parse error, whitespace, missing host) or carries a fragment; a query string is allowed and preserved",
 };
 const SVC_UNRESOLVED: ServiceDenied = ServiceDenied {
     reason_code: "unresolved_host",
-    message: "the host name does not resolve",
+    message: "host name did not resolve",
+};
+const SVC_REDIRECT: ServiceDenied = ServiceDenied {
+    reason_code: "redirect_not_allowed",
+    message: "destination answered a 3xx; redirects are not followed",
 };
 
 /// Decide one address under the service destination policy. Returns the allow reason code, or the
@@ -268,11 +288,15 @@ pub fn service_ip_decision(
     ip: IpAddr,
     allow_loopback: bool,
 ) -> Result<&'static str, ServiceDenied> {
-    // IPv4-mapped IPv6 is evaluated as IPv4 (destination-policy: ipv4_mapped_ipv6).
-    if let IpAddr::V6(v6) = ip
-        && let Some(v4) = v6.to_ipv4_mapped()
-    {
-        return service_ip_decision(IpAddr::V4(v4), allow_loopback);
+    // IPv4-mapped IPv6 is evaluated as IPv4 (destination-policy: ipv4_mapped_ipv6), and NAT64
+    // 64:ff9b::/96 as its embedded IPv4 address.
+    if let IpAddr::V6(v6) = ip {
+        if let Some(v4) = v6.to_ipv4_mapped() {
+            return service_ip_decision(IpAddr::V4(v4), allow_loopback);
+        }
+        if let Some(v4) = nat64_embedded(v6) {
+            return service_ip_decision(IpAddr::V4(v4), allow_loopback);
+        }
     }
     match ip {
         IpAddr::V4(v4) => {
@@ -297,13 +321,10 @@ pub fn service_ip_decision(
                 Ok("allowed_private_rfc1918")
             } else if a == 100 && (64..=127).contains(&b) {
                 Ok("allowed_tailscale")
-            } else if v4.is_broadcast() || a >= 240 {
-                Err(ServiceDenied {
-                    reason_code: "not_unicast",
-                    message: "address is not public unicast",
-                })
-            } else {
+            } else if public_v4(v4) {
                 Ok("allowed_public_unicast")
+            } else {
+                Err(SVC_NOT_PUBLIC)
             }
         }
         IpAddr::V6(v6) => {
@@ -329,8 +350,10 @@ pub fn service_ip_decision(
             }
             if (s[0] & 0xfe00) == 0xfc00 {
                 Ok("allowed_ipv6_ula")
-            } else {
+            } else if public_v6(v6) {
                 Ok("allowed_public_unicast")
+            } else {
+                Err(SVC_NOT_PUBLIC)
             }
         }
     }
@@ -350,10 +373,14 @@ pub fn service_allow_reason(host: &str, ip: IpAddr, allow_loopback: bool) -> &'s
     service_ip_decision(ip, allow_loopback).unwrap_or("allowed_public_unicast")
 }
 
-/// Service-policy URL checks: https only, no userinfo, no fragment (a query string is allowed), and a
-/// literal address must pass [`service_ip_decision`]. Host names are checked after resolution (every answer).
+/// Service-policy URL checks: https only, no userinfo, no fragment, no whitespace (a query string is
+/// allowed and preserved), bare host `internal` refused (`host_not_allowed`), and a literal address
+/// must pass [`service_ip_decision`]. Host names are checked after resolution (every answer).
 pub fn service_check_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Url, ServiceDenied> {
-    let url = reqwest::Url::parse(raw.trim()).map_err(|_| SVC_INVALID_URL)?;
+    if raw.chars().any(char::is_whitespace) {
+        return Err(SVC_INVALID_URL);
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| SVC_INVALID_URL)?;
     if !url.username().is_empty() || url.password().is_some() {
         return Err(SVC_CREDENTIALS);
     }
@@ -364,9 +391,13 @@ pub fn service_check_url(raw: &str, allow_loopback: bool) -> Result<reqwest::Url
         return Err(SVC_INVALID_URL);
     }
     let host = url.host_str().ok_or(SVC_INVALID_URL)?;
-    let bare = host.trim_start_matches('[').trim_end_matches(']');
+    let trimmed = host.trim_end_matches('.');
+    let bare = trimmed.trim_start_matches('[').trim_end_matches(']');
     if let Ok(ip) = bare.parse::<IpAddr>() {
         service_ip_decision(ip, allow_loopback)?;
+    } else if trimmed.eq_ignore_ascii_case("internal") {
+        // Only the `.internal` suffix is admitted; bare host `internal` is refused.
+        return Err(SVC_HOST_NOT_ALLOWED);
     }
     Ok(url)
 }
@@ -406,6 +437,16 @@ pub fn service_connect_decision(
         });
     }
     Ok(*connect.first().unwrap_or(&pinned))
+}
+
+/// The destination-policy response-status rule: a 3xx is refused `redirect_not_allowed` (redirects
+/// are never followed). Other statuses are left to the caller.
+pub fn service_status_decision(status: u16) -> Result<(), ServiceDenied> {
+    if (300..400).contains(&status) {
+        Err(SVC_REDIRECT)
+    } else {
+        Ok(())
+    }
 }
 
 /// Validate a destination URL and, for a host name that resolves, every resolved address (service policy).
@@ -675,13 +716,18 @@ mod tests {
             "224.0.0.1",
             "240.0.0.1",
             "192.0.0.8",
+            "192.88.99.1",
             "198.18.0.1",
+            "198.51.100.7",
+            "203.0.113.7",
             "192.0.2.1",
             "::1",
             "::",
             "fc00::1",
             "fd12:3456::1",
             "fe80::1",
+            "fec0::1",
+            "100::1",
             "ff02::1",
             "::ffff:127.0.0.1",
             "::ffff:10.1.2.3",
@@ -796,28 +842,97 @@ mod tests {
         assert_eq!(denied.reason_code, "invalid_url");
     }
 
+    const DESTINATION_POLICY_JSON: &str =
+        include_str!("../../../docs/contracts/tenant-services/v1/destination-policy.json");
+
+    #[test]
+    fn the_service_destination_policy_file_is_byte_pinned() {
+        use sha2::{Digest, Sha256};
+        assert_eq!(
+            hex::encode(Sha256::digest(DESTINATION_POLICY_JSON.as_bytes())),
+            "dbc6f095fb67fb3c70e08a050d7e4c97c9e8642db2d876ebc7ccc4ffcaa14f0f"
+        );
+    }
+
+    #[test]
+    fn service_policy_refuses_reserved_and_bare_internal() {
+        for (url, code) in [
+            ("https://192.0.2.10/v1", "not_public"),
+            ("https://198.18.0.1/v1", "not_public"),
+            ("https://240.0.0.1/v1", "not_public"),
+            ("https://255.255.255.255/v1", "not_public"),
+            ("https://192.88.99.1/v1", "not_public"),
+            ("https://[2001:db8::1]/v1", "not_public"),
+            ("https://[::127.0.0.1]/v1", "not_public"),
+            ("https://[100::1]/v1", "not_public"),
+            ("https://[fec0::1]/v1", "not_public"),
+            ("https://[2001::1]/v1", "not_public"),
+            ("https://[2002::1]/v1", "not_public"),
+            ("https://[64:ff9b::c000:201]/v1", "not_public"), // NAT64 of 192.0.2.1
+            ("https://internal/v1", "host_not_allowed"),
+            ("https://internal./v1", "host_not_allowed"),
+            ("https://INTERNAL/v1", "host_not_allowed"),
+            ("https://api.example.com/a b", "invalid_url"),
+        ] {
+            let denied = service_check_url(url, false).expect_err(url);
+            assert_eq!(denied.reason_code, code, "{url}");
+        }
+        // Trailing dots on allowed hosts are trimmed for the host rules; a query is preserved.
+        assert!(service_check_url("https://model.internal./v1", false).is_ok());
+        assert!(service_check_url("https://api.nonagentic.ai./v1", false).is_ok());
+        assert_eq!(
+            service_allow_reason("model.internal.", "10.0.0.5".parse().unwrap(), false),
+            "allowed_internal_suffix"
+        );
+        assert_eq!(
+            service_allow_reason(
+                "api.nonagentic.ai.",
+                "93.184.216.34".parse().unwrap(),
+                false
+            ),
+            "allowed_api_nonagentic"
+        );
+        // NAT64 of a public address is allowed public unicast.
+        assert!(service_check_url("https://[64:ff9b::808:808]/v1", false).is_ok());
+    }
+
     #[test]
     fn the_service_destination_policy_vectors_all_agree() {
-        let doc: Value = serde_json::from_str(include_str!(
-            "../../../docs/contracts/tenant-services/v1/destination-policy.json"
-        ))
-        .unwrap();
+        let doc: Value = serde_json::from_str(DESTINATION_POLICY_JSON).unwrap();
         let vectors = doc["vectors"].as_array().unwrap();
+        let addr_list = |v: &Value, key: &str| -> Option<Vec<SocketAddr>> {
+            v.get(key).and_then(Value::as_array).map(|a| {
+                a.iter()
+                    .map(|x| SocketAddr::new(x.as_str().unwrap().parse().unwrap(), 443))
+                    .collect()
+            })
+        };
         let mut checked = 0;
         for v in vectors {
-            if v.get("response_status").is_some() {
-                // A 3xx is a probe outcome (`unexpected_status`); redirects are never followed.
-                assert_eq!(v["reason_code"], "redirect_not_allowed");
-                continue;
-            }
             let url = v["url"].as_str().unwrap();
             let expected = v["expected"].as_str().unwrap();
             let want_reason = v["reason_code"].as_str().unwrap();
+            if let Some(status) = v.get("response_status").and_then(Value::as_u64) {
+                // A 3xx response is refused `redirect_not_allowed`; redirects are never followed.
+                assert!(service_check_url(url, false).is_ok(), "{url}");
+                let initial =
+                    addr_list(v, "resolved_addresses_initial").expect("redirect vector addresses");
+                service_check_addrs(&initial, false).unwrap_or_else(|e| panic!("{url}: {e}"));
+                if let Some(connect) = addr_list(v, "resolved_addresses_connect") {
+                    service_connect_decision(&initial, &connect, false)
+                        .unwrap_or_else(|e| panic!("{url}: {e}"));
+                }
+                let denied =
+                    service_status_decision(status as u16).expect_err("a 3xx response is refused");
+                assert_eq!(expected, "refuse", "{url}");
+                assert_eq!(denied.reason_code, want_reason, "{url}");
+                checked += 1;
+                continue;
+            }
             match service_check_url(url, false) {
                 Err(denied) => {
                     assert_eq!(expected, "refuse", "{url}");
                     assert_eq!(denied.reason_code, want_reason, "{url}");
-                    checked += 1;
                 }
                 Ok(parsed) => {
                     let host = parsed
@@ -826,21 +941,11 @@ mod tests {
                         .trim_start_matches('[')
                         .trim_end_matches(']')
                         .to_string();
-                    let addr_list = |key: &str| -> Option<Vec<SocketAddr>> {
-                        v.get(key).and_then(Value::as_array).map(|a| {
-                            a.iter()
-                                .map(|x| {
-                                    let ip: IpAddr = x.as_str().unwrap().parse().unwrap();
-                                    SocketAddr::new(ip, 443)
-                                })
-                                .collect()
-                        })
-                    };
-                    let initial = match addr_list("resolved_addresses_initial") {
+                    let initial = match addr_list(v, "resolved_addresses_initial") {
                         Some(a) => a,
                         None => vec![SocketAddr::new(host.parse().unwrap(), 443)],
                     };
-                    let connect = addr_list("resolved_addresses_connect");
+                    let connect = addr_list(v, "resolved_addresses_connect");
                     if expected == "refuse" && want_reason == "dns_rebinding" {
                         let connect = connect.expect("rebinding vector has connect addresses");
                         let denied = service_connect_decision(&initial, &connect, false)
@@ -864,11 +969,122 @@ mod tests {
                             }
                         }
                     }
-                    checked += 1;
                 }
             }
+            checked += 1;
         }
-        assert!(checked >= 20, "checked {checked} policy vectors");
+        assert_eq!(checked, vectors.len(), "every policy vector is checked");
+        assert_eq!(checked, 32, "contract v2 has 32 policy vectors");
+    }
+
+    #[test]
+    fn every_emitted_reason_code_is_in_policy_reason_codes() {
+        let doc: Value = serde_json::from_str(DESTINATION_POLICY_JSON).unwrap();
+        let codes: std::collections::BTreeSet<&str> = doc["reason_codes"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut emitted: Vec<&'static str> = Vec::new();
+        for ip in [
+            "127.0.0.1",
+            "::1",
+            "169.254.169.254",
+            "fe80::1",
+            "fd00:ec2::254",
+            "0.0.0.0",
+            "::",
+            "224.0.0.1",
+            "ff02::1",
+            "192.0.2.10",
+            "198.18.0.1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "192.88.99.1",
+            "2001:db8::1",
+            "::127.0.0.1",
+            "100::1",
+            "fec0::1",
+            "2001::1",
+            "2002::1",
+            "64:ff9b::a9fe:a9fe",
+            "::ffff:127.0.0.1",
+        ] {
+            let ip: IpAddr = ip.parse().unwrap();
+            emitted.push(service_ip_decision(ip, false).unwrap_err().reason_code);
+        }
+        emitted.push(
+            service_check_url("http://api.example.com/v1", false)
+                .unwrap_err()
+                .reason_code,
+        );
+        emitted.push(
+            service_check_url("https://u:p@api.example.com/v1", false)
+                .unwrap_err()
+                .reason_code,
+        );
+        emitted.push(
+            service_check_url("https://api.example.com/v1#frag", false)
+                .unwrap_err()
+                .reason_code,
+        );
+        emitted.push(
+            service_check_url("not a url", false)
+                .unwrap_err()
+                .reason_code,
+        );
+        emitted.push(
+            service_check_url("https://internal/v1", false)
+                .unwrap_err()
+                .reason_code,
+        );
+        emitted.push(service_status_decision(302).unwrap_err().reason_code);
+        emitted.push(service_check_addrs(&[], false).unwrap_err().reason_code);
+        let a = |s: &str| s.parse::<SocketAddr>().unwrap();
+        emitted.push(
+            service_connect_decision(
+                &[a("93.184.216.34:443")],
+                &[a("169.254.169.254:443")],
+                false,
+            )
+            .unwrap_err()
+            .reason_code,
+        );
+        // Allow reason codes emitted by the address and host rules.
+        emitted.push(service_ip_decision("10.0.0.5".parse().unwrap(), false).unwrap());
+        emitted.push(service_ip_decision("100.100.100.100".parse().unwrap(), false).unwrap());
+        emitted.push(service_ip_decision("fd12:3456::10".parse().unwrap(), false).unwrap());
+        emitted.push(service_allow_reason(
+            "api.nonagentic.ai",
+            "93.184.216.34".parse().unwrap(),
+            false,
+        ));
+        emitted.push(service_allow_reason(
+            "model.internal",
+            "10.2.3.4".parse().unwrap(),
+            false,
+        ));
+        emitted.push(service_allow_reason(
+            "api.example.com",
+            "93.184.216.34".parse().unwrap(),
+            false,
+        ));
+        for code in &emitted {
+            assert!(
+                codes.contains(code),
+                "emitted reason code {code} is not in destination-policy reason_codes"
+            );
+        }
+        assert!(!codes.contains("not_unicast"));
+        for v in doc["vectors"].as_array().unwrap() {
+            let want = v["reason_code"].as_str().unwrap();
+            assert!(
+                codes.contains(want),
+                "vector {} reason code {want}",
+                v["id"]
+            );
+        }
     }
 
     #[test]

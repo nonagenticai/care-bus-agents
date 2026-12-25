@@ -1,11 +1,15 @@
 use axum::Json;
+use axum::body::Body;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request};
-use axum::http::StatusCode;
+use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::request::Parts;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::de::DeserializeOwned;
-use serde_json::json;
+use serde_json::{Value, json};
+use uuid::Uuid;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -182,9 +186,94 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Unknown route: the same error envelope as everything else.
-pub async fn fallback() -> ApiError {
-    ApiError::NotFound("route".into())
+/// Header carrying the request id in and out.
+pub const X_REQUEST_ID: &str = "x-request-id";
+
+/// The validated (or minted) request id for this request, exposed to handlers as a request extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RequestId(pub String);
+
+fn valid_request_id(s: &str) -> bool {
+    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// Global middleware: accept a valid inbound `x-request-id` (1..=64 chars of `[A-Za-z0-9-]`),
+/// mint a UUID otherwise, expose the id to handlers as a [`RequestId`] extension and echo it as
+/// the response `x-request-id` header.
+pub async fn request_id_layer(mut req: Request, next: Next) -> Response {
+    let inbound = req
+        .headers()
+        .get(X_REQUEST_ID)
+        .and_then(|v| v.to_str().ok())
+        .filter(|v| valid_request_id(v))
+        .map(str::to_owned);
+    let id = inbound.unwrap_or_else(|| Uuid::new_v4().to_string());
+    req.extensions_mut().insert(RequestId(id.clone()));
+    let mut resp = next.run(req).await;
+    if let Ok(value) = HeaderValue::from_str(&id) {
+        resp.headers_mut()
+            .insert(HeaderName::from_static(X_REQUEST_ID), value);
+    }
+    resp
+}
+
+/// An RFC 9457 problem body with `instance` (request path), `request_id` and optional `errors`.
+pub fn problem_value(
+    status: StatusCode,
+    code: &str,
+    detail: &str,
+    instance: &str,
+    request_id: Option<&str>,
+    errors: Option<Value>,
+) -> Value {
+    let title = status.canonical_reason().unwrap_or("Error");
+    let mut problem = json!({
+        "type": code,
+        "title": title,
+        "status": status.as_u16(),
+        "detail": detail,
+        "instance": instance,
+        "request_id": request_id,
+    });
+    if let Some(errors) = errors {
+        problem["errors"] = errors;
+    }
+    problem
+}
+
+/// The `/api/services*` paths answer RFC 9457 problem details, including unmatched paths.
+fn is_services_path(path: &str) -> bool {
+    path == "/api/services" || path.starts_with("/api/services/")
+}
+
+/// Unknown route: an RFC 9457 problem detail under `/api/services*` (the contract), otherwise the
+/// app-wide `{error:{...}}` envelope.
+pub async fn fallback(req: Request) -> Response {
+    let path = req.uri().path().to_string();
+    if is_services_path(&path) {
+        let request_id = req.extensions().get::<RequestId>().map(|r| r.0.clone());
+        let problem = problem_value(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "route not found",
+            &path,
+            request_id.as_deref(),
+            None,
+        );
+        let body = serde_json::to_vec(&problem).unwrap_or_default();
+        let len = body.len();
+        let mut resp = Response::new(Body::from(body));
+        *resp.status_mut() = StatusCode::NOT_FOUND;
+        resp.headers_mut().insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        );
+        if let Ok(value) = HeaderValue::from_str(&len.to_string()) {
+            resp.headers_mut().insert(CONTENT_LENGTH, value);
+        }
+        return resp;
+    }
+    ApiError::NotFound("route".into()).into_response()
 }
 
 /// Known route, wrong method: the same error envelope.

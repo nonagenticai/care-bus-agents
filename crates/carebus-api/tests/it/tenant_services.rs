@@ -34,11 +34,11 @@ fn sha256_hex(s: &str) -> String {
 fn contract_files_are_byte_pinned() {
     assert_eq!(
         sha256_hex(CATALOGUE),
-        "55917435d05f837bea30ecc2d882777dba11350bf2733b7aaddc6b71e1575d61"
+        "2693128a1813a4e67dbeae6c94f044424b2e96984b03ccca041296c9415db909"
     );
     assert_eq!(
         sha256_hex(DESTINATION_POLICY),
-        "bf1d9082552955492bfe56c9337a523827de2ac1bf3d7702491f6e7170f729b4"
+        "dbc6f095fb67fb3c70e08a050d7e4c97c9e8642db2d876ebc7ccc4ffcaa14f0f"
     );
 }
 
@@ -125,11 +125,13 @@ async fn the_services_api_is_admin_only_write_only_and_validated() {
         .iter()
         .map(|v| v["service"].as_str().unwrap())
         .collect();
-    assert_eq!(keys.len(), 17);
+    assert_eq!(keys.len(), 18);
     assert_eq!(keys[0], "llm_small");
-    assert_eq!(keys[16], "strata_ingest");
+    assert_eq!(keys[15], "media_discovery");
+    assert_eq!(keys[17], "strata_ingest");
     assert_eq!(list["services"][0]["source"], "unconfigured");
-    assert_eq!(list["services"][15]["source"], "standard_dependency");
+    assert_eq!(list["services"][15]["source"], "unconfigured");
+    assert_eq!(list["services"][16]["source"], "standard_dependency");
 
     let token = "tok-write-only-7c1d";
     let body = json!({

@@ -140,6 +140,7 @@ export const enAdmin = {
 	'admin.services.err.url_not_url': 'Not a URL.',
 	'admin.services.err.url_https': 'Use an https URL.',
 	'admin.services.err.url_credentials': 'No user or password in the URL; use the token.',
+	'admin.services.err.url_fragment': 'A URL must not carry a #fragment.',
 	'admin.services.err.url_refused': 'This destination address is refused by the destination policy.',
 	'admin.services.err.format': 'Choose one of the listed formats.',
 	'admin.services.err.provider': 'Choose one of the listed providers.',
