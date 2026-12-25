@@ -90,7 +90,7 @@ async fn extension_space_adds_an_area() {
         .find(|c| c["key"] == "retail:returns-desk:returns-b")
         .unwrap();
     assert_fields(
-        &x,
+        x,
         &[
             ("area", "returns-desk"),
             ("origin", "tenant"),
