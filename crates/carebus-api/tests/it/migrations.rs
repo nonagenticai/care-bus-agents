@@ -17,7 +17,7 @@ async fn schema_and_seed_are_in_place() {
     assert_eq!(n("SELECT count(*) FROM context_spaces").await, 5);
     assert_eq!(n("SELECT count(*) FROM ontology_entities").await, 11);
     assert_eq!(n("SELECT count(*) FROM ontology_relations").await, 10);
-    // Every checked-in migration (0001..0047, 46 files) ran successfully on this fresh database.
+    // Every checked-in migration (0001..0048, 47 files) ran successfully on this fresh database.
     assert_eq!(
         n("SELECT count(*) FROM _sqlx_migrations WHERE success").await,
         sqlx::migrate!("./migrations").migrations.len() as i64
