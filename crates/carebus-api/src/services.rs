@@ -108,7 +108,6 @@ pub struct FormatDef {
     pub method: Option<String>,
     #[serde(default)]
     pub path: Option<String>,
-    pub probe_method: String,
     pub probe_path: String,
     #[serde(default)]
     pub default_model: Option<String>,
@@ -140,10 +139,6 @@ pub fn catalogue() -> &'static Catalogue {
 
 pub fn spec(key: &str) -> Option<&'static ServiceSpec> {
     CATALOGUE.services.iter().find(|s| s.key == key)
-}
-
-pub fn is_canonical(key: &str) -> bool {
-    spec(key).is_some()
 }
 
 pub fn format_def(fmt: &str) -> Option<&'static FormatDef> {
@@ -250,6 +245,7 @@ fn legacy_join_endpoint(base: &str, path: &str) -> String {
 
 /// The OpenAI-compatible base URL a chat-completions client (which appends `/chat/completions`)
 /// must use so the full URL equals `destination_url` + the format's contract path.
+#[cfg(test)]
 pub fn chat_base_for_format(dest: &str, api_format: &str) -> Result<String, String> {
     let path = match api_format {
         "openai_chat" => "/v1/chat/completions",
@@ -606,9 +602,6 @@ pub async fn view_of_in(conn: &mut PgConnection, service: &str) -> ApiResult<Ser
 #[derive(Debug, Default)]
 struct ParsedWrite {
     destination_url: Option<String>,
-    /// The `destination_url` key was carried by the request (non-empty, blank or null). A strata PUT
-    /// may carry a blank/null URL as its clearing signal.
-    destination_url_carried: bool,
     provider: Option<String>,
     api_format: Option<String>,
     model: Option<String>,
@@ -768,10 +761,9 @@ fn parse_write_body(spec: &ServiceSpec, body: &Value) -> Result<ParsedWrite, Vec
         }
         match key.as_str() {
             "destination_url" => {
-                if value.is_null() {
-                    out.destination_url_carried = true;
-                } else if let Some(s) = string_field("destination_url", value, &mut issues) {
-                    out.destination_url_carried = true;
+                // Blank or null is not a destination: it does not satisfy `required_any_of`
+                // (contract) and, for strata, clears any stored override URL.
+                if let Some(s) = string_field("destination_url", value, &mut issues) {
                     if s.chars().count() > MAX_URL_CHARS {
                         issues.push(issue(
                             "destination_url",
@@ -1030,11 +1022,11 @@ fn check_write_fields(
         }
     }
 
-    // required_any_of (strata: at least one of destination_url / token carried by the PUT; a
-    // blank/null destination_url is carried as the clearing signal)
+    // required_any_of (strata: at least one non-blank destination_url or a token on the PUT; a
+    // blank/null destination_url does not satisfy the requirement)
     if !spec.required_any_of.is_empty() {
         let satisfied = spec.required_any_of.iter().any(|f| match f.as_str() {
-            "destination_url" => parsed.destination_url_carried,
+            "destination_url" => parsed.destination_url.is_some(),
             "token" => parsed.token_supplied,
             other => parsed_has_field(&parsed, other),
         });
@@ -1080,7 +1072,7 @@ fn check_write_fields(
 
 fn parsed_has_field(p: &ParsedWrite, field: &str) -> bool {
     match field {
-        "destination_url" => p.destination_url_carried,
+        "destination_url" => p.destination_url.is_some(),
         "provider" => p.provider.is_some(),
         "api_format" => p.api_format.is_some(),
         "model" => p.model.is_some(),
@@ -1515,22 +1507,6 @@ pub async fn test(
     } else {
         Some(dest.clone())
     };
-    // A tenant-chosen strata URL must carry the tenant's own token: the deployment/minted
-    // standard-dependency credential is never sent to a tenant-chosen host.
-    if strata_app.is_some() && tenant_destination.is_some() && token.is_none() {
-        return Ok(ServiceProbeOut {
-            service: spec.key.clone(),
-            source,
-            destination_url: response_destination,
-            state: "unconfigured".to_string(),
-            http_status: None,
-            status_class: None,
-            latency_ms: None,
-            detail: Some(
-                "the tenant override URL has no tenant token; no request was sent".to_string(),
-            ),
-        });
-    }
     let Some(fmt) = api_format else {
         return Err(fail(vec![issue(
             "api_format",
@@ -1548,6 +1524,8 @@ pub async fn test(
     let probe_url = join_endpoint(&dest, &path);
 
     let started = Instant::now();
+    // Evaluate the destination policy before the strata token short-circuit: a refused draft or
+    // stored URL is `destination_not_allowed`, not `unconfigured`.
     let (url, builder) = match netguard::service_check_and_pin(
         &probe_url,
         st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
@@ -1574,6 +1552,22 @@ pub async fn test(
             });
         }
     };
+    // A tenant-chosen strata URL must carry the tenant's own token: the deployment/minted
+    // standard-dependency credential is never sent to a tenant-chosen host.
+    if strata_app.is_some() && tenant_destination.is_some() && token.is_none() {
+        return Ok(ServiceProbeOut {
+            service: spec.key.clone(),
+            source,
+            destination_url: response_destination,
+            state: "unconfigured".to_string(),
+            http_status: None,
+            status_class: None,
+            latency_ms: None,
+            detail: Some(
+                "the tenant override URL has no tenant token; no request was sent".to_string(),
+            ),
+        });
+    }
     let client = match builder.build() {
         Ok(c) => c,
         Err(_) => {
@@ -3001,11 +2995,19 @@ mod tests {
                 "unlimited_svg",
                 "jeveration",
                 "docling",
+                "media_discovery",
                 "strata_rag",
                 "strata_ingest"
             ]
         );
         assert_eq!(spec("strata_rag").unwrap().slot_sync, None);
+        let media = spec("media_discovery").unwrap();
+        assert_eq!(media.formats, vec!["native".to_string()]);
+        assert_eq!(
+            media.required_fields,
+            vec!["destination_url".to_string(), "token".to_string()]
+        );
+        assert_eq!(probe_path(media, "native").as_deref(), Some("/health"));
         assert_eq!(
             spec("embedding").unwrap().slot_sync.as_ref().unwrap().slot,
             "embed"

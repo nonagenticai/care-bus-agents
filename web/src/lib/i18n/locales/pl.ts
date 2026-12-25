@@ -398,6 +398,7 @@ export const pl: LocaleCatalog = {
 	'admin.services.err.url_not_url': 'To nie jest URL.',
 	'admin.services.err.url_https': 'Użyj adresu https.',
 	'admin.services.err.url_credentials': 'Brak użytkownika i hasła w URL; użyj tokenu.',
+	'admin.services.err.url_fragment': 'Adres URL nie może zawierać #fragment.',
 	'admin.services.err.url_refused': 'Ten adres docelowy jest odrzucany przez politykę celu.',
 	'admin.services.err.format': 'Wybierz jeden z wymienionych formatów.',
 	'admin.services.err.provider': 'Wybierz jednego z wymienionych dostawców.',

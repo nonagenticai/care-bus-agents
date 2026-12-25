@@ -2,6 +2,8 @@
   "type": "destination_not_allowed",
   "title": "Unprocessable Entity",
   "status": 422,
+  "instance": "/api/services/llm_medium",
+  "request_id": "3f6c1b2a-7d4e-4f5a-9b8c-0d1e2f3a4b5c",
   "detail": "address is link-local (169.254.0.0/16 or fe80::/10), including 169.254.169.254",
   "errors": [
     {

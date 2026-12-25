@@ -73,9 +73,27 @@
 		return Object.values(errs).find(Boolean) ?? '';
 	}
 
+	function fieldIssues(e: ApiError): string {
+		const errors = (e.details as { errors?: unknown }).errors;
+		if (!Array.isArray(errors)) return '';
+		return errors
+			.map((raw) => {
+				const f = raw as { field?: unknown; detail?: unknown; code?: unknown };
+				const field = typeof f.field === 'string' ? f.field : '';
+				const detail = typeof f.detail === 'string' ? f.detail : '';
+				const code = typeof f.code === 'string' ? f.code : '';
+				if (field && detail) return `${field}: ${detail}`;
+				return detail || code;
+			})
+			.filter(Boolean)
+			.join('; ');
+	}
+
 	function errorText(e: unknown): string {
 		if (e instanceof ApiError) {
 			if (e.status === 403) return t('admin.services.err.forbidden');
+			const issues = fieldIssues(e);
+			if (issues) return issues;
 			return `${e.message} (${e.code})`;
 		}
 		return (e as Error)?.message ?? String(e);

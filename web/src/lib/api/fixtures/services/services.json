@@ -158,6 +158,16 @@
       "settings": {}
     },
     {
+      "service": "media_discovery",
+      "source": "tenant",
+      "destination_url": "https://media.example.eu/v1",
+      "provider": null,
+      "api_format": "native",
+      "model": null,
+      "token_present": true,
+      "settings": {}
+    },
+    {
       "service": "strata_rag",
       "source": "standard_dependency",
       "destination_url": null,

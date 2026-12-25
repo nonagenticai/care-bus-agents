@@ -66,10 +66,10 @@ unauthenticated:
 ```console
 $ CAREBUS_API_BIND=127.0.0.1:8198 ./target/debug/carebus-api &
 $ curl -s http://127.0.0.1:8198/health
-{"redis":"ok","db":"ok"}
+{"status":"ok"}
 ```
 
-`redis` and `db` each report `ok` or `down` for the bus and the database respectively.
+`status` is `ok` when the bus and the database answer, and `degraded` otherwise.
 
 To watch a conversation move through the bus, tail one scope's Pub/Sub mirror:
 

@@ -389,6 +389,7 @@ export const he: LocaleCatalog = {
 	'admin.services.err.url_not_url': 'אינו כתובת URL.',
 	'admin.services.err.url_https': 'השתמש בכתובת https.',
 	'admin.services.err.url_credentials': 'אין משתמש או סיסמה בכתובת; השתמש באסימון.',
+	'admin.services.err.url_fragment': 'כתובת URL לא יכולה להכיל #fragment.',
 	'admin.services.err.url_refused': 'כתובת היעד הזו נדחית על ידי מדיניות היעד.',
 	'admin.services.err.format': 'בחר אחד מהפורמטים המוצגים.',
 	'admin.services.err.provider': 'בחר אחד מהספקים המוצגים.',

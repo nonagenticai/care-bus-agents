@@ -409,6 +409,7 @@ export const nl: LocaleCatalog = {
 	'admin.services.err.url_not_url': 'Geen URL.',
 	'admin.services.err.url_https': 'Gebruik een https-URL.',
 	'admin.services.err.url_credentials': 'Geen gebruiker of wachtwoord in de URL; gebruik het token.',
+	'admin.services.err.url_fragment': 'Een URL mag geen #fragment bevatten.',
 	'admin.services.err.url_refused': 'Dit doeladres wordt geweigerd door het doelbeleid.',
 	'admin.services.err.format': 'Kies een van de genoemde formaten.',
 	'admin.services.err.provider': 'Kies een van de genoemde aanbieders.',
