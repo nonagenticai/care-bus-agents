@@ -132,8 +132,9 @@ mod tests {
         ])
         .unwrap();
         let dbg = format!("{c:?}");
-        assert!(!dbg.contains("tok-very-secret"), "{dbg}");
-        assert!(!dbg.contains("hunter2pw"), "{dbg}");
+        for needle in ["tok-very-secret", "hunter2pw"] {
+            assert!(!dbg.contains(needle), "{needle} leaked in {dbg}");
+        }
         assert!(dbg.contains("svc:***@db.example.com:5432/carebus"), "{dbg}");
         assert!(dbg.contains("<redacted>"), "{dbg}");
         assert_eq!(super::redact_url("not a url pw"), "<redacted>");

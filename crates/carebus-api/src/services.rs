@@ -101,16 +101,19 @@ pub struct SlotSpec {
     pub slot: String,
 }
 
+/// An optional catalogue string: absent in the JSON means `None`.
+type OptString = Option<String>;
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct FormatDef {
     pub auth_header: String,
-    #[serde(default)]
-    pub method: Option<String>,
-    #[serde(default)]
-    pub path: Option<String>,
+    #[serde(default = "crate::serde_default::none")]
+    pub method: OptString,
+    #[serde(default = "crate::serde_default::none")]
+    pub path: OptString,
     pub probe_path: String,
-    #[serde(default)]
-    pub default_model: Option<String>,
+    #[serde(default = "crate::serde_default::none")]
+    pub default_model: OptString,
 }
 
 #[derive(Deserialize)]

@@ -32,7 +32,7 @@
 //!   wrong, so it is turned on with the realm cutover.
 use anyhow::{Context, Result};
 
-use crate::config::split_list;
+use crate::config::{bounded_ascii, split_list};
 
 #[derive(Clone)]
 pub struct ClientCredentials {
@@ -186,11 +186,13 @@ fn http_url(k: &str, v: String) -> Result<String> {
     Ok(v)
 }
 
+fn telegram_key_byte(b: u8) -> bool {
+    b.is_ascii_lowercase() || b.is_ascii_digit()
+}
+
 /// `^[a-z0-9]{1,16}$`: what chat-bridge's `ea1` callback parser accepts as the app key.
 pub fn valid_telegram_key(k: &str) -> bool {
-    (1..=16).contains(&k.len())
-        && k.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+    bounded_ascii(k, 1, 16, telegram_key_byte)
 }
 
 impl SignupConfig {

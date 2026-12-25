@@ -19,6 +19,33 @@ const k =
 /** Key map of X, checked at compile time against types.ts (also used by services.ts). */
 export const keyMap = k;
 
+type PresenceFor<X, K extends keyof X> = null extends X[K] ? 'optional-null' : 'optional';
+type Words<S extends string> = S extends `${infer Head} ${infer Rest}` ? Head | Words<Rest> : S;
+type SameKeys<A, B> = [Exclude<A, B>, Exclude<B, A>] extends [never, never] ? unknown : never;
+
+/**
+ * Key map of X from a whitespace-separated list of keys. The list must name every key of X and
+ * nothing else; optional keys carry their presence in the second argument. Checked at compile time
+ * like `keyMap`, for the tables in research.ts.
+ */
+export const keyMapOf =
+	<X>() =>
+	<const S extends string>(
+		fields: S & SameKeys<keyof X & string, Words<S>>,
+		...optional: [OptionalKeys<X>] extends [never] ? [] : [{ [K in OptionalKeys<X>]: PresenceFor<X, K> }]
+	): KeyMap<X> => {
+		const map: Record<string, Presence> = Object.fromEntries(
+			fields
+				.trim()
+				.split(/\s+/u)
+				.map((key) => [key, true]),
+		);
+		for (const extra of optional) {
+			for (const [key, presence] of Object.entries(extra)) map[key] = presence as Presence;
+		}
+		return map as unknown as KeyMap<X>;
+	};
+
 const ENVELOPE = k<T.Envelope>()({
 	id: true,
 	topic: true,

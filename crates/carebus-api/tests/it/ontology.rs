@@ -1,6 +1,8 @@
 use axum::http::StatusCode;
 use serde_json::json;
 
+use crate::common::assert_fields;
+
 #[tokio::test]
 async fn context_spaces_carry_derived_streams_and_topic_prefix() {
     let e = crate::common::env("ctx").await;
@@ -87,9 +89,14 @@ async fn extension_space_adds_an_area() {
         .iter()
         .find(|c| c["key"] == "retail:returns-desk:returns-b")
         .unwrap();
-    assert_eq!(x["area"], "returns-desk");
-    assert_eq!(x["origin"], "tenant");
-    assert_eq!(x["topic_prefix"], "returns-desk.returns-b");
+    assert_fields(
+        &x,
+        &[
+            ("area", "returns-desk"),
+            ("origin", "tenant"),
+            ("topic_prefix", "returns-desk.returns-b"),
+        ],
+    );
     assert_eq!(x["streams"]["customer"], "bus:customer:returns-desk");
     assert_eq!(
         x["streams"]["worker_results"],

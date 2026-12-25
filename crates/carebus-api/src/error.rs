@@ -194,7 +194,7 @@ pub const X_REQUEST_ID: &str = "x-request-id";
 pub struct RequestId(pub String);
 
 fn valid_request_id(s: &str) -> bool {
-    (1..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    crate::config::bounded_ascii(s, 1, 64, |b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// Global middleware: accept a valid inbound `x-request-id` (1..=64 chars of `[A-Za-z0-9-]`),
