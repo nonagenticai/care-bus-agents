@@ -107,13 +107,18 @@ impl Verdict {
     }
 }
 
-/// What the customer chat may search (carebus-api `POST /api/internal/faq/scope`, crate::walls there): unrestricted
-/// when the tenant has no walled store, else exactly `leaf_ids` (empty: nothing).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct FaqScope {
-    pub restricted: bool,
-    #[serde(default)]
-    pub leaf_ids: Vec<String>,
+crate::optional_serde_fields! {
+    /// What the customer chat may search (carebus-api `POST /api/internal/faq/scope`, crate::walls there): unrestricted
+    /// when the tenant has no walled store, else exactly `leaf_ids` (empty: nothing).
+    #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+    pub struct FaqScope {
+        required (
+            pub restricted: bool,
+        )
+        optional (
+            pub leaf_ids: Vec<String>,
+        )
+    }
 }
 
 /// The internal evaluate body.

@@ -35,6 +35,7 @@ pub mod provider_keyring;
 pub mod provider_secret;
 pub mod scope;
 pub mod scopes;
+pub mod serde_default;
 pub mod spaces;
 pub mod supervisor;
 #[cfg(any(test, feature = "test-support"))]
