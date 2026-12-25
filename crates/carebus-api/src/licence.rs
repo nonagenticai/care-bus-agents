@@ -134,17 +134,17 @@ pub struct LicenceApp {
 #[derive(Clone, Debug, Deserialize)]
 pub struct ActiveLicence {
     pub active: bool,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub tenant_id: Option<String>,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub subject_id: Option<String>,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub license_id: Option<String>,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub app: Option<LicenceApp>,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub expires_at: Option<String>,
-    #[serde(default)]
+    #[serde(default = "crate::serde_default::none")]
     pub subject_match: Option<bool>,
 }
 

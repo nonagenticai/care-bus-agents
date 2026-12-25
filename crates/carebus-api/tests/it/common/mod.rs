@@ -1172,3 +1172,10 @@ pub async fn audit_text(e: &TestEnv) -> String {
         .unwrap();
     Value::Array(rows).to_string()
 }
+
+/// Assert each `(field, expected)` string pair against `value[field]`.
+pub fn assert_fields(value: &Value, expected: &[(&str, &str)]) {
+    for (field, want) in expected {
+        assert_eq!(value[*field], *want, "field {field} in {value}");
+    }
+}

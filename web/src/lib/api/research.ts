@@ -7,7 +7,7 @@ import { MATTERS_ENABLED } from '../features';
 import { t } from '../i18n/locale.svelte';
 import { enJobsContent } from '../i18n/en/jobs_content';
 import type { StringKey } from '../i18n/messages';
-import { keyMap } from './shapes';
+import { keyMapOf } from './shapes';
 
 export type ResearchProfile = 'research' | 'legal';
 export type RunStatus = 'queued' | 'running' | 'waiting' | 'verifying' | 'done' | 'failed' | 'cancelled';
@@ -185,68 +185,21 @@ export interface ResearchRunDetail {
 	citations: ResearchCitation[];
 }
 
-const RUN = keyMap<ResearchRun>()({
-	id: true,
-	profile: true,
-	matter_id: true,
-	question: true,
-	language: true,
-	store_ids: true,
-	status: true,
-	budget: true,
-	steps_used: true,
-	tokens_used: true,
-	attempts: true,
-	report: true,
-	error: true,
-	cancel_requested: true,
-	created_by: true,
-	created_at: true,
-	started_at: true,
-	finished_at: true,
-	updated_at: true,
-});
-const SUMMARY = keyMap<ResearchRunSummary>()({
-	id: true,
-	profile: true,
-	matter_id: true,
-	question: true,
-	status: true,
-	steps_used: true,
-	tokens_used: true,
-	created_at: true,
-	finished_at: true,
-});
-const STEP = keyMap<ResearchStep>()({
-	ordinal: true,
-	kind: true,
-	status: true,
-	duration_ms: true,
-	tool: true,
-	created_at: true,
+const RUN = keyMapOf<ResearchRun>()(
+	'id profile matter_id question language store_ids status budget steps_used tokens_used attempts report error cancel_requested created_by created_at started_at finished_at updated_at',
+);
+const SUMMARY = keyMapOf<ResearchRunSummary>()(
+	'id profile matter_id question status steps_used tokens_used created_at finished_at',
+);
+const STEP = keyMapOf<ResearchStep>()('ordinal kind status duration_ms tool created_at request response', {
 	request: 'optional-null',
 	response: 'optional-null',
 });
-const CLAIM = keyMap<ResearchClaim>()({
-	id: true,
-	ordinal: true,
-	text: true,
-	status: true,
-	citation_ids: true,
-});
-const CITATION = keyMap<ResearchCitation>()({
-	id: true,
-	source_kind: true,
-	locator: true,
-	title: true,
-	quote: true,
-	step_ordinal: true,
-	verify_status: true,
-	verify_detail: true,
-	verified_at: true,
-	created_at: true,
-});
-const DETAIL = keyMap<ResearchRunDetail>()({ run: true, steps: true, claims: true, citations: true });
+const CLAIM = keyMapOf<ResearchClaim>()('id ordinal text status citation_ids');
+const CITATION = keyMapOf<ResearchCitation>()(
+	'id source_kind locator title quote step_ordinal verify_status verify_detail verified_at created_at',
+);
+const DETAIL = keyMapOf<ResearchRunDetail>()('run steps claims citations');
 
 /** Key maps the research fixtures are held to (tests/unit/research.test.ts). */
 export const RESEARCH_SHAPES = { RUN, SUMMARY, STEP, CLAIM, CITATION, DETAIL } as const;

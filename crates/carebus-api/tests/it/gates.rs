@@ -9,7 +9,7 @@ use axum::response::IntoResponse;
 use axum::routing::post;
 use serde_json::{Value, json};
 
-use crate::common::{admin, user};
+use crate::common::{admin, assert_fields, user};
 
 const LAYA_TOKEN: &str = "laya-licence-9c2f";
 const SERVICE: &str = "svc-test-token";
@@ -1079,9 +1079,14 @@ async fn questions_are_validated_and_only_admins_write() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     let (s, q) = crate::common::send(&e.app, put("urgent", base.clone(), admin())).await;
     assert_eq!(s, StatusCode::OK, "{q}");
-    assert_eq!(q["key"], "urgent");
-    assert_eq!(q["type"], "noul");
-    assert_eq!(q["updated_by"], "u-admin");
+    assert_fields(
+        &q,
+        &[
+            ("key", "urgent"),
+            ("type", "noul"),
+            ("updated_by", "u-admin"),
+        ],
+    );
     // without input/precheck (an older client): the request text, always asked
     assert_eq!(
         (&q["input"], &q["precheck"]),

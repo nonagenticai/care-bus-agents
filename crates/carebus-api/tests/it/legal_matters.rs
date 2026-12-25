@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::common::{admin, j, user};
+use crate::common::{admin, assert_fields, j, user};
 
 async fn send(
     e: &crate::common::TestEnv,
@@ -94,9 +94,14 @@ async fn matter_rules_through_the_api() {
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{m}");
-    assert_eq!(m["name"], "Kowalski v. Nowak");
-    assert_eq!(m["reference"], "I C 12/26");
-    assert_eq!(m["my_role"], "lead");
+    assert_fields(
+        &m,
+        &[
+            ("name", "Kowalski v. Nowak"),
+            ("reference", "I C 12/26"),
+            ("my_role", "lead"),
+        ],
+    );
     assert_eq!(m["member_count"], 1);
     let id = m["id"].as_str().unwrap().to_string();
     let (s, b) = send(

@@ -1,6 +1,8 @@
 use axum::http::StatusCode;
 use serde_json::json;
 
+use crate::common::assert_fields;
+
 fn boot_scope() -> carebus::Scope {
     carebus::Scope {
         tenant: crate::common::BOOT_TENANT.parse().unwrap(),
@@ -1200,9 +1202,14 @@ async fn start_returns_the_customers_name_and_tier_from_the_demo_customers_table
     )
     .await;
     assert_eq!(s, StatusCode::CREATED, "{c}");
-    assert_eq!(c["customer_id"], "C-10482");
-    assert_eq!(c["customer_name"], "Anna de Vries");
-    assert_eq!(c["customer_tier"], "Gold");
+    assert_fields(
+        &c,
+        &[
+            ("customer_id", "C-10482"),
+            ("customer_name", "Anna de Vries"),
+            ("customer_tier", "Gold"),
+        ],
+    );
     assert_eq!(
         *seen.lock().unwrap(),
         vec![("C-10482".to_string(), true)],

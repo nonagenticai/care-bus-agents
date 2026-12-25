@@ -492,6 +492,16 @@ pub fn spawn_drainer(st: AppState) -> Option<tokio::task::JoinHandle<()>> {
 mod tests {
     use super::*;
 
+    fn assert_fields(f: &BTreeMap<String, String>, expected: &[(&str, &str)]) {
+        for (field, want) in expected {
+            assert_eq!(
+                f.get(*field).map(String::as_str),
+                Some(*want),
+                "field {field}"
+            );
+        }
+    }
+
     #[test]
     fn backoff_doubles_from_15_s_and_caps_at_30_min() {
         assert_eq!(backoff_secs(1), 15.0);
@@ -544,15 +554,22 @@ mod tests {
             latency_ms: 900,
         };
         let f = cost_event_fields(key, Utc::now(), &a, &u, None);
-        assert_eq!(f["tenant_id"], tenant.to_string());
-        assert_eq!(f["job"], "customer_care_agent");
-        assert_eq!(f["event_key"], key.to_string());
-        assert_eq!(f["service_key"], "care-bus");
-        assert_eq!(f["cost_source"], "care-bus");
-        assert_eq!(f["input_tokens"], "812");
-        assert_eq!(f["license_id"], "");
-        assert_eq!(f["correlation_id"], "conv-1");
-        assert_eq!(f["stage"], "qualify");
+        let tenant_id = tenant.to_string();
+        let event_key = key.to_string();
+        assert_fields(
+            &f,
+            &[
+                ("tenant_id", tenant_id.as_str()),
+                ("job", "customer_care_agent"),
+                ("event_key", event_key.as_str()),
+                ("service_key", "care-bus"),
+                ("cost_source", "care-bus"),
+                ("input_tokens", "812"),
+                ("license_id", ""),
+                ("correlation_id", "conv-1"),
+                ("stage", "qualify"),
+            ],
+        );
         let extra: serde_json::Value = serde_json::from_str(&f["usage_extra"]).unwrap();
         assert_eq!(extra["job"], "customer_care_agent");
     }

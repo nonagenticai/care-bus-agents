@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt;
 use uuid::Uuid;
 
-use crate::common::{admin, get, json as http_json, send};
+use crate::common::{admin, assert_fields, get, json as http_json, send};
 
 const CATALOGUE: &str =
     include_str!("../../../../docs/contracts/tenant-services/v1/catalogue.json");
@@ -52,6 +52,14 @@ fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> &'a str {
 
 fn content_type(headers: &HeaderMap) -> &str {
     header_str(headers, "content-type")
+}
+
+/// Assert the RFC 9457 problem body's type, title, status code and instance.
+fn assert_problem(body: &Value, typ: &str, title: &str, status: u64, instance: &str) {
+    assert_eq!(body["type"], typ, "{body}");
+    assert_eq!(body["title"], title, "{body}");
+    assert_eq!(body["status"], status, "{body}");
+    assert_eq!(body["instance"], instance, "{body}");
 }
 
 /// @verify=TSC3.1.1
@@ -105,10 +113,13 @@ async fn problem_carries_instance_request_id_and_echo() {
     let (status, headers, body) = raw(&e.app, req).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
     assert_eq!(content_type(&headers), "application/problem+json");
-    assert_eq!(body["type"], "missing_required_field", "{body}");
-    assert_eq!(body["title"], "Unprocessable Entity");
-    assert_eq!(body["status"], 422);
-    assert_eq!(body["instance"], "/api/services/llm_medium");
+    assert_problem(
+        &body,
+        "missing_required_field",
+        "Unprocessable Entity",
+        422,
+        "/api/services/llm_medium",
+    );
     assert_eq!(body["request_id"], "req-abc-123");
     assert_eq!(header_str(&headers, "x-request-id"), "req-abc-123");
 
@@ -161,10 +172,13 @@ async fn services_405_is_problem_with_allow() {
     let (status, headers, body) = raw(&e.app, req).await;
     assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED, "{body}");
     assert_eq!(content_type(&headers), "application/problem+json");
-    assert_eq!(body["type"], "method_not_allowed", "{body}");
-    assert_eq!(body["title"], "Method Not Allowed");
-    assert_eq!(body["status"], 405);
-    assert_eq!(body["instance"], "/api/services");
+    assert_problem(
+        &body,
+        "method_not_allowed",
+        "Method Not Allowed",
+        405,
+        "/api/services",
+    );
     assert_eq!(body["request_id"], "req-405");
     assert_eq!(header_str(&headers, "x-request-id"), "req-405");
     assert_eq!(header_str(&headers, "allow"), "GET");
@@ -204,10 +218,13 @@ async fn unknown_services_subpath_is_problem_404() {
     let (status, headers, body) = raw(&e.app, req).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(content_type(&headers), "application/problem+json");
-    assert_eq!(body["type"], "not_found", "{body}");
-    assert_eq!(body["title"], "Not Found");
-    assert_eq!(body["status"], 404);
-    assert_eq!(body["instance"], "/api/services/llm_medium/extra");
+    assert_problem(
+        &body,
+        "not_found",
+        "Not Found",
+        404,
+        "/api/services/llm_medium/extra",
+    );
     assert_eq!(body["request_id"], "req-404");
     assert_eq!(header_str(&headers, "x-request-id"), "req-404");
 
@@ -464,9 +481,14 @@ async fn media_discovery_registers_lists_and_probes() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{b}");
-    assert_eq!(b["service"], "media_discovery");
-    assert_eq!(b["source"], "tenant");
-    assert_eq!(b["api_format"], "native");
+    assert_fields(
+        &b,
+        &[
+            ("service", "media_discovery"),
+            ("source", "tenant"),
+            ("api_format", "native"),
+        ],
+    );
     assert_eq!(b["token_present"], true);
     assert!(!b.to_string().contains("media-tok"), "{b}");
 
@@ -534,14 +556,12 @@ fn services_fixtures_match_server_text() {
 
     // Dead helpers are gone / test-gated and FormatDef.probe_method is dropped.
     let services_src = include_str!("../../src/services.rs");
-    assert!(
-        !services_src.contains("fn is_canonical"),
-        "is_canonical is removed"
-    );
-    assert!(
-        !services_src.contains("probe_method"),
-        "FormatDef.probe_method is dropped"
-    );
+    for (needle, note) in [
+        ("fn is_canonical", "is_canonical is removed"),
+        ("probe_method", "FormatDef.probe_method is dropped"),
+    ] {
+        assert!(!services_src.contains(needle), "{note}");
+    }
     let chat_pos = services_src
         .find("pub fn chat_base_for_format")
         .expect("chat_base_for_format exists (test-gated)");

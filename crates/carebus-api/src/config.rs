@@ -130,6 +130,16 @@ pub fn split_list(raw: &str) -> Vec<String> {
         .collect()
 }
 
+/// `value` has `min..=max` bytes and every byte satisfies `allow`.
+pub(crate) fn bounded_ascii(
+    value: &str,
+    min: usize,
+    max: usize,
+    allow: impl Fn(u8) -> bool,
+) -> bool {
+    (min..=max).contains(&value.len()) && value.bytes().all(allow)
+}
+
 /// A lookup that trims surrounding whitespace and treats a blank value as unset.
 pub(crate) fn trimmed_lookup<F: Fn(&str) -> Option<String>>(
     get: F,
