@@ -129,23 +129,23 @@ pub struct LicenceApp {
     pub key: String,
 }
 
-/// `GET /licenses/active` (the introspect response model). Fields other than `active` may be absent; a missing
-/// field fails validation.
-#[derive(Clone, Debug, Deserialize)]
-pub struct ActiveLicence {
-    pub active: bool,
-    #[serde(default = "crate::serde_default::none")]
-    pub tenant_id: Option<String>,
-    #[serde(default = "crate::serde_default::none")]
-    pub subject_id: Option<String>,
-    #[serde(default = "crate::serde_default::none")]
-    pub license_id: Option<String>,
-    #[serde(default = "crate::serde_default::none")]
-    pub app: Option<LicenceApp>,
-    #[serde(default = "crate::serde_default::none")]
-    pub expires_at: Option<String>,
-    #[serde(default = "crate::serde_default::none")]
-    pub subject_match: Option<bool>,
+carebus::optional_serde_fields! {
+    /// `GET /licenses/active` (the introspect response model). Fields other than `active` may be absent; a missing
+    /// field fails validation.
+    #[derive(Clone, Debug, Deserialize)]
+    pub struct ActiveLicence {
+        required {
+            pub active: bool,
+        }
+        optional {
+            pub tenant_id: Option<String>,
+            pub subject_id: Option<String>,
+            pub license_id: Option<String>,
+            pub app: Option<LicenceApp>,
+            pub expires_at: Option<String>,
+            pub subject_match: Option<bool>,
+        }
+    }
 }
 
 /// CP `isValidTenantLevelLicence`: active, the selector matched the svc holder (not the service's fallback pick),
