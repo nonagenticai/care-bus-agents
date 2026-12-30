@@ -1706,7 +1706,7 @@ async fn a_dependency_licences_refuses_is_not_a_failure_and_asks_for_no_model_ga
 }
 
 #[tokio::test]
-async fn a_refused_product_app_fails_and_an_ensure_in_progress_is_retried() {
+async fn a_refused_product_app_fails_and_an_auth_failure_or_ensure_in_progress_is_retried() {
     let (base, m) = fake().await;
     let e = crate::common::env_with("signup-bundle-refused-product", |c| {
         c.signup = signup_cfg(&base, false);
@@ -1714,6 +1714,12 @@ async fn a_refused_product_app_fails_and_an_ensure_in_progress_is_retried() {
         c.signup.bundle_reconcile = true;
     })
     .await;
+    let due = "UPDATE tenant_bundle_reconcile SET next_attempt_at = now()";
+    lock(&m).licence_always_401 = true;
+    assert_eq!(reconcile(&e).await, 1);
+    assert_eq!(reconcile_rows(&e).await[0].1, "pending", "our credential");
+    lock(&m).licence_always_401 = false;
+    sqlx::query(due).execute(&e.owner).await.unwrap();
     lock(&m).ensure_in_progress = true;
     assert_eq!(reconcile(&e).await, 1);
     assert_eq!(reconcile_rows(&e).await[0].1, "pending", "transient");
@@ -1722,10 +1728,7 @@ async fn a_refused_product_app_fails_and_an_ensure_in_progress_is_retried() {
         g.ensure_in_progress = false;
         g.ensure_refused = vec![("care-bus".into(), "no_plan".into())];
     }
-    sqlx::query("UPDATE tenant_bundle_reconcile SET next_attempt_at = now()")
-        .execute(&e.owner)
-        .await
-        .unwrap();
+    sqlx::query(due).execute(&e.owner).await.unwrap();
     assert_eq!(reconcile(&e).await, 1);
     let rows = reconcile_rows(&e).await;
     assert_eq!(rows[0].1, "failed", "{rows:?}");

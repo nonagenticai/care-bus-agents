@@ -55,7 +55,7 @@ use crate::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::signup::keycloak_admin::{ActionsEmail, INVITE_ACTIONS};
 use crate::signup::licences::{LicencesAdmin, TenantOwner};
-use crate::signup::outcome::{Outcome, upstream};
+use crate::signup::outcome::{Outcome, transient, upstream};
 use crate::signup::store::{self, Approval, StepRow};
 use crate::signup::upstream::UpstreamError;
 use crate::signup::{DEFAULT_LOCALE, Signup, default_tenant_name};
@@ -1387,7 +1387,7 @@ const RECONCILE_BATCH: i32 = 20;
 /// Tenant licence-set reconcile (`CAREBUS_TENANT_BUNDLE_RECONCILE`): every ACTIVE tenant (the bootstrap tenant and
 /// any provisioned before early access) is registered in licences and its licence set (bundle) ensured ONCE, so a
 /// per-tenant strata token can be minted for it. Recorded in `tenant_bundle_reconcile` (migration 0022): a tenant is
-/// claimed (`lease_until`) by one runner, `ok` is final, a transient failure (transport, 5xx, 408, 429) is retried
+/// claimed (`lease_until`) by one runner, `ok` is final, a transient failure (transport, 5xx, 408, 429, 401) is retried
 /// with the step backoff up to [`MAX_ATTEMPTS`], anything else is `failed` (an operator looks). A tenant care-bus
 /// does not own in licences (migration 0025) is `ok` when its owner already ensured the care-bus set, else the
 /// terminal `not_owner` (naming the owner): never an ensure care-bus is refused, never a retry. The licences calls
@@ -1460,8 +1460,7 @@ pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
                 ),
                 Err(e) => {
                     let msg: String = e.message.chars().take(400).collect();
-                    let transient = e.status.is_none_or(|s| s >= 500 || s == 408 || s == 429);
-                    if transient && attempts < MAX_ATTEMPTS {
+                    if transient(&e) && attempts < MAX_ATTEMPTS {
                         ("pending", Some(msg), Some(backoff_secs(attempts)))
                     } else {
                         ("failed", Some(msg), None)

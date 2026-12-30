@@ -1,5 +1,5 @@
 //! The signup step outcome shared by provisioning and removal, and the upstream failure classifier:
-//! transport, 5xx, 408 and 429 retry; any other status is a refusal, with the message capped at 400
+//! transport, 5xx, 408, 429 and 401 retry; any other status is a refusal, with the message capped at 400
 //! characters.
 
 use serde_json::Value;
@@ -23,14 +23,20 @@ impl Outcome {
     }
 }
 
-/// An upstream failure as a step outcome: transport, 5xx, 408 and 429 retry; any other status is a
-/// refusal.
+/// Is this upstream failure an outage (retry) and not an answer? Transport, 5xx, 408, 429, and 401: our own service
+/// credential was refused, which says nothing about the tenant.
+pub(super) fn transient(e: &UpstreamError) -> bool {
+    e.status
+        .is_none_or(|s| s >= 500 || matches!(s, 401 | 408 | 429))
+}
+
+/// An upstream failure as a step outcome: a [`transient`] one retries; any other status is a refusal.
 pub(super) fn upstream(code: &'static str, e: &UpstreamError) -> Outcome {
     let msg: String = e.message.chars().take(400).collect();
-    match e.status {
-        None => Outcome::Retry(code, msg),
-        Some(s) if s >= 500 || s == 408 || s == 429 => Outcome::Retry(code, msg),
-        Some(_) => Outcome::Fail(code, msg),
+    if transient(e) {
+        Outcome::Retry(code, msg)
+    } else {
+        Outcome::Fail(code, msg)
     }
 }
 
@@ -52,6 +58,7 @@ mod tests {
         assert!(retry(Some(503)));
         assert!(retry(Some(429)));
         assert!(retry(Some(408)));
+        assert!(retry(Some(401)));
         // Other statuses are refusals.
         assert!(!retry(Some(400)));
         assert!(!retry(Some(403)));

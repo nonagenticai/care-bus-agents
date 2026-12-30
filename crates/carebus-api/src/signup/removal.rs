@@ -43,7 +43,7 @@ use uuid::Uuid;
 use crate::audit;
 use crate::error::{ApiError, ApiResult};
 use crate::signup::licences::registry_name;
-use crate::signup::outcome::{Outcome, upstream};
+use crate::signup::outcome::{Outcome, transient, upstream};
 use crate::signup::provisioning::{
     MAX_ATTEMPTS, REJECTED_PREFIX, STAMP_ATTR, TICK_ACTOR, backoff_secs, founded_tenant, identity,
 };
@@ -744,7 +744,7 @@ async fn licences(st: &AppState, sg: &Signup, tenant: Uuid, lease: &Lease) -> Ap
         match lic.revoke(tenant, id).await {
             Ok(Some(_)) => {}
             Ok(None) => refused.push(json!({"license_id": id, "reason": "not_revoked"})),
-            Err(e) if e.status.is_none_or(|s| s >= 500 || s == 408 || s == 429) => {
+            Err(e) if transient(&e) => {
                 return Ok(Outcome::Retry(
                     "dependency_revoke_failed",
                     e.message.chars().take(400).collect(),
