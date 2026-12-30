@@ -3139,7 +3139,7 @@ mod tests {
     /// lookalike host that does is still skipped.
     #[tokio::test]
     async fn slot_sync_pushes_the_estate_gateway_and_no_lookalike() {
-        let address: std::net::IpAddr = "100.81.177.99".parse().unwrap();
+        let address: std::net::IpAddr = "10.0.0.9".parse().unwrap();
         let tailnet = move |_host: String, _port: u16| async move { Some(vec![address]) };
         for url in [
             "https://api.nonagentic.ai/embedding/v1",
