@@ -1994,8 +1994,15 @@ fn slot_dialect(slot: &str, api_format: Option<&str>) -> Option<&'static str> {
     }
 }
 
+/// The estate's own GPU gateway. strata accepts exactly this host over https (its
+/// `trusted_provider_hosts`), although it resolves to a tailnet address inside the cluster.
+const PLATFORM_GATEWAY_HOST: &str = "api.nonagentic.ai";
+
 /// Why a slot destination must not be pushed to strata: strata only accepts a public https host
 /// (`provider_host_not_allowed`), and one refused row would fail the whole owner's full-set PUT.
+/// The one exception is the estate gateway: https on the default port with exactly
+/// [`PLATFORM_GATEWAY_HOST`] is pushed without resolving it; any other port, or a trailing root
+/// dot, is `platform_internal_destination`.
 /// A malformed or non-https destination fails closed as `invalid_destination` (never treated as
 /// syncable); a public-looking host name is resolved (the same resolver the service destination
 /// guard uses) and every resolved address must be public; any non-public answer skips the row.
@@ -2030,12 +2037,15 @@ where
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Some(("invalid_destination", host_str.to_ascii_lowercase()));
     }
+    if host_str == PLATFORM_GATEWAY_HOST && parsed.port().is_none() {
+        return None;
+    }
     let host = host_str
         .trim_end_matches('.')
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    if host == "api.nonagentic.ai" {
+    if host == PLATFORM_GATEWAY_HOST {
         return Some(("platform_internal_destination", host));
     }
     if let Ok(ip) = host.parse::<std::net::IpAddr>() {
@@ -3090,8 +3100,17 @@ mod tests {
     async fn slot_sync_skip_reason_covers_platform_internal_hosts() {
         for (url, reason) in [
             (
-                "https://api.nonagentic.ai/v1",
+                "https://api.nonagentic.ai:8443/v1",
                 "platform_internal_destination",
+            ),
+            (
+                "https://api.nonagentic.ai./v1",
+                "platform_internal_destination",
+            ),
+            ("http://api.nonagentic.ai/v1", "invalid_destination"),
+            (
+                "https://user:pw@api.nonagentic.ai/v1",
+                "invalid_destination",
             ),
             ("https://cache.lan:9000/v1", "internal_destination"),
             (
@@ -3114,6 +3133,33 @@ mod tests {
                 .await
                 .is_none()
         );
+    }
+
+    /// The estate gateway is an ordinary provider although it resolves to a tailnet address; a
+    /// lookalike host that does is still skipped.
+    #[tokio::test]
+    async fn slot_sync_pushes_the_estate_gateway_and_no_lookalike() {
+        let address: std::net::IpAddr = "100.81.177.99".parse().unwrap();
+        let tailnet = move |_host: String, _port: u16| async move { Some(vec![address]) };
+        for url in [
+            "https://api.nonagentic.ai/embedding/v1",
+            "https://api.nonagentic.ai/ocr/v1",
+            "https://API.nonagentic.ai:443/inference-router/v1",
+        ] {
+            assert_eq!(
+                slot_sync_skip_reason_with(url, tailnet).await,
+                None,
+                "{url}"
+            );
+        }
+        for url in [
+            "https://evil.api.nonagentic.ai/embedding/v1",
+            "https://api.nonagentic.ai.evil.example/embedding/v1",
+            "https://xapi.nonagentic.ai/embedding/v1",
+        ] {
+            let got = slot_sync_skip_reason_with(url, tailnet).await;
+            assert_eq!(got.map(|(r, _)| r), Some("non_public_destination"), "{url}");
+        }
     }
 
     #[tokio::test]

@@ -810,10 +810,10 @@ async fn providers_stub() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
     (crate::common::fakes::serve(app).await, puts)
 }
 
-/// A platform-internal destination is never pushed to strata (`provider_host_not_allowed`); the other slots
+/// An internal destination is never pushed to strata (`provider_host_not_allowed`); the other slots
 /// of the same owner still sync and the full-set PUT omits the skipped slot.
 #[tokio::test]
-async fn local_slot_sync_skips_platform_internal_destinations() {
+async fn local_slot_sync_skips_internal_destinations() {
     let (rag, puts) = providers_stub().await;
     let e = crate::common::env_with("ts-slot-skip", |c| {
         c.source_fetch_allow_loopback = true;
@@ -822,7 +822,10 @@ async fn local_slot_sync_skips_platform_internal_destinations() {
     })
     .await;
 
-    for dest in ["https://api.nonagentic.ai/embed", "https://10.0.0.5/v1"] {
+    for dest in [
+        "https://api.nonagentic.ai:8443/embedding/v1",
+        "https://10.0.0.5/v1",
+    ] {
         let (s, v) = services_put(
             &e,
             "embedding",
@@ -1523,6 +1526,97 @@ async fn slot_sync_drift_is_detected_repaired_and_cleared() {
     .await
     .unwrap();
     assert_eq!(cursor, 1, "the reconcile rotation cursor records the visit");
+}
+
+/// The estate gateway's registrations validate and are pushed with the registration's own token.
+#[tokio::test]
+async fn estate_gateway_registrations_are_pushed() {
+    let (e, fake) = crate::common::fakes::sources_env("ts-slot-gateway").await;
+    for (service, app, slot, url) in [
+        (
+            "embedding",
+            "rag",
+            "embed",
+            "https://api.nonagentic.ai/embedding/v1",
+        ),
+        (
+            "reranker",
+            "rag",
+            "rerank",
+            "https://api.nonagentic.ai/embedding/v1",
+        ),
+        ("ocr", "ingest", "ocr", "https://api.nonagentic.ai/ocr/v1"),
+    ] {
+        let (s, v) = services_put(
+            &e,
+            service,
+            &admin(),
+            json!({"destination_url": url, "model": "m-1", "token": "gateway-secret"}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{service}: {v}");
+        let puts = fake.lock().unwrap().provider_puts.clone();
+        let (owner, body) = puts.last().expect("the save's push");
+        assert_eq!(owner, app, "{service}");
+        assert_eq!(body[slot]["base_url"], url, "{body}");
+        assert_eq!(body[slot]["api_key"], "gateway-secret", "{body}");
+    }
+}
+
+/// A gateway registration saved while slot sync skipped that host: its outbox row is `succeeded`,
+/// nothing was pushed and strata holds no registration. The reconcile pass queues it.
+#[tokio::test]
+async fn a_previously_skipped_gateway_registration_is_queued_by_the_reconcile() {
+    let (e, fake) = crate::common::fakes::sources_env("ts-slot-gateway-requeue").await;
+    let owner = crate::common::pool(&e);
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    let url = "https://api.nonagentic.ai/embedding/v1";
+    for (service, format, dest) in [
+        ("embedding", "openai_embeddings", url),
+        ("reranker", "cohere_rerank", "https://10.0.0.5/v1"),
+    ] {
+        sqlx::query(
+            "INSERT INTO tenant_service_endpoint
+                 (tenant_id, service, destination_url, api_format, model, settings, secret_id,
+                  version, updated_by)
+             VALUES ($1, $2, $3, $4, 'm-1', '{}'::jsonb, $5, 1, 'test')",
+        )
+        .bind(tenant)
+        .bind(service)
+        .bind(dest)
+        .bind(format)
+        .bind(Uuid::new_v4())
+        .execute(owner)
+        .await
+        .unwrap();
+    }
+    sqlx::query("UPDATE slot_sync_outbox SET status = 'succeeded', attempts = 1")
+        .execute(owner)
+        .await
+        .unwrap();
+    let drained = carebus_api::services::drain_slot_sync(&e.state, tenant)
+        .await
+        .unwrap();
+    assert_eq!(drained.succeeded, 0, "nothing is due by itself");
+    assert!(fake.lock().unwrap().provider_puts.is_empty());
+
+    let report = carebus_api::services::reconcile_slot_sync(&e.state)
+        .await
+        .unwrap();
+    assert_eq!(report.drift_found, 1, "only the gateway row: {report:?}");
+    let due: Vec<String> =
+        sqlx::query_scalar("SELECT service FROM slot_sync_outbox WHERE status <> 'succeeded'")
+            .fetch_all(owner)
+            .await
+            .unwrap();
+    assert_eq!(due, ["embedding"]);
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
+        .await
+        .unwrap();
+    let puts = fake.lock().unwrap().provider_puts.clone();
+    assert_eq!(puts.len(), 1, "{puts:?}");
+    assert_eq!(puts[0].1["embed"]["base_url"], url, "{puts:?}");
+    assert!(puts[0].1.get("rerank").is_none(), "{puts:?}");
 }
 
 /// @verify=TSCF.5.1
