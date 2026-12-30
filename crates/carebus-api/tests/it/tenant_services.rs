@@ -805,7 +805,8 @@ async fn providers_stub() -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
                 p.lock().unwrap().push((auth, body));
                 Json(json!({}))
             }
-        }),
+        })
+        .get(|| async { Json(json!({})) }),
     );
     (crate::common::fakes::serve(app).await, puts)
 }
@@ -1563,104 +1564,103 @@ async fn estate_gateway_registrations_are_pushed() {
     }
 }
 
-/// strata_rag's provider routes as strata serves them: a `PUT` is taken or refused as a whole, every
-/// entry is probed (an unchanged one too), a slot left out is deleted, and an entry without `api_key`
-/// uses the stored key of the same `base_url`. A key containing `expired` fails the probe as `auth`,
-/// a model containing `down` as `timeout`; a URL not written as it serialises is refused.
+/// strata's provider routes as both services serve them: a `PUT` is taken or refused as a whole and a
+/// slot left out is deleted. Every entry is validated, its host resolved and a left-out `api_key`
+/// filled from the stored one; only an entry that then differs from the stored one is probed.
+/// A URL with `gone` does not resolve; a key with `expired` or `garbled` and a model with `down`
+/// fail the probe.
 #[derive(Default)]
 struct StrictStrata {
     held: serde_json::Map<String, Value>,
     puts: Vec<(StatusCode, Value)>,
+    /// `base_url`s whose host does not resolve now.
+    unresolved: Vec<String>,
 }
 
 impl StrictStrata {
-    /// Why `entry` is refused: the probe's error class (`None`: refused by validation) and the text.
-    fn refusal(&self, slot: &str, entry: &Value) -> Option<(Option<&'static str>, String)> {
+    /// `entry` as strata stores it, or its answer: (status, message).
+    fn checked(&self, slot: &str, entry: &Value) -> Result<Value, (u16, String)> {
         let url = entry["base_url"].as_str().unwrap_or("");
         let canonical = reqwest::Url::parse(url)
             .is_ok_and(|u| u.as_str().trim_end_matches('/') == url.trim_end_matches('/'));
         if !canonical {
-            return Some((None, format!("{slot}: base_url is not canonical")));
+            return Err((422, format!("{slot}: base_url must be in canonical form")));
         }
-        let held = self.held.get(slot).cloned().unwrap_or(Value::Null);
-        let key = match entry["api_key"].as_str() {
-            Some(k) => k,
-            None if held["base_url"] == entry["base_url"] => held["key"].as_str().unwrap_or(""),
-            None => return Some((None, format!("{slot}: send api_key"))),
-        };
+        if url.contains("gone") || self.unresolved.iter().any(|u| u == url) {
+            return Err((422, format!("{slot}: base_url host does not resolve")));
+        }
+        let held = self.held.get(slot);
+        let mut stored = json!({
+            "source": "tenant", "model_id": null, "timeout_ms": 30000, "concurrency": 4
+        });
+        for (k, v) in entry.as_object().unwrap() {
+            stored[k] = v.clone();
+        }
+        if entry.get("api_key").is_none() {
+            let Some(held) = held.filter(|h| h["base_url"] == entry["base_url"]) else {
+                return Err((422, format!("{slot}: base_url changed; send api_key")));
+            };
+            if held["api_key"] == "undecryptable" {
+                return Err((503, "the stored key does not decrypt".into()));
+            }
+            stored["api_key"] = held["api_key"].clone();
+        }
+        if held == Some(&stored) {
+            return Ok(stored);
+        }
+        let key = stored["api_key"].as_str().unwrap_or("");
         let class = if key.contains("expired") {
             "auth"
-        } else if entry["model"].as_str().unwrap_or("").contains("down") {
+        } else if key.contains("garbled") {
+            "invalid_response"
+        } else if stored["model"].as_str().unwrap_or("").contains("down") {
             "timeout"
         } else {
-            return None;
+            return Ok(stored);
         };
-        let text = format!("{slot}: the provider probe failed with error class {class}");
-        Some((Some(class), text))
+        Err((
+            422,
+            format!("{slot}: the provider probe failed with error class {class}"),
+        ))
     }
-}
-
-fn strict_refuse(text: &str) -> (StatusCode, Json<Value>) {
-    let body = json!({"error": {"code": "provider_rejected", "message": text}});
-    (StatusCode::UNPROCESSABLE_ENTITY, Json(body))
 }
 
 async fn strict_strata() -> (String, Arc<Mutex<StrictStrata>>) {
     let state: Arc<Mutex<StrictStrata>> = Arc::default();
-    let (g, p, t) = (state.clone(), state.clone(), state.clone());
-    let app = Router::new()
-        .route(
-            "/api/tenant/providers",
-            axum::routing::get(move || {
-                let mut held = g.lock().unwrap().held.clone();
-                for v in held.values_mut() {
-                    v.as_object_mut().unwrap().remove("key");
+    let (g, p) = (state.clone(), state.clone());
+    let app = Router::new().route(
+        "/api/tenant/providers",
+        axum::routing::get(move || {
+            let mut held = g.lock().unwrap().held.clone();
+            for v in held.values_mut() {
+                let v = v.as_object_mut().unwrap();
+                v.remove("api_key");
+                v.insert("has_api_key".into(), json!(true));
+            }
+            async move { Json(Value::Object(held)) }
+        })
+        .put(move |Json(body): Json<Value>| {
+            let mut s = p.lock().unwrap();
+            let set: Result<serde_json::Map<String, Value>, _> = body
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(slot, v)| Ok((slot.clone(), s.checked(slot, v)?)))
+                .collect();
+            let answer = match set {
+                Ok(set) => {
+                    s.held = set;
+                    (StatusCode::OK, Json(json!({})))
                 }
-                async move { Json(Value::Object(held)) }
-            })
-            .put(move |Json(body): Json<Value>| {
-                let mut s = p.lock().unwrap();
-                let entries = body.as_object().unwrap().clone();
-                let refused = entries.iter().find_map(|(k, v)| s.refusal(k, v));
-                let answer = match refused {
-                    Some((_, text)) => strict_refuse(&text),
-                    None => {
-                        let mut held = serde_json::Map::new();
-                        for (slot, mut v) in entries {
-                            let v_obj = v.as_object_mut().unwrap();
-                            let key = v_obj
-                                .remove("api_key")
-                                .unwrap_or_else(|| s.held[slot.as_str()]["key"].clone());
-                            v_obj.insert("key".into(), key);
-                            v_obj.insert("source".into(), json!("tenant"));
-                            held.insert(slot, v);
-                        }
-                        s.held = held;
-                        (StatusCode::OK, Json(json!({})))
-                    }
-                };
-                s.puts.push((answer.0, body));
-                async move { answer }
-            }),
-        )
-        .route(
-            "/api/tenant/providers/test",
-            axum::routing::post(move |Json(body): Json<Value>| {
-                let slot = body["capability"].as_str().unwrap().to_string();
-                let answer = match t.lock().unwrap().refusal(&slot, &body) {
-                    Some((None, text)) => strict_refuse(&text),
-                    Some((Some(class), text)) => (
-                        StatusCode::OK,
-                        Json(json!({"ok": false, "error_class": class, "detail": text})),
-                    ),
-                    None => (
-                        StatusCode::OK,
-                        Json(json!({"ok": true, "detail": "answered"})),
-                    ),
-                };
-                async move { answer }
-            }),
-        );
+                Err((status, text)) => (
+                    StatusCode::from_u16(status).unwrap(),
+                    Json(json!({"error": {"code": "refused", "message": text}})),
+                ),
+            };
+            s.puts.push((answer.0, body));
+            async move { answer }
+        }),
+    );
     (crate::common::fakes::serve(app).await, state)
 }
 
@@ -1695,16 +1695,24 @@ async fn outbox(e: &crate::common::TestEnv, service: &str) -> (String, i32, Opti
     .unwrap()
 }
 
-/// Change the reranker row's model without a push of its own.
-async fn change_reranker_silently(e: &crate::common::TestEnv, model: &str) {
-    let owner = crate::common::pool(e);
-    sqlx::query("UPDATE tenant_service_endpoint SET model = $1 WHERE service = 'reranker'")
-        .bind(model)
-        .execute(owner)
-        .await
-        .unwrap();
-    sqlx::query("UPDATE slot_sync_outbox SET status = 'succeeded'")
-        .execute(owner)
+async fn delete(e: &crate::common::TestEnv, service: &str) {
+    let uri = format!("/api/services/{service}");
+    let (s, v) = send(&e.app, http_json("DELETE", &uri, Some(&admin()), json!({}))).await;
+    assert_eq!(s, StatusCode::OK, "{service}: {v}");
+}
+
+/// Every failed row is due now, as if it had failed `attempts` times, and is pushed again.
+async fn push_again(e: &crate::common::TestEnv, attempts: i32) {
+    sqlx::query(
+        "UPDATE slot_sync_outbox SET attempts = $1, next_attempt_at = now()
+          WHERE status <> 'succeeded'",
+    )
+    .bind(attempts)
+    .execute(crate::common::pool(e))
+    .await
+    .unwrap();
+    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
+    carebus_api::services::drain_slot_sync(&e.state, tenant)
         .await
         .unwrap();
 }
@@ -1761,22 +1769,117 @@ async fn a_refused_gateway_row_does_not_hold_back_a_good_sibling() {
     assert!(s.held.contains_key("embed") && s.held.contains_key("rerank"));
 }
 
-/// Left out of the set, the slot would lose the working registration strata holds for it.
+/// Left out of the set, the slot would be deleted, and the tenant would silently use the deployment's
+/// own provider. Whatever strata refuses a change for, the registration it holds stays until the
+/// tenant deletes it, and the siblings' changes and deletions arrive.
 #[tokio::test]
-async fn a_refused_change_keeps_the_working_registration_strata_holds() {
+async fn a_refused_change_never_removes_the_registration_strata_holds() {
     let (e, strata) = strict_env("ts-slot-refused-change").await;
+    let gone = "https://api.nonagentic.ai/gone/v1";
+    for (case, url, model, token) in [
+        ("host does not resolve", gone, "r-2", "gateway-secret"),
+        ("class auth", GATEWAY, "r-2", "expired-secret"),
+        ("class invalid_response", GATEWAY, "r-2", "garbled-secret"),
+        ("class timeout", GATEWAY, "r-down", "gateway-secret"),
+    ] {
+        let kept = |at: &str| {
+            let s = strata.lock().unwrap();
+            assert_eq!(s.held["rerank"]["model"], "r-1", "{case}, {at}");
+            assert_eq!(
+                s.held["rerank"]["api_key"], "gateway-secret",
+                "{case}, {at}"
+            );
+            let (status, body) = s.puts.last().unwrap();
+            assert_eq!(*status, StatusCode::OK, "{case}, {at}");
+            assert_eq!(body["rerank"]["model"], "r-1", "{case}, {at}: {body}");
+            assert!(body["rerank"].get("api_key").is_none(), "{case}, {at}");
+        };
+        save(&e, "reranker", GATEWAY, "r-1", "gateway-secret").await;
+        save(&e, "embedding", GATEWAY, "e-1", "gateway-secret").await;
+        save(&e, "reranker", url, model, token).await;
+        kept("the refused change");
+        let (status, _, error) = outbox(&e, "reranker").await;
+        assert_eq!(status, "failed", "{case}");
+        let error = error.unwrap();
+        assert!(error.contains(case), "{case}: {error}");
+        assert!(!error.contains(token), "{case}: {error}");
+
+        push_again(&e, 1000).await;
+        kept("after many attempts");
+
+        save(&e, "embedding", GATEWAY, "e-2", "gateway-secret").await;
+        assert_eq!(outbox(&e, "embedding").await.0, "succeeded", "{case}");
+        kept("a sibling's change");
+        assert_eq!(strata.lock().unwrap().held["embed"]["model"], "e-2");
+
+        delete(&e, "embedding").await;
+        kept("a sibling's deletion");
+        assert!(!strata.lock().unwrap().held.contains_key("embed"), "{case}");
+
+        delete(&e, "reranker").await;
+        assert!(
+            strata.lock().unwrap().held.is_empty(),
+            "{case}: the tenant's own deletion removes it"
+        );
+    }
+}
+
+/// A row that cannot be sent at all is no deletion either.
+#[tokio::test]
+async fn a_change_that_cannot_be_pushed_keeps_the_registration_strata_holds() {
+    let (e, strata) = strict_env("ts-slot-unpushable-change").await;
     save(&e, "reranker", GATEWAY, "r-1", "gateway-secret").await;
-    change_reranker_silently(&e, "r-1-down").await;
-    save(&e, "embedding", GATEWAY, "e-1", "gateway-secret").await;
-    assert_eq!(outbox(&e, "embedding").await.0, "succeeded");
-    // The sibling's push found it: the row that was `succeeded` shows as failed.
+    save(&e, "reranker", "https://10.0.0.5/v1", "r-2", "other-secret").await;
     let (status, _, error) = outbox(&e, "reranker").await;
     assert_eq!(status, "failed");
-    assert!(error.unwrap().contains("rerank:"));
+    let error = error.unwrap();
+    assert!(error.contains("non_public_destination"), "{error}");
+    save(&e, "embedding", GATEWAY, "e-1", "gateway-secret").await;
+    assert_eq!(outbox(&e, "embedding").await.0, "succeeded");
+    {
+        let s = strata.lock().unwrap();
+        assert_eq!(s.held["embed"]["model"], "e-1");
+        assert_eq!(s.held["rerank"]["model"], "r-1");
+    }
+    let report = carebus_api::services::reconcile_slot_sync(&e.state)
+        .await
+        .unwrap();
+    assert_eq!(report.drift_found, 0, "kept on purpose: {report:?}");
+    delete(&e, "reranker").await;
+    assert!(!strata.lock().unwrap().held.contains_key("rerank"));
+}
+
+/// strata refuses the registration it holds itself: nothing is dropped, the push fails and says which.
+#[tokio::test]
+async fn a_held_registration_strata_refuses_fails_the_push_by_name() {
+    let (e, strata) = strict_env("ts-slot-held-refused").await;
+    let other = "https://api.nonagentic.ai/other/v1";
+    save(&e, "reranker", GATEWAY, "r-1", "gateway-secret").await;
+    strata.lock().unwrap().unresolved.push(GATEWAY.into());
+    save(&e, "embedding", other, "e-1", "gateway-secret").await;
+    push_again(&e, 1000).await;
+    let (status, _, error) = outbox(&e, "embedding").await;
+    assert_eq!(status, "failed");
+    let error = error.unwrap();
+    assert!(error.contains("reranker"), "{error}");
+    assert!(error.contains("does not resolve"), "{error}");
+    assert_eq!(strata.lock().unwrap().held["rerank"]["model"], "r-1");
+
+    // The host is back: the waiting push lands.
+    strata.lock().unwrap().unresolved.clear();
+    push_again(&e, 1).await;
+    assert_eq!(outbox(&e, "embedding").await.0, "succeeded");
+
+    // The stored key cannot be opened, and the change is refused too.
+    strata.lock().unwrap().held["rerank"]["api_key"] = json!("undecryptable");
+    save(&e, "reranker", GATEWAY, "r-2", "expired-secret").await;
+    let (status, _, error) = outbox(&e, "reranker").await;
+    assert_eq!(status, "failed");
+    let error = error.unwrap();
+    assert!(error.contains("reranker"), "{error}");
     let s = strata.lock().unwrap();
-    assert_eq!(s.held["embed"]["model"], "e-1");
     assert_eq!(s.held["rerank"]["model"], "r-1");
-    assert_eq!(s.held["rerank"]["key"], "gateway-secret");
+    assert_eq!(s.held["embed"]["model"], "e-1");
 }
 
 #[tokio::test]
@@ -1803,35 +1906,6 @@ async fn a_refused_gateway_row_does_not_hold_back_a_deleted_sibling() {
     }
     assert_eq!(outbox(&e, "embedding").await.0, "succeeded");
     assert_eq!(outbox(&e, "reranker").await.0, "failed");
-}
-
-/// A registration strata holds is not dropped because its provider is out for a while; only a long
-/// outage no longer holds the sibling back.
-#[tokio::test]
-async fn an_outage_does_not_soon_remove_a_registration_strata_holds() {
-    let (e, strata) = strict_env("ts-slot-outage").await;
-    save(&e, "reranker", GATEWAY, "r-1", "gateway-secret").await;
-    // The provider goes out, for the registration strata holds and for the row alike.
-    strata.lock().unwrap().held["rerank"]["model"] = json!("r-down");
-    change_reranker_silently(&e, "r-down").await;
-    save(&e, "embedding", GATEWAY, "e-1", "gateway-secret").await;
-    let tenant: Uuid = crate::common::BOOT_TENANT.parse().unwrap();
-    for attempt in 1..8 {
-        let (status, attempts, _) = outbox(&e, "embedding").await;
-        assert_eq!((status.as_str(), attempts), ("failed", attempt));
-        assert!(strata.lock().unwrap().held.contains_key("rerank"));
-        sqlx::query("UPDATE slot_sync_outbox SET next_attempt_at = now()")
-            .execute(crate::common::pool(&e))
-            .await
-            .unwrap();
-        carebus_api::services::drain_slot_sync(&e.state, tenant)
-            .await
-            .unwrap();
-    }
-    assert_eq!(outbox(&e, "embedding").await.0, "succeeded");
-    assert_eq!(outbox(&e, "reranker").await.0, "failed");
-    let s = strata.lock().unwrap();
-    assert!(s.held.contains_key("embed") && !s.held.contains_key("rerank"));
 }
 
 /// A gateway registration saved while slot sync skipped that host: its outbox row is `succeeded`,

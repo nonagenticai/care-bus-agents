@@ -1,9 +1,10 @@
 -- A refusal by licences is not final: a plan can be added later. Until now a tenant whose needed app (strata-rag,
 -- strata-ingest, mcp) was refused was settled `ok` and never asked again. Give those rows the state the code now writes
--- (crate::signup::provisioning `NOT_GRANTED`): the reconcile row is due again, and the signup step is `skipped` with a
+-- (crate::signup::provisioning `NOT_GRANTED`): the reconcile row is due again in an
+-- hour (an old pod still running during the rollout would settle it as before), and the signup step is `skipped` with a
 -- code the super_admin Retry picks up. Forward-only; nothing is granted or revoked here.
 UPDATE tenant_bundle_reconcile
-   SET status = 'pending', attempts = 0, next_attempt_at = now(), updated_at = now()
+   SET status = 'pending', attempts = 0, next_attempt_at = now() + interval '1 hour', updated_at = now()
  WHERE status = 'ok'
    AND message ~ '^not granted by licences: (.*, )?(strata-rag|strata-ingest|mcp): ';
 

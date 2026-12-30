@@ -1744,6 +1744,62 @@ async fn a_needed_app_licences_refuses_is_asked_again_daily_and_a_later_grant_se
     assert_eq!((rows[0].1.as_str(), &rows[0].3), ("ok", &None), "{rows:?}");
 }
 
+/// Migration 0049 on rows as the code before it left them.
+#[tokio::test]
+async fn migration_0049_reopens_what_was_settled_without_a_needed_app() {
+    let (e, m) = env_on("signup-0049").await;
+    let (id, tenant, _, _) = approved(&e, &m, "ann@globex.com").await;
+    sqlx::query(
+        "INSERT INTO tenant_bundle_reconcile (tenant_id, status, attempts, message) \
+         VALUES ($1, 'ok', 1, 'not granted by licences: laya: no_plan, strata-rag: no_plan'), \
+                ($2, 'ok', 1, 'not granted by licences: laya: no_plan') \
+         ON CONFLICT (tenant_id) DO UPDATE \
+            SET status = EXCLUDED.status, attempts = EXCLUDED.attempts, message = EXCLUDED.message",
+    )
+    .bind(tenant)
+    .bind(crate::common::BOOT_TENANT.parse::<Uuid>().unwrap())
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE signup_provisioning_steps SET status = 'ok', code = NULL, \
+                data = '{\"not_granted\": [\"laya: no_plan\", \"strata-rag: no_plan\"]}' \
+          WHERE signup_id = $1 AND step = 'licences_tenant'",
+    )
+    .bind(id)
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations/0049_licences_not_granted_recheck.sql"
+    ))
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    let rows: Vec<(Uuid, String, Option<bool>)> = sqlx::query_as(
+        "SELECT tenant_id, status, \
+                next_attempt_at BETWEEN now() + interval '55 minutes' AND now() + interval '61 minutes' \
+           FROM tenant_bundle_reconcile",
+    )
+    .fetch_all(&e.owner)
+    .await
+    .unwrap();
+    for (t, status, in_an_hour) in rows {
+        if t == tenant {
+            assert_eq!((status.as_str(), in_an_hour), ("pending", Some(true)));
+        } else {
+            assert_eq!(status, "ok", "only a needed app is asked for again");
+        }
+    }
+    assert_eq!(
+        licences_step(&e, id).await,
+        (
+            "skipped".to_string(),
+            Some("licences_not_granted".to_string())
+        )
+    );
+}
+
 /// The `licences_tenant` step of `id`: (status, code).
 async fn licences_step(e: &TestEnv, id: Uuid) -> (String, Option<String>) {
     let all = steps(e, id).await;
