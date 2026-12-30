@@ -803,7 +803,8 @@ async fn run_step(
         },
         "licences_tenant" => match tenant {
             Some(t) => match tenant_licences(st, lic, t).await {
-                Ok(()) => Outcome::Ok(json!({})),
+                Ok(refused) if refused.is_empty() => Outcome::Ok(json!({})),
+                Ok(refused) => Outcome::Ok(json!({"not_granted": refused})),
                 Err(e) => upstream("licences_tenant_failed", &e),
             },
             None => missing("tenant_missing"),
@@ -1102,7 +1103,8 @@ async fn tenant_name_of(st: &AppState, tenant: Uuid) -> Result<String, UpstreamE
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenceSet {
     /// Care-bus owns the tenant and ensured its licence set.
-    Ensured,
+    /// Care-bus ensured it. The dependency apps licences refused (`app: reason`): the tenant does not have those.
+    Ensured(Vec<String>),
     /// Another app owns the tenant (care-bus a grantee); its owner already ensured the care-bus licence set.
     HeldByOwner(String),
     /// Care-bus does not own the tenant and it holds no care-bus licence set: only its owner can ensure one
@@ -1138,10 +1140,7 @@ pub async fn tenant_licence_set(
 ) -> Result<LicenceSet, UpstreamError> {
     let name = tenant_name_of(st, tenant).await?;
     match lic.register_tenant(tenant, &name).await? {
-        TenantOwner::Caller => {
-            lic.ensure_bundle(tenant).await?;
-            Ok(LicenceSet::Ensured)
-        }
+        TenantOwner::Caller => Ok(LicenceSet::Ensured(lic.ensure_bundle(tenant).await?)),
         TenantOwner::Granted(owner) => Ok(match lic.bundle_licence(tenant).await? {
             Some(_) => LicenceSet::HeldByOwner(owner),
             None => LicenceSet::NotOwner(Some(owner)),
@@ -1151,14 +1150,15 @@ pub async fn tenant_licence_set(
 }
 
 /// [`tenant_licence_set`] for the flows that need the set in place (approve, licence on login): a tenant whose set
-/// care-bus cannot have is a refusal (409 `not_owner`).
+/// care-bus cannot have is a refusal (409 `not_owner`). Answers the dependency apps licences did not grant it.
 pub async fn tenant_licences(
     st: &AppState,
     lic: &LicencesAdmin,
     tenant: Uuid,
-) -> Result<(), UpstreamError> {
+) -> Result<Vec<String>, UpstreamError> {
     match tenant_licence_set(st, lic, tenant).await? {
-        LicenceSet::Ensured | LicenceSet::HeldByOwner(_) => Ok(()),
+        LicenceSet::Ensured(not_granted) => Ok(not_granted),
+        LicenceSet::HeldByOwner(_) => Ok(Vec::new()),
         LicenceSet::NotOwner(owner) => Err(UpstreamError::new(
             Some(409),
             format!(
@@ -1391,9 +1391,10 @@ const RECONCILE_BATCH: i32 = 20;
 /// with the step backoff up to [`MAX_ATTEMPTS`], anything else is `failed` (an operator looks). A tenant care-bus
 /// does not own in licences (migration 0025) is `ok` when its owner already ensured the care-bus set, else the
 /// terminal `not_owner` (naming the owner): never an ensure care-bus is refused, never a retry. The licences calls
-/// are idempotent, so a run lost mid-way is simply repeated. At most [`RECONCILE_BATCH`] tenants per pass, read
-/// first by `carebus_bundle_reconcile_due` (only those not yet ok and due). Returns how many this
-/// pass attempted.
+/// are idempotent, so a run lost mid-way is simply repeated. A dependency app licences refuses is an app the tenant
+/// does not have: the row is `ok` and its message names it. Nothing is ever revoked here. At most
+/// [`RECONCILE_BATCH`] tenants per pass, read first by `carebus_bundle_reconcile_due` (only those not yet ok and due).
+/// Returns how many this pass attempted.
 pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
     if !sg.cfg.bundle_reconcile {
         return Ok(0);
@@ -1434,7 +1435,17 @@ pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
         let attempts = attempts + 1;
         let (status, message, next): (&str, Option<String>, Option<f64>) =
             match tenant_licence_set(st, lic, tenant).await {
-                Ok(LicenceSet::Ensured) => ("ok", None, None),
+                Ok(LicenceSet::Ensured(refused)) if refused.is_empty() => ("ok", None, None),
+                Ok(LicenceSet::Ensured(refused)) => (
+                    "ok",
+                    Some(
+                        format!("not granted by licences: {}", refused.join(", "))
+                            .chars()
+                            .take(400)
+                            .collect(),
+                    ),
+                    None,
+                ),
                 Ok(LicenceSet::HeldByOwner(owner)) => (
                     "ok",
                     Some(format!(
