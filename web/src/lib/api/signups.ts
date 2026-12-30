@@ -221,9 +221,13 @@ export const ROW_STATE: Record<
 	removed: { labelKey: 'admin.signups.state.removed', variant: 'muted' },
 };
 
-/** Retry is offered for an approved signup with a failed step (routes::signups `retry` answers 409 otherwise). */
+/** Licences refuses an app the workspace needs: the signup is complete, and Retry asks again (provisioning.rs). */
+export const NOT_GRANTED = 'licences_not_granted';
+
+/** Retry is offered for an approved signup with a failed or refused step (`retry` answers 409 when not approved). */
 export const canRetry = (s: Pick<Signup, 'status' | 'steps'>) =>
-	s.status === 'approved' && s.steps.some((st) => st.status === 'failed');
+	s.status === 'approved' &&
+	s.steps.some((st) => st.status === 'failed' || (st.status === 'skipped' && st.code === NOT_GRANTED));
 
 // ---- removal ---------------------------------------------------------------------------------------------------
 

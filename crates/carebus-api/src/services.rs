@@ -1998,8 +1998,18 @@ fn slot_dialect(slot: &str, api_format: Option<&str>) -> Option<&'static str> {
 /// `trusted_provider_hosts`), although it resolves to a tailnet address inside the cluster.
 const PLATFORM_GATEWAY_HOST: &str = "api.nonagentic.ai";
 
+/// `raw` as strata takes a `base_url`: strata refuses a URL that is not written as it serialises
+/// (its `parse_base_url`, trailing slashes aside), e.g. an upper-case host or a spelled-out default
+/// port. One that does not parse is left as it is.
+fn canonical_base_url(raw: &str) -> String {
+    match reqwest::Url::parse(raw.trim()) {
+        Ok(u) => u.as_str().trim_end_matches('/').to_string(),
+        Err(_) => raw.to_string(),
+    }
+}
+
 /// Why a slot destination must not be pushed to strata: strata only accepts a public https host
-/// (`provider_host_not_allowed`), and one refused row would fail the whole owner's full-set PUT.
+/// (`provider_host_not_allowed`).
 /// The one exception is the estate gateway: https on the default port with exactly
 /// [`PLATFORM_GATEWAY_HOST`] is pushed without resolving it; any other port, or a trailing root
 /// dot, is `platform_internal_destination`.
@@ -2086,8 +2096,9 @@ enum SlotDecision {
 /// What one local row contributed to the last successful provider PUT.
 struct SlotStateRow {
     service: String,
+    slot: String,
     base_url: String,
-    dialect: &'static str,
+    dialect: String,
     model: String,
 }
 
@@ -2119,8 +2130,7 @@ async fn slot_entry(
         };
     };
     // Strata-specific admission: embedding dimensions must be 1024 and a model must not carry '@'.
-    // A refused row would reject the owner's whole full-set PUT, so skip it with a reason while
-    // every admissible sibling still syncs.
+    // Such a row is skipped with a reason; strata would refuse it.
     if model.contains('@') {
         return SlotDecision::Skipped {
             reason: "model_contains_at",
@@ -2164,6 +2174,7 @@ async fn slot_entry(
             };
         }
     };
+    let base_url = canonical_base_url(&base_url);
     let pushed_base_url = base_url.clone();
     let pushed_model = model.clone();
     let mut obj = json!({
@@ -2186,8 +2197,9 @@ async fn slot_entry(
         entry,
         state: SlotStateRow {
             service: service.to_string(),
+            slot: slot.slot.clone(),
             base_url: pushed_base_url,
-            dialect,
+            dialect: dialect.to_string(),
             model: pushed_model,
         },
     }
@@ -2202,12 +2214,17 @@ async fn slot_entry(
 /// registration). A set that is empty and was never pushed is not sent: a skipped row is never
 /// pushed and an owner with no tenant registration needs no PUT. On success the last-pushed state
 /// is recorded in `slot_sync_state`; on failure the error text (never a token) is returned.
+///
+/// strata answers for the set as a whole, so one bad slot would hold back its siblings: the slots it
+/// refuses are taken out ([`isolate_refused_slots`]; `attempts` = failed pushes so far) and returned
+/// as (service, reason), the rest is pushed.
 async fn sync_slot_owner(
     st: &AppState,
     tenant: Uuid,
     owner: &str,
     force: bool,
-) -> Result<(), String> {
+    attempts: i32,
+) -> Result<Vec<(String, String)>, String> {
     let app = slot_owner_app(owner).ok_or_else(|| format!("unknown strata owner {owner}"))?;
     let name = strata_app_name(app);
     let rows: Vec<ListedEndpoint> = {
@@ -2265,11 +2282,11 @@ async fn sync_slot_owner(
         .map_err(|_| "slot state unreadable".to_string())?
     };
     if !force && set.is_empty() && !has_state {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let (base, cred) = match strata_target(st, tenant, app).await {
         Ok(Some(t)) => t,
-        Ok(None) => return Ok(()),
+        Ok(None) => return Ok(Vec::new()),
         Err(e) => {
             tracing::warn!(
                 owner,
@@ -2279,72 +2296,277 @@ async fn sync_slot_owner(
             return Err(format!("strata target unavailable ({})", e.code()));
         }
     };
-    match upstream::call_pinned(
+    let api = SlotProviders {
+        st,
         name,
-        &base,
-        cred.auth(),
-        Method::PUT,
-        "/api/tenant/providers",
-        Payload::Json(Value::Object(set)),
-        Extra {
-            timeout: Some(SLOT_SYNC_TIMEOUT),
-            ..Extra::default()
-        },
-        st.cfg.source_fetch_allow_loopback || st.cfg.service_allow_loopback,
-    )
-    .await
-    {
-        Ok(reply) if reply.status.is_success() => {
-            // Record what strata now holds for the owner: the pushed slots, or none when the
-            // full set is empty (the whole-set PUT removed every omitted slot).
-            let mut tx = begin_scoped(&st.db, tenant, None)
-                .await
-                .map_err(|e| format!("slot state write failed ({})", e.code()))?;
-            sqlx::query("DELETE FROM slot_sync_state WHERE service = ANY($1)")
-                .bind(&owner_services)
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| "slot state write failed".to_string())?;
-            for s in &states {
-                sqlx::query(
-                    "INSERT INTO slot_sync_state (tenant_id, service, base_url, dialect, model, pushed_at)
-                     VALUES ($1, $2, $3, $4, $5, now())",
-                )
-                .bind(tenant)
-                .bind(&s.service)
-                .bind(&s.base_url)
-                .bind(s.dialect)
-                .bind(&s.model)
-                .execute(&mut *tx)
-                .await
-                .map_err(|_| "slot state write failed".to_string())?;
-            }
-            tx.commit()
-                .await
-                .map_err(|_| "slot state write failed".to_string())?;
-            Ok(())
+        base,
+        cred,
+    };
+    let mut reply = api
+        .call(Method::PUT, PROVIDERS, Payload::Json(json!(set)))
+        .await?;
+    let mut refused = Vec::new();
+    if reply.status == StatusCode::UNPROCESSABLE_ENTITY && !set.is_empty() {
+        refused = isolate_refused_slots(&api, &mut set, &mut states, attempts).await?;
+        if !refused.is_empty() {
+            reply = api
+                .call(Method::PUT, PROVIDERS, Payload::Json(json!(set)))
+                .await?;
         }
-        Ok(reply) => {
+    }
+    if !reply.status.is_success() {
+        tracing::warn!(
+            owner,
+            status = reply.status.as_u16(),
+            "tenant service slot sync was refused"
+        );
+        return Err(format!(
+            "strata refused the provider sync (HTTP {})",
+            reply.status.as_u16()
+        ));
+    }
+    // Record what strata now holds for the owner: the pushed slots, or none when the full set is
+    // empty (the whole-set PUT removed every omitted slot).
+    let mut tx = begin_scoped(&st.db, tenant, None)
+        .await
+        .map_err(|e| format!("slot state write failed ({})", e.code()))?;
+    sqlx::query("DELETE FROM slot_sync_state WHERE service = ANY($1)")
+        .bind(&owner_services)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| "slot state write failed".to_string())?;
+    for s in &states {
+        sqlx::query(
+            "INSERT INTO slot_sync_state (tenant_id, service, base_url, dialect, model, pushed_at)
+             VALUES ($1, $2, $3, $4, $5, now())",
+        )
+        .bind(tenant)
+        .bind(&s.service)
+        .bind(&s.base_url)
+        .bind(&s.dialect)
+        .bind(&s.model)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| "slot state write failed".to_string())?;
+    }
+    tx.commit()
+        .await
+        .map_err(|_| "slot state write failed".to_string())?;
+    Ok(refused)
+}
+
+/// The tenant's provider set at strata: `GET` reads it, `PUT` replaces the whole of it.
+const PROVIDERS: &str = "/api/tenant/providers";
+/// The `PUT`'s validation and live probe of one slot; stores nothing.
+const PROVIDERS_TEST: &str = "/api/tenant/providers/test";
+/// The push at which a registration strata holds is given up although only its provider does not
+/// answer. strata probes unchanged slots too, so until then the siblings wait; with the backoff that
+/// is about half an hour of outage. The slot's own retries register it again once the provider is back.
+const SLOT_OUTAGE_ATTEMPTS: i32 = 8;
+
+/// One strata owner's provider API for one sync.
+struct SlotProviders<'a> {
+    st: &'a AppState,
+    name: &'static str,
+    base: String,
+    cred: StrataCred,
+}
+
+/// What strata's test said about one slot.
+#[derive(Debug, PartialEq, Eq)]
+enum SlotTest {
+    Passed,
+    /// `outage`: the provider did not answer properly, which may pass by itself.
+    Refused {
+        reason: String,
+        outage: bool,
+    },
+}
+
+impl SlotProviders<'_> {
+    /// One call; `Err` = no answer (never a token in the text).
+    async fn call(&self, method: Method, path: &str, payload: Payload) -> Result<Reply, String> {
+        upstream::call_pinned(
+            self.name,
+            &self.base,
+            self.cred.auth(),
+            method,
+            path,
+            payload,
+            Extra {
+                timeout: Some(SLOT_SYNC_TIMEOUT),
+                ..Extra::default()
+            },
+            self.st.cfg.source_fetch_allow_loopback || self.st.cfg.service_allow_loopback,
+        )
+        .await
+        .map_err(|e| {
             tracing::warn!(
-                owner,
-                status = reply.status.as_u16(),
-                "tenant service slot sync was refused"
-            );
-            Err(format!(
-                "strata refused the provider sync (HTTP {})",
-                reply.status.as_u16()
-            ))
-        }
-        Err(e) => {
-            tracing::warn!(
-                owner,
+                owner = self.name,
                 code = e.code(),
                 error = %e,
                 "tenant service slot sync failed"
             );
-            Err(format!("strata provider sync failed ({})", e.code()))
+            format!("strata provider sync failed ({})", e.code())
+        })
+    }
+
+    /// Whether strata would take `entry` as `slot`. `Err`: strata itself could not tell.
+    async fn test(&self, slot: &str, entry: &Map<String, Value>) -> Result<SlotTest, String> {
+        let mut body = entry.clone();
+        body.insert("capability".into(), json!(slot));
+        // strata_ingest's test takes no such field and strata_rag's does not use it.
+        body.remove("concurrency");
+        let reply = self
+            .call(Method::POST, PROVIDERS_TEST, Payload::Json(json!(body)))
+            .await?;
+        slot_test_of(self.name, &reply, entry.get("api_key"))
+    }
+}
+
+/// Read a `providers/test` answer. The error class is `error_class` (strata_rag) or the last word of
+/// `detail` (strata_ingest); a class that is strata's own fault says nothing about the slot.
+fn slot_test_of(name: &str, reply: &Reply, api_key: Option<&Value>) -> Result<SlotTest, String> {
+    let clean = |text: &str| -> String {
+        let text = match api_key.and_then(Value::as_str).filter(|k| !k.is_empty()) {
+            Some(key) => text.replace(key, "[redacted]"),
+            None => text.to_string(),
+        };
+        text.chars().take(300).collect()
+    };
+    if reply.status == StatusCode::UNPROCESSABLE_ENTITY {
+        return Ok(SlotTest::Refused {
+            reason: clean(&upstream::message(name, reply.status, &reply.body)),
+            outage: false,
+        });
+    }
+    let ok = reply.body.get("ok").and_then(Value::as_bool);
+    match ok.filter(|_| reply.status.is_success()) {
+        Some(true) => Ok(SlotTest::Passed),
+        Some(false) => {
+            let detail = reply.body["detail"].as_str().unwrap_or("the probe failed");
+            let class = reply.body["error_class"]
+                .as_str()
+                .or_else(|| detail.rsplit(' ').next())
+                .unwrap_or_default();
+            if matches!(class, "internal" | "misconfigured") {
+                return Err(format!("strata could not probe the provider ({class})"));
+            }
+            Ok(SlotTest::Refused {
+                reason: clean(detail),
+                outage: !matches!(class, "auth" | "invalid_request" | "invalid_response"),
+            })
+        }
+        None => Err(format!(
+            "strata refused the provider test (HTTP {})",
+            reply.status.as_u16()
+        )),
+    }
+}
+
+/// The registration strata holds for a slot as a `PUT` entry: without `api_key`, so strata keeps the
+/// key it has for the same `base_url`. `None` = no tenant registration.
+fn held_registration(remote: Option<&Value>) -> Option<Map<String, Value>> {
+    let remote = remote.filter(|r| capability_is_tenant(r))?;
+    let mut entry = Map::new();
+    for key in [
+        "base_url",
+        "dialect",
+        "model",
+        "model_id",
+        "dims",
+        "regions",
+        "zdr",
+        "timeout_ms",
+        "concurrency",
+        "thinking",
+        "temperature",
+    ] {
+        if let Some(v) = remote.get(key).filter(|v| !v.is_null()) {
+            entry.insert(key.to_string(), v.clone());
         }
     }
+    Some(entry)
+}
+
+/// strata refused the whole set: find the slots it refuses and take them out of `set` and `states`,
+/// so the owner's other slots, deletions included, still arrive. Such a slot keeps the registration
+/// strata holds for it when strata still accepts that one, else it is left out. Returns the refused
+/// services with strata's reason; none = no slot is to blame.
+///
+/// `Err` fails the whole push: strata did not answer, or a registration it holds fails only because
+/// its provider is out and this is an earlier attempt than [`SLOT_OUTAGE_ATTEMPTS`].
+async fn isolate_refused_slots(
+    api: &SlotProviders<'_>,
+    set: &mut Map<String, Value>,
+    states: &mut Vec<SlotStateRow>,
+    attempts: i32,
+) -> Result<Vec<(String, String)>, String> {
+    let mut culprits: Vec<(String, String)> = Vec::new();
+    for (slot, entry) in set.iter() {
+        let Some(entry) = entry.as_object() else {
+            continue;
+        };
+        if let SlotTest::Refused { reason, .. } = api.test(slot, entry).await? {
+            culprits.push((slot.clone(), reason));
+        }
+    }
+    if culprits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let held = api.call(Method::GET, PROVIDERS, Payload::Empty).await?;
+    if !held.status.is_success() {
+        return Err(format!(
+            "strata refused the provider read (HTTP {})",
+            held.status.as_u16()
+        ));
+    }
+    let mut refused = Vec::new();
+    for (slot, reason) in culprits {
+        let Some(at) = states.iter().position(|s| s.slot == slot) else {
+            continue;
+        };
+        let service = states[at].service.clone();
+        let mut kept = None;
+        if let Some(entry) = held_registration(held.body.get(&slot)) {
+            match api.test(&slot, &entry).await? {
+                SlotTest::Passed => kept = Some(entry),
+                SlotTest::Refused { reason, outage } => {
+                    if outage && attempts + 1 < SLOT_OUTAGE_ATTEMPTS {
+                        return Err(format!("{service}: {reason}"));
+                    }
+                }
+            }
+        }
+        tracing::warn!(
+            owner = api.name,
+            service = %service,
+            reason = %reason,
+            kept = kept.is_some(),
+            "slot_sync_slot_refused"
+        );
+        match kept {
+            Some(entry) => {
+                let text = |k: &str| {
+                    entry
+                        .get(k)
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                };
+                states[at].base_url = text("base_url");
+                states[at].dialect = text("dialect");
+                states[at].model = text("model");
+                set.insert(slot, Value::Object(entry));
+            }
+            None => {
+                set.remove(&slot);
+                states.remove(at);
+            }
+        }
+        refused.push((service, reason));
+    }
+    Ok(refused)
 }
 
 /// What one [`drain_slot_sync`] pass did.
@@ -2529,6 +2751,31 @@ async fn finalize_slot_sync_row(
     Ok(n > 0)
 }
 
+/// A sibling's push left `service` out because strata refuses it: it shows as `failed` with the
+/// reason and is retried like any failed row. A row still waiting for its own push stays as it is.
+async fn record_refused_slot(
+    st: &AppState,
+    tenant: Uuid,
+    service: &str,
+    reason: &str,
+) -> ApiResult<()> {
+    let mut tx = begin_scoped(&st.db, tenant, None).await?;
+    sqlx::query(
+        "INSERT INTO slot_sync_outbox
+             (tenant_id, service, status, attempts, last_error, next_attempt_at)
+         VALUES ($1, $2, 'failed', 1, $3, now() + make_interval(secs => $4))
+         ON CONFLICT (tenant_id, service) WHERE status <> 'succeeded' DO NOTHING",
+    )
+    .bind(tenant)
+    .bind(service)
+    .bind(reason.chars().take(500).collect::<String>())
+    .bind(crate::metering::backoff_secs(1))
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// One drained pass under a held lease: claim each due row in a short transaction, push outside
 /// any transaction, then finalize in a new short transaction. Bounded to `SLOT_SYNC_BATCH` rows.
 async fn drain_slot_sync_leased(
@@ -2545,10 +2792,24 @@ async fn drain_slot_sync_leased(
             .and_then(|s| s.slot_sync.as_ref())
             .map(|slot| slot.owner.clone());
         let (outcome, pushed) = match owner_slot {
-            Some(owner) => match sync_slot_owner(st, tenant, &owner, claimed.force_push).await {
-                Ok(()) => (SlotSyncOutcome::Pushed, true),
-                Err(message) => (SlotSyncOutcome::Failed(message), false),
-            },
+            Some(owner) => {
+                match sync_slot_owner(st, tenant, &owner, claimed.force_push, claimed.attempts)
+                    .await
+                {
+                    Ok(refused) => {
+                        let mut outcome = (SlotSyncOutcome::Pushed, true);
+                        for (service, reason) in refused {
+                            if service == claimed.service {
+                                outcome = (SlotSyncOutcome::Failed(reason), false);
+                            } else {
+                                record_refused_slot(st, tenant, &service, &reason).await?;
+                            }
+                        }
+                        outcome
+                    }
+                    Err(message) => (SlotSyncOutcome::Failed(message), false),
+                }
+            }
             // Unknown service rows are never produced by the trigger; drop them quietly.
             None => (SlotSyncOutcome::Pushed, true),
         };
@@ -2702,7 +2963,7 @@ async fn reconcile_slot_sync_tenant(
             let remote = view.get(&slot.slot).unwrap_or(&null);
             let expected_ref: Option<(&str, &str, &str)> = expected
                 .as_ref()
-                .map(|(b, d, m)| (b.as_str(), *d, m.as_str()));
+                .map(|(b, d, m)| (b.as_str(), d.as_str(), m.as_str()));
             let expected_json = match &expected {
                 Some((base_url, dialect, model)) => json!({
                     "source": "tenant",
@@ -2886,6 +3147,77 @@ pub fn spawn_slot_sync_ticker(st: AppState) -> tokio::task::JoinHandle<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_base_url_takes_the_form_strata_serialises() {
+        for raw in [
+            "https://api.nonagentic.ai/embedding/v1",
+            "https://api.nonagentic.ai:443/embedding/v1/",
+            " https://API.Nonagentic.AI/embedding/v1",
+        ] {
+            assert_eq!(
+                canonical_base_url(raw),
+                "https://api.nonagentic.ai/embedding/v1"
+            );
+        }
+        assert_eq!(
+            canonical_base_url("https://api.example:8443/"),
+            "https://api.example:8443"
+        );
+        assert_eq!(canonical_base_url("not a url"), "not a url");
+    }
+
+    #[test]
+    fn a_slot_test_reads_both_stratas_answers() {
+        let read = |status: u16, body: Value| {
+            let reply = Reply {
+                status: StatusCode::from_u16(status).unwrap(),
+                body,
+            };
+            slot_test_of("strata", &reply, Some(&json!("k-123")))
+        };
+        assert_eq!(read(200, json!({"ok": true})), Ok(SlotTest::Passed));
+        // strata_rag names the class in a field, strata_ingest at the end of `detail`.
+        for (body, outage) in [
+            (
+                json!({"ok": false, "error_class": "auth", "detail": "no"}),
+                false,
+            ),
+            (
+                json!({"ok": false, "error_class": "timeout", "detail": "no"}),
+                true,
+            ),
+            (
+                json!({"ok": false, "detail": "the probe failed with error class auth"}),
+                false,
+            ),
+            (
+                json!({"ok": false, "detail": "the probe failed with error class retryable"}),
+                true,
+            ),
+        ] {
+            let Ok(SlotTest::Refused { outage: got, .. }) = read(200, body.clone()) else {
+                panic!("refused: {body}");
+            };
+            assert_eq!(got, outage, "{body}");
+        }
+        assert_eq!(
+            read(422, json!({"error": {"message": "bad key k-123"}})),
+            Ok(SlotTest::Refused {
+                reason: "bad key [redacted]".into(),
+                outage: false
+            })
+        );
+        // strata's own fault says nothing about the slot.
+        assert!(
+            read(
+                200,
+                json!({"ok": false, "error_class": "internal", "detail": "x"})
+            )
+            .is_err()
+        );
+        assert!(read(404, json!({})).is_err());
+    }
 
     #[test]
     fn join_endpoint_does_not_repeat_a_version_prefix() {

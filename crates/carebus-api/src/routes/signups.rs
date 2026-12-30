@@ -696,7 +696,9 @@ fn mail_note(steps: &[StepRow]) -> String {
         "ok" | "failed" => {
             provisioning::email_note(steps).unwrap_or_else(|| "email step done".into())
         }
-        _ if status("member_licence") != "ok" || status("licences_tenant") != "ok" => {
+        _ if status("member_licence") != "ok"
+            || !matches!(status("licences_tenant"), "ok" | "skipped") =>
+        {
             "email follows once the licence is ready".into()
         }
         _ => "email pending (retried automatically)".into(),

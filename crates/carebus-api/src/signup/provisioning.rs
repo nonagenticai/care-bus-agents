@@ -88,6 +88,14 @@ pub const REJECTED_PREFIX: &str = "rejected:";
 pub const BELONGS_ELSEWHERE: &str = "user_belongs_to_another_workspace";
 pub const IDENTITY_EXISTS: &str = "identity_exists";
 const REPAIR_MAX: i32 = 10;
+/// The dependency apps a workspace needs of licences. The others (the GPU services) are bring-your-own: a refusal of
+/// those is the expected answer.
+const NEEDED_APPS: [&str; 3] = ["strata-rag", "strata-ingest", "mcp"];
+/// `licences_tenant` is `skipped` with this code while licences refuses one of [`NEEDED_APPS`]: the signup completes,
+/// the operator sees what is missing, and [`retry`] asks again.
+pub const NOT_GRANTED: &str = "licences_not_granted";
+/// How long licences' refusal of a needed app holds before the reconcile asks again.
+const NOT_GRANTED_RECHECK_SECS: f64 = 24.0 * 3600.0;
 
 pub fn backoff_secs(attempts: i32) -> f64 {
     let exp = (attempts.max(1) - 1).min(30);
@@ -803,6 +811,9 @@ async fn run_step(
         },
         "licences_tenant" => match tenant {
             Some(t) => match tenant_licences(st, lic, t).await {
+                Ok(refused) if lacks_needed_app(&refused) => {
+                    Outcome::Skip(NOT_GRANTED, not_granted_message(&refused), json!({}))
+                }
                 Ok(refused) if refused.is_empty() => Outcome::Ok(json!({})),
                 Ok(refused) => Outcome::Ok(json!({"not_granted": refused})),
                 Err(e) => upstream("licences_tenant_failed", &e),
@@ -1102,8 +1113,8 @@ async fn tenant_name_of(st: &AppState, tenant: Uuid) -> Result<String, UpstreamE
 /// What [`tenant_licence_set`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenceSet {
-    /// Care-bus owns the tenant and ensured its licence set.
-    /// Care-bus ensured it. The dependency apps licences refused (`app: reason`): the tenant does not have those.
+    /// Care-bus owns the tenant and ensured its licence set. The dependency apps licences refused (`app: reason`):
+    /// the tenant does not have those.
     Ensured(Vec<String>),
     /// Another app owns the tenant (care-bus a grantee); its owner already ensured the care-bus licence set.
     HeldByOwner(String),
@@ -1340,6 +1351,21 @@ pub async fn tick(st: &AppState, sg: &Signup) -> ApiResult<(usize, usize)> {
     Ok((ids.len(), repairs.len()))
 }
 
+/// Whether licences refused (`app: reason`) one of [`NEEDED_APPS`].
+fn lacks_needed_app(refused: &[String]) -> bool {
+    refused.iter().any(|r| {
+        r.split_once(':')
+            .is_some_and(|(app, _)| NEEDED_APPS.contains(&app))
+    })
+}
+
+fn not_granted_message(refused: &[String]) -> String {
+    format!("not granted by licences: {}", refused.join(", "))
+        .chars()
+        .take(400)
+        .collect()
+}
+
 /// What a `retry` did.
 pub enum Retried {
     NotFound,
@@ -1350,7 +1376,8 @@ pub enum Retried {
     },
 }
 
-/// The super_admin Retry: every `failed` step of an APPROVED signup is set `pending` and the steps run inline.
+/// The super_admin Retry: every `failed` step of an APPROVED signup, and a licence step licences refused an app
+/// ([`NOT_GRANTED`]), is set `pending` and the steps run inline.
 pub async fn retry(st: &AppState, sg: &Signup, id: Uuid) -> ApiResult<Retried> {
     let mut tx = st.db.begin().await?;
     let Some(a) = store::lock(&mut tx, id).await? else {
@@ -1363,9 +1390,10 @@ pub async fn retry(st: &AppState, sg: &Signup, id: Uuid) -> ApiResult<Retried> {
         "UPDATE signup_provisioning_steps \
             SET status = 'pending', attempts = 0, next_attempt_at = now(), code = NULL, message = NULL, \
                 lease_until = NULL, updated_at = now(), data = data - 'email_attempted' \
-          WHERE signup_id = $1 AND status = 'failed' RETURNING step",
+          WHERE signup_id = $1 AND (status = 'failed' OR (status = 'skipped' AND code = $2)) RETURNING step",
     )
     .bind(id)
+    .bind(NOT_GRANTED)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
@@ -1392,8 +1420,9 @@ const RECONCILE_BATCH: i32 = 20;
 /// does not own in licences (migration 0025) is `ok` when its owner already ensured the care-bus set, else the
 /// terminal `not_owner` (naming the owner): never an ensure care-bus is refused, never a retry. The licences calls
 /// are idempotent, so a run lost mid-way is simply repeated. A dependency app licences refuses is an app the tenant
-/// does not have: the row is `ok` and its message names it. Nothing is ever revoked here. At most
-/// [`RECONCILE_BATCH`] tenants per pass, read first by `carebus_bundle_reconcile_due` (only those not yet ok and due).
+/// does not have, named in the row's message: the row is `ok`, unless the workspace needs the app ([`NEEDED_APPS`]);
+/// then it stays `pending` and is asked again a day later, until licences grants it. Nothing is ever revoked here.
+/// At most [`RECONCILE_BATCH`] tenants per pass, read first by `carebus_bundle_reconcile_due` (only those not yet ok and due).
 /// Returns how many this pass attempted.
 pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
     if !sg.cfg.bundle_reconcile {
@@ -1418,34 +1447,40 @@ pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
         .bind(tenant)
         .execute(&mut *tx)
         .await?;
-        let claimed: Option<i32> = sqlx::query_scalar(
+        let claimed: Option<(i32, Option<String>)> = sqlx::query_as(
             "UPDATE tenant_bundle_reconcile \
                 SET lease_until = now() + make_interval(secs => $2), updated_at = now() \
               WHERE tenant_id = $1 AND status = 'pending' AND next_attempt_at <= now() \
                 AND (lease_until IS NULL OR lease_until < now()) \
-              RETURNING attempts",
+              RETURNING attempts, message",
         )
         .bind(tenant)
         .bind(LEASE_SECS)
         .fetch_optional(&mut *tx)
         .await?;
         tx.commit().await?;
-        let Some(attempts) = claimed else { continue };
+        let Some((attempts, known)) = claimed else {
+            continue;
+        };
         attempted += 1;
-        let attempts = attempts + 1;
+        let mut attempts = attempts + 1;
+        let mut not_granted = false;
         let (status, message, next): (&str, Option<String>, Option<f64>) =
             match tenant_licence_set(st, lic, tenant).await {
                 Ok(LicenceSet::Ensured(refused)) if refused.is_empty() => ("ok", None, None),
-                Ok(LicenceSet::Ensured(refused)) => (
-                    "ok",
-                    Some(
-                        format!("not granted by licences: {}", refused.join(", "))
-                            .chars()
-                            .take(400)
-                            .collect(),
-                    ),
-                    None,
-                ),
+                Ok(LicenceSet::Ensured(refused)) if lacks_needed_app(&refused) => {
+                    // An answer, not a failed attempt: it does not count towards MAX_ATTEMPTS.
+                    not_granted = true;
+                    attempts = 0;
+                    (
+                        "pending",
+                        Some(not_granted_message(&refused)),
+                        Some(NOT_GRANTED_RECHECK_SECS),
+                    )
+                }
+                Ok(LicenceSet::Ensured(refused)) => {
+                    ("ok", Some(not_granted_message(&refused)), None)
+                }
                 Ok(LicenceSet::HeldByOwner(owner)) => (
                     "ok",
                     Some(format!(
@@ -1483,8 +1518,14 @@ pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        if status == "ok" {
+        if not_granted {
+            // Logged when the answer is new, not on every daily check.
+            if message != known {
+                tracing::info!(%tenant, detail = message.as_deref().unwrap_or_default(), "tenant_bundle_not_granted");
+            }
+        } else if status == "ok" {
             tracing::info!(%tenant, "tenant_bundle_reconciled");
+            settle_not_granted_step(st, tenant).await?;
         } else if status == "not_owner" {
             // Terminal: logged once, the row is never selected again.
             tracing::info!(%tenant, detail = message.as_deref().unwrap_or_default(), "tenant_bundle_reconcile_not_owner");
@@ -1493,6 +1534,22 @@ pub async fn reconcile_bundles(st: &AppState, sg: &Signup) -> ApiResult<usize> {
         }
     }
     Ok(attempted)
+}
+
+/// Licences now grants `tenant` what it needs: its signup's `licences_tenant` step no longer says [`NOT_GRANTED`].
+async fn settle_not_granted_step(st: &AppState, tenant: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE signup_provisioning_steps s \
+            SET status = 'ok', code = NULL, message = NULL, updated_at = now() \
+           FROM signup_approvals a \
+          WHERE a.id = s.signup_id AND a.approved_tenant_id = $1 AND s.step = 'licences_tenant' \
+            AND s.status = 'skipped' AND s.code = $2",
+    )
+    .bind(tenant)
+    .bind(NOT_GRANTED)
+    .execute(&st.db)
+    .await?;
+    Ok(())
 }
 
 /// The provisioning tick, every `SIGNUP_TICK_SECONDS`. Never stops on an error; idle while signup is off (the
