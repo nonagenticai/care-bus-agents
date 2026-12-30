@@ -81,6 +81,12 @@ describe('row state', () => {
 		expect(rowState(withSteps(uncertain))).toBe('failed');
 		expect(rowState(signup({ status: 'rejected' }))).toBe('rejected');
 	});
+	it('offers Retry for a licence step licences refused, and still calls the signup approved', () => {
+		const refused = [step('licences_tenant', 'skipped', 'licences_not_granted')];
+		expect(canRetry(withSteps(refused))).toBe(true);
+		expect(rowState(withSteps(refused))).toBe('approved');
+		expect(canRetry(withSteps([step('base_release', 'skipped', 'no_base_release')]))).toBe(false);
+	});
 	it('offers Retry only for an approved signup with a failed step', () => {
 		expect(canRetry(withSteps(uncertain))).toBe(true);
 		expect(canRetry(withSteps(ALL_OK))).toBe(false);

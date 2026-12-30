@@ -1706,6 +1706,158 @@ async fn a_dependency_licences_refuses_is_not_a_failure_and_asks_for_no_model_ga
 }
 
 #[tokio::test]
+async fn a_needed_app_licences_refuses_is_asked_again_daily_and_a_later_grant_settles_it() {
+    let (base, m) = fake().await;
+    let e = crate::common::env_with("signup-bundle-refused-needed", |c| {
+        c.signup = signup_cfg(&base, false);
+        c.signup.enabled = false;
+        c.signup.bundle_reconcile = true;
+    })
+    .await;
+    for app in ["strata-rag", "strata-ingest", "mcp"] {
+        lock(&m).ensure_refused = vec![(app.into(), "no_plan".into())];
+        assert_eq!(reconcile(&e).await, 1, "{app}");
+        let rows = reconcile_rows(&e).await;
+        // Not a failure: no attempt is counted, however often it is asked.
+        assert_eq!((rows[0].1.as_str(), rows[0].2), ("pending", 0), "{rows:?}");
+        assert_eq!(
+            rows[0].3.as_deref(),
+            Some(format!("not granted by licences: {app}: no_plan").as_str())
+        );
+        assert_eq!(reconcile(&e).await, 0, "settled for the day");
+        let next_day: bool = sqlx::query_scalar(
+            "SELECT next_attempt_at BETWEEN now() + interval '23 hours' AND now() + interval '25 hours' \
+               FROM tenant_bundle_reconcile",
+        )
+        .fetch_one(&e.owner)
+        .await
+        .unwrap();
+        assert!(next_day);
+        sqlx::query("UPDATE tenant_bundle_reconcile SET next_attempt_at = now()")
+            .execute(&e.owner)
+            .await
+            .unwrap();
+    }
+    lock(&m).ensure_refused.clear();
+    assert_eq!(reconcile(&e).await, 1);
+    let rows = reconcile_rows(&e).await;
+    assert_eq!((rows[0].1.as_str(), &rows[0].3), ("ok", &None), "{rows:?}");
+}
+
+/// Migration 0049 on rows as the code before it left them.
+#[tokio::test]
+async fn migration_0049_reopens_what_was_settled_without_a_needed_app() {
+    let (e, m) = env_on("signup-0049").await;
+    let (id, tenant, _, _) = approved(&e, &m, "ann@globex.com").await;
+    sqlx::query(
+        "INSERT INTO tenant_bundle_reconcile (tenant_id, status, attempts, message) \
+         VALUES ($1, 'ok', 1, 'not granted by licences: laya: no_plan, strata-rag: no_plan'), \
+                ($2, 'ok', 1, 'not granted by licences: laya: no_plan') \
+         ON CONFLICT (tenant_id) DO UPDATE \
+            SET status = EXCLUDED.status, attempts = EXCLUDED.attempts, message = EXCLUDED.message",
+    )
+    .bind(tenant)
+    .bind(crate::common::BOOT_TENANT.parse::<Uuid>().unwrap())
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE signup_provisioning_steps SET status = 'ok', code = NULL, \
+                data = '{\"not_granted\": [\"laya: no_plan\", \"strata-rag: no_plan\"]}' \
+          WHERE signup_id = $1 AND step = 'licences_tenant'",
+    )
+    .bind(id)
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    sqlx::raw_sql(include_str!(
+        "../../migrations/0049_licences_not_granted_recheck.sql"
+    ))
+    .execute(&e.owner)
+    .await
+    .unwrap();
+    let rows: Vec<(Uuid, String, Option<bool>)> = sqlx::query_as(
+        "SELECT tenant_id, status, \
+                next_attempt_at BETWEEN now() + interval '55 minutes' AND now() + interval '61 minutes' \
+           FROM tenant_bundle_reconcile",
+    )
+    .fetch_all(&e.owner)
+    .await
+    .unwrap();
+    for (t, status, in_an_hour) in rows {
+        if t == tenant {
+            assert_eq!((status.as_str(), in_an_hour), ("pending", Some(true)));
+        } else {
+            assert_eq!(status, "ok", "only a needed app is asked for again");
+        }
+    }
+    assert_eq!(
+        licences_step(&e, id).await,
+        (
+            "skipped".to_string(),
+            Some("licences_not_granted".to_string())
+        )
+    );
+}
+
+/// The `licences_tenant` step of `id`: (status, code).
+async fn licences_step(e: &TestEnv, id: Uuid) -> (String, Option<String>) {
+    let all = steps(e, id).await;
+    let (_, status, code) = all
+        .iter()
+        .find(|(step, _, _)| step == "licences_tenant")
+        .unwrap();
+    (status.clone(), code.clone())
+}
+
+#[tokio::test]
+async fn a_signup_missing_a_needed_app_completes_stays_visible_and_retry_repairs_it() {
+    let (e, m) = env_on("signup-refused-needed-retry").await;
+    lock(&m).ensure_refused = vec![("strata-rag".into(), "no_plan".into())];
+    let (id, _, _, _) = approved(&e, &m, "ann@globex.com").await;
+    let skipped = (
+        "skipped".to_string(),
+        Some("licences_not_granted".to_string()),
+    );
+    assert_eq!(licences_step(&e, id).await, skipped);
+    let all = steps(&e, id).await;
+    assert!(
+        all.iter().all(|(_, s, _)| s == "ok" || s == "skipped"),
+        "the signup completes: {all:?}"
+    );
+    let retry = || {
+        let uri = format!("/api/signup-approvals/{id}/retry");
+        send(&e.app, json("POST", &uri, Some(&super_admin()), json!({})))
+    };
+    // Still refused: the state stays.
+    let (s, b) = retry().await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["requeued"], json!(["licences_tenant"]));
+    assert_eq!(licences_step(&e, id).await, skipped);
+    // Granted: Retry repairs it at once, and there is nothing left to retry.
+    lock(&m).ensure_refused.clear();
+    retry().await;
+    assert_eq!(licences_step(&e, id).await, ("ok".to_string(), None));
+    assert_eq!(retry().await.1["requeued"], json!([]));
+}
+
+#[tokio::test]
+async fn the_daily_check_settles_the_signups_licence_step_too() {
+    let (base, m) = fake().await;
+    let e = crate::common::env_with("signup-refused-needed-daily", |c| {
+        c.signup = signup_cfg(&base, false);
+        c.signup.bundle_reconcile = true;
+    })
+    .await;
+    lock(&m).ensure_refused = vec![("mcp".into(), "no_plan".into())];
+    let (id, _, _, _) = approved(&e, &m, "ann@globex.com").await;
+    assert_eq!(licences_step(&e, id).await.0, "skipped");
+    lock(&m).ensure_refused.clear();
+    reconcile(&e).await;
+    assert_eq!(licences_step(&e, id).await, ("ok".to_string(), None));
+}
+
+#[tokio::test]
 async fn a_refused_product_app_fails_and_an_auth_failure_or_ensure_in_progress_is_retried() {
     let (base, m) = fake().await;
     let e = crate::common::env_with("signup-bundle-refused-product", |c| {
