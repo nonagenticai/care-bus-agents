@@ -4,7 +4,10 @@
 //!   answer is the tenant row with its `owner_key`: an id already registered to another app that granted care-bus
 //!   access answers 200 with THAT owner (unchanged), one that did not answers 409 `tenant_owned_by_other_app`.
 //! - `POST /internal/tenants/{id}/bundles/{bundle}/ensure` `{plans}`: the tenant licence set (bundle `care-bus`; its
-//!   `app_requires` deps — mcp, strata-rag, strata-ingest — are licences' business, migration 059).
+//!   `app_requires` deps — mcp, strata-rag, strata-ingest — are licences' business, migration 059). An app licences
+//!   refuses comes back as 409 with the same body as a success and `refused: [{app, reason}]`: every other app was
+//!   ensured, and the tenant does not have the refused one. Signups are BYO only (owner ruling 2026-12-30): no
+//!   `inference-router` licence is part of this set, and the tenant registers its own model endpoints on Services.
 //! - `POST /licenses/user/{sub}` (`X-Tenant-Id`) `{app_id, plan_id, subject_realm}`: the member licence; licences
 //!   returns the active one when it exists (idempotent per tenant, app, subject).
 //! - `GET /licenses/active?tenant_id&app_key&subject_id=svc:{tenant}:{app}`: the tenant's bundle licence (held by the
@@ -33,6 +36,48 @@ struct WireId {
 #[derive(Deserialize)]
 struct WireTenant {
     owner_key: Option<String>,
+}
+
+/// Licences' refusal reason for a race it lost while inserting: the only refusal that is transient.
+const LOST_RACE: &str = "lost_race";
+
+/// The `refused` apps of an ensure answer, as (app, reason).
+fn refusals(body: &serde_json::Value) -> Vec<(String, String)> {
+    let text = |r: &serde_json::Value, key: &str| -> String {
+        r[key].as_str().unwrap_or("?").chars().take(64).collect()
+    };
+    body["refused"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|r| (text(r, "app"), text(r, "reason")))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The apps the tenant does not have (`app: reason`), or an error when the set as a whole did not land: licences
+/// refused the product app itself, or lost a race (retryable, so without a status).
+fn settle_refusals(
+    refused: Vec<(String, String)>,
+    app_key: &str,
+) -> Result<Vec<String>, UpstreamError> {
+    if let Some((app, _)) = refused.iter().find(|(_, reason)| reason == LOST_RACE) {
+        return Err(UpstreamError::new(
+            None,
+            format!("licences ensure bundle: lost a race while covering {app}"),
+        ));
+    }
+    if let Some((app, reason)) = refused.iter().find(|(app, _)| app == app_key) {
+        return Err(UpstreamError::new(
+            Some(409),
+            format!("licences ensure bundle: licences refused {app}: {reason}"),
+        ));
+    }
+    Ok(refused
+        .into_iter()
+        .map(|(app, reason)| format!("{app}: {reason}"))
+        .collect())
 }
 
 /// Who owns a tenant in licences, as `PUT /tenants/{id}` answered it.
@@ -257,8 +302,10 @@ impl LicencesAdmin {
         })
     }
 
-    /// Ensure the tenant licence set of `LICENSE_BUNDLE_KEY` (idempotent: exists / adopt / insert per app).
-    pub async fn ensure_bundle(&self, tenant: Uuid) -> Result<(), UpstreamError> {
+    /// Ensure the tenant licence set of `LICENSE_BUNDLE_KEY` (idempotent: exists / adopt / insert per app). Answers the
+    /// dependency apps licences refused (`app: reason`): the tenant does not have those, and that is not a failure. A
+    /// refusal of the product app itself is an error; an ensure already in progress and a lost race are retryable.
+    pub async fn ensure_bundle(&self, tenant: Uuid) -> Result<Vec<String>, UpstreamError> {
         let what = "licences ensure bundle";
         let resp = self
             .send(
@@ -272,25 +319,35 @@ impl LicencesAdmin {
                 what,
             )
             .await?;
-        if !resp.status().is_success() {
+        let status = resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::CONFLICT {
             return Err(Self::refused(resp, what).await);
         }
-        // `{tenant_id, bundle, apps: {key: {decision, license_id, ...}}, refused: [...]}`: an app licences refused to
-        // ensure (e.g. a dependency it could not license) leaves the set incomplete.
+        // `{tenant_id, bundle, apps: {key: {decision, license_id, ...}}, refused: [{app, reason}]}`, with 409 instead
+        // of 200 when `refused` is not empty. A 409 without it is a whole-request error (`{detail: {error}}`).
         let body: serde_json::Value = resp
             .json()
             .await
             .map_err(|e| UpstreamError::transport(what, &e))?;
-        if body["refused"].as_array().is_some_and(|r| !r.is_empty()) {
+        let refused = refusals(&body);
+        if !status.is_success() && refused.is_empty() {
+            let code = body
+                .pointer("/detail/error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("conflict");
             return Err(UpstreamError::new(
-                Some(409),
+                // Another ensure for this tenant holds the lock: transient, so no status (see `outcome::upstream`).
+                (code != "ensure_in_progress").then_some(status.as_u16()),
                 format!(
-                    "{what}: licences refused part of the bundle {}",
-                    self.cfg.bundle_key
+                    "{what} failed: HTTP {status}: {}",
+                    code.chars().take(64).collect::<String>()
                 ),
             ));
         }
-        Ok(())
+        for (app, reason) in &refused {
+            tracing::info!(%tenant, app = %app, reason = %reason, "tenant_bundle_app_not_granted");
+        }
+        settle_refusals(refused, &self.cfg.app_key)
     }
 
     /// The member licence of `sub` on `tenant` (licences returns the active one when it exists). Its id.
@@ -493,5 +550,22 @@ mod tests {
         );
         assert_eq!(registry_name("  ", id), "t-deadbeef");
         assert!(registry_name(&"x".repeat(90), id).len() <= 49);
+    }
+
+    #[test]
+    fn a_refused_dependency_is_an_answer_and_a_refused_product_or_lost_race_is_an_error() {
+        let r = |app: &str, reason: &str| (app.to_string(), reason.to_string());
+        let body = json!({"apps": {}, "refused": [{"app": "laya", "reason": "no_plan"}]});
+        assert_eq!(refusals(&body), [r("laya", "no_plan")]);
+        assert!(refusals(&json!({"detail": {"error": "ensure_in_progress"}})).is_empty());
+
+        assert_eq!(
+            settle_refusals(vec![r("laya", "no_plan")], "care-bus").unwrap(),
+            ["laya: no_plan"]
+        );
+        let product = settle_refusals(vec![r("care-bus", "no_plan")], "care-bus").unwrap_err();
+        assert_eq!(product.status, Some(409), "terminal: {product}");
+        let race = settle_refusals(vec![r("laya", LOST_RACE)], "care-bus").unwrap_err();
+        assert_eq!(race.status, None, "retryable: {race}");
     }
 }

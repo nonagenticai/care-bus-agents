@@ -70,6 +70,10 @@ struct Mock {
     foreign: Vec<String>,
     /// Tenants whose bundle licence `lic-bundle-<tenant>` is held (as `bundle_held`, per tenant).
     held: Vec<String>,
+    /// The apps a bundle ensure refuses, as (app, reason): 409 with the usual body, as licences answers it.
+    ensure_refused: Vec<(String, String)>,
+    /// The bundle ensure answers 409 `ensure_in_progress`.
+    ensure_in_progress: bool,
     /// Every bundle ensure asked for, refused or not.
     ensure_calls: Vec<String>,
     /// Tenants archived (`PATCH /tenants/{id}/archive`).
@@ -271,8 +275,29 @@ async fn bundle(
         )
             .into_response();
     }
+    if g.ensure_in_progress {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"detail": {"error": "ensure_in_progress"}})),
+        )
+            .into_response();
+    }
     g.bundles.push((id, key, b));
-    Json(json!({"tenant_id": "t", "bundle": "care-bus", "apps": {}, "refused": []})).into_response()
+    let refused: Vec<Value> = g
+        .ensure_refused
+        .iter()
+        .map(|(app, reason)| json!({"app": app, "reason": reason}))
+        .collect();
+    let status = if refused.is_empty() {
+        StatusCode::OK
+    } else {
+        StatusCode::CONFLICT
+    };
+    (
+        status,
+        Json(json!({"tenant_id": "t", "bundle": "care-bus", "apps": {}, "refused": refused})),
+    )
+        .into_response()
 }
 
 async fn member_licence(
@@ -1652,6 +1677,62 @@ async fn every_active_tenant_gets_its_licence_set_once_retried_on_failure() {
         assert_eq!(key, "care-bus");
         assert_eq!(body, &json!({"plans": ["standard"]}));
     }
+}
+
+#[tokio::test]
+async fn a_dependency_licences_refuses_is_not_a_failure_and_asks_for_no_model_gateway() {
+    let (base, m) = fake().await;
+    let e = crate::common::env_with("signup-bundle-refused-app", |c| {
+        c.signup = signup_cfg(&base, false);
+        c.signup.enabled = false;
+        c.signup.bundle_reconcile = true;
+    })
+    .await;
+    lock(&m).ensure_refused = vec![("laya".into(), "no_plan".into())];
+    assert_eq!(reconcile(&e).await, 1);
+    let rows = reconcile_rows(&e).await;
+    assert_eq!((rows[0].1.as_str(), rows[0].2), ("ok", 1), "{rows:?}");
+    assert_eq!(
+        rows[0].3.as_deref(),
+        Some("not granted by licences: laya: no_plan")
+    );
+    assert_eq!(reconcile(&e).await, 0, "settled: not asked again");
+    let g = lock(&m);
+    assert_eq!(g.ensure_calls.len(), 1);
+    // The request names the care-bus bundle and nothing of the platform's model gateway.
+    let (_, key, body) = &g.bundles[0];
+    assert_eq!(key, "care-bus");
+    assert!(!body.to_string().contains("inference-router"), "{body}");
+}
+
+#[tokio::test]
+async fn a_refused_product_app_fails_and_an_auth_failure_or_ensure_in_progress_is_retried() {
+    let (base, m) = fake().await;
+    let e = crate::common::env_with("signup-bundle-refused-product", |c| {
+        c.signup = signup_cfg(&base, false);
+        c.signup.enabled = false;
+        c.signup.bundle_reconcile = true;
+    })
+    .await;
+    let due = "UPDATE tenant_bundle_reconcile SET next_attempt_at = now()";
+    lock(&m).licence_always_401 = true;
+    assert_eq!(reconcile(&e).await, 1);
+    assert_eq!(reconcile_rows(&e).await[0].1, "pending", "our credential");
+    lock(&m).licence_always_401 = false;
+    sqlx::query(due).execute(&e.owner).await.unwrap();
+    lock(&m).ensure_in_progress = true;
+    assert_eq!(reconcile(&e).await, 1);
+    assert_eq!(reconcile_rows(&e).await[0].1, "pending", "transient");
+    {
+        let mut g = lock(&m);
+        g.ensure_in_progress = false;
+        g.ensure_refused = vec![("care-bus".into(), "no_plan".into())];
+    }
+    sqlx::query(due).execute(&e.owner).await.unwrap();
+    assert_eq!(reconcile(&e).await, 1);
+    let rows = reconcile_rows(&e).await;
+    assert_eq!(rows[0].1, "failed", "{rows:?}");
+    assert!(rows[0].3.as_deref().unwrap().contains("care-bus: no_plan"));
 }
 
 async fn reconcile_rows(e: &TestEnv) -> Vec<(Uuid, String, i32, Option<String>)> {
