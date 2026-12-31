@@ -1,4 +1,5 @@
 //! Telegram channel: webhook auth, allow-list, the turn, `/new`, and the forwarder, against a stub Bot API.
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -56,6 +57,7 @@ async fn tg_env(test: &str, api_url: &str) -> crate::common::TestEnv {
             webhook_secret: SECRET.into(),
             webhook_url: "https://bot.example.test/api/telegram/webhook".into(),
             allowed_user_ids: vec![OWNER],
+            allowed_chat_ids: vec![CHAT, FORUM],
             scope: boot_scope(),
             customer_id: Some("C-10482".into()),
         })
@@ -63,7 +65,14 @@ async fn tg_env(test: &str, api_url: &str) -> crate::common::TestEnv {
     .await
 }
 
-fn update(from: i64, is_bot: bool, text: Option<&str>) -> Value {
+/// Telegram mints a fresh `update_id` for every update; the webhook dedupes on it, so each helper call gets a
+/// distinct id unless a test names one explicitly (e.g. to replay it).
+fn next_update_id() -> i64 {
+    static NEXT: AtomicI64 = AtomicI64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn update_with_id(id: i64, from: i64, is_bot: bool, text: Option<&str>) -> Value {
     let mut m = json!({
         "message_id": 1,
         "chat": {"id": CHAT, "type": "private"},
@@ -72,7 +81,11 @@ fn update(from: i64, is_bot: bool, text: Option<&str>) -> Value {
     if let Some(t) = text {
         m["text"] = json!(t);
     }
-    json!({"update_id": 1, "message": m})
+    json!({"update_id": id, "message": m})
+}
+
+fn update(from: i64, is_bot: bool, text: Option<&str>) -> Value {
+    update_with_id(next_update_id(), from, is_bot, text)
 }
 
 /// A text from the owner in the forum: `thread` sets `message_thread_id`, `topic` sets `is_topic_message`.
@@ -89,7 +102,7 @@ fn forum_update(thread: Option<i64>, topic: bool, text: &str) -> Value {
     if topic {
         m["is_topic_message"] = json!(true);
     }
-    json!({"update_id": 1, "message": m})
+    json!({"update_id": next_update_id(), "message": m})
 }
 
 fn topic(thread: i64) -> Place {
@@ -626,4 +639,77 @@ async fn new_in_one_topic_leaves_the_other_topic_alone() {
         "topic 9 keeps its conversation"
     );
     assert_eq!(reverse(&e, &b).await.as_deref(), Some("-1001234567890:9"));
+}
+
+#[tokio::test]
+async fn a_chat_not_on_the_allow_list_is_ignored() {
+    let (api, calls) = stub_telegram().await;
+    let e = tg_env("tg-chat-allow", &api).await;
+    let mut body = update(OWNER, false, Some("I want to return my headphones"));
+    body["message"]["chat"]["id"] = json!(-1009999999999_i64);
+    let (s, _) = crate::common::send(&e.app, webhook(Some(SECRET), &body)).await;
+    assert_eq!(s, StatusCode::OK, "Telegram is always acknowledged");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        mapped_conversation(&e).await.is_none(),
+        "no conversation for a chat outside the allow-list"
+    );
+    assert!(calls.lock().unwrap().is_empty(), "no reply at all");
+}
+
+#[tokio::test]
+async fn a_replayed_update_id_runs_the_turn_only_once() {
+    let (api, calls) = stub_telegram().await;
+    let e = tg_env("tg-dedupe", &api).await;
+    let _f = forwarders(&e, 1).await;
+    let id = 7001;
+    let body = update_with_id(id, OWNER, false, Some("I want to return my headphones"));
+    for attempt in 0..2 {
+        let (s, b) = crate::common::send(&e.app, webhook(Some(SECRET), &body)).await;
+        assert_eq!(
+            (s, b),
+            (StatusCode::OK, json!({"ok": true})),
+            "attempt {attempt}"
+        );
+    }
+    let conv = wait_mapped(&e).await;
+    let reply = wait_agent_reply(&e, &conv).await;
+    assert_eq!(wait_sends(&calls, 1).await, vec![(CHAT, reply)]);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let msgs = log(&e, &conv).await;
+    assert_eq!(
+        msgs.iter().filter(|m| m.role == "customer").count(),
+        1,
+        "the replayed update_id did not run a second turn: {msgs:?}"
+    );
+    assert_eq!(sends(&calls).len(), 1, "one reply for two deliveries");
+    // the claim is persisted in Postgres in the bot's tenant scope, not in process memory
+    let recorded: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM telegram_updates WHERE update_id = $1")
+            .bind(id)
+            .fetch_one(&e.owner)
+            .await
+            .unwrap();
+    assert_eq!(recorded, 1);
+}
+
+#[tokio::test]
+async fn an_unrecorded_update_is_not_acknowledged() {
+    let (api, calls) = stub_telegram().await;
+    let e = tg_env("tg-dedupe-fail", &api).await;
+    // Without the dedupe store the update must not be acknowledged: a 200 would tell Telegram to stop retrying while
+    // the turn is never dispatched.
+    sqlx::query("DROP TABLE telegram_updates")
+        .execute(&e.owner)
+        .await
+        .unwrap();
+    let body = update(OWNER, false, Some("I want to return my headphones"));
+    let (s, _) = crate::common::send(&e.app, webhook(Some(SECRET), &body)).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        mapped_conversation(&e).await.is_none(),
+        "no turn dispatched"
+    );
+    assert!(calls.lock().unwrap().is_empty());
 }

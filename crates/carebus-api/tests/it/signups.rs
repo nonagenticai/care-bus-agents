@@ -1282,12 +1282,24 @@ async fn reject_of_a_never_approved_signup_creates_and_touches_nothing() {
     assert_eq!(s, StatusCode::OK, "{b}");
     assert_eq!(b["status"], "rejected");
     assert!(lock(&m).users.is_empty());
-    let by: String = sqlx::query_scalar("SELECT decided_by FROM signup_approvals WHERE id = $1")
-        .bind(id)
-        .fetch_one(&e.owner)
-        .await
-        .unwrap();
-    assert_eq!(by, "telegram:7");
+    let (by, via): (String, String) =
+        sqlx::query_as("SELECT decided_by, decided_via FROM signup_approvals WHERE id = $1")
+            .bind(id)
+            .fetch_one(&e.owner)
+            .await
+            .unwrap();
+    assert_eq!(
+        by, DECIDER,
+        "S-04: the verified decider client, never the caller-supplied telegramUserId"
+    );
+    assert!(
+        !by.contains("telegram"),
+        "the claimed id never reaches an attribution field: {by}"
+    );
+    assert_eq!(
+        via, "telegram",
+        "the route is the via; the claimed id reaches only the notice"
+    );
 }
 
 #[tokio::test]
@@ -1348,6 +1360,21 @@ async fn telegram_decision_door_is_c3_and_idempotent() {
     assert_eq!(r2["status"], "already_decided");
     assert_eq!(r2["tenantId"], r["tenantId"]);
     assert_eq!(lock(&m).emails.len(), 1, "one email for two taps");
+    let (by, via): (String, String) =
+        sqlx::query_as("SELECT decided_by, decided_via FROM signup_approvals WHERE id = $1")
+            .bind(id)
+            .fetch_one(&e.owner)
+            .await
+            .unwrap();
+    assert_eq!(by, DECIDER, "S-04: the verified decider client");
+    assert!(
+        !by.contains("42"),
+        "the claimed id is never the decider: {by}"
+    );
+    assert_eq!(
+        via, "telegram",
+        "the route is the via; the claimed id reaches only the notice"
+    );
     let (s, _) = send(
         &e.app,
         json(
