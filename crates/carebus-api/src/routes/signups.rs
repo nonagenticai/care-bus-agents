@@ -731,7 +731,8 @@ async fn telegram_decision(
     ApiJson(b): ApiJson<TelegramDecision>,
 ) -> ApiResult<Response> {
     let sg = signup(&st)?;
-    require_decider(&sg.cfg, &caller)?;
+    // The token's verified client (`azp`): the only identity the audit may name as the decider.
+    let client = require_decider(&sg.cfg, &caller)?;
     let id = signup_id(&p.id)?;
     let approve = match b.action.as_str() {
         "approve" => true,
@@ -756,7 +757,10 @@ async fn telegram_decision(
     if a.status != "pending" {
         return Ok(already_decided(&a));
     }
-    let by = format!("telegram:{}", b.telegram_user_id);
+    // S-04: the body's `telegramUserId` is an unverified caller claim, never the decider. Attribution names the
+    // token's verified client; the claim only reaches the outbound Telegram notice, where it is shown as context
+    // ("Telegram (<id>)").
+    let by = client;
     let via = format!("Telegram ({})", b.telegram_user_id);
     let out = if approve {
         telegram_approve(&st, &sg, &a, &by, &via).await

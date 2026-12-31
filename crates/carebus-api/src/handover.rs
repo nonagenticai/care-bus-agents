@@ -1,28 +1,25 @@
 //! Handover to a person: the Telegram bot that opens one forum topic per handed-over conversation, and the
 //! mappings that reach that topic in both directions.
 //!
-//! `HANDOVER_*` (with the `TELEGRAM_SIGNUP_*` fallbacks the route has always read) name the bot, the support
-//! supergroup and the operators the inbound route admits. `HANDOVER_API_URL` exists so tests can point the Bot API
-//! at a stub; it is never set in a deployment.
+//! `HANDOVER_*` name the bot, the support supergroup and the operators the inbound route admits. `HANDOVER_API_URL`
+//! exists so tests can point the Bot API at a stub; it is never set in a deployment. There is no compiled or
+//! `TELEGRAM_SIGNUP_*` fallback: an unset operator list admits nobody (fail closed).
 
 use anyhow::{Context, Result};
 use carebus::Bus;
 
 pub const DEFAULT_API_URL: &str = "https://api.telegram.org";
-/// The operator a handover admits when `HANDOVER_OPERATOR_IDS` is unset.
-pub const DEFAULT_OPERATOR_ID: i64 = 7619636015;
 
 /// `HANDOVER_*`: the Bot API door and its allow-list.
 #[derive(Clone)]
 pub struct HandoverConfig {
     /// `HANDOVER_API_URL`, default `https://api.telegram.org`, no trailing slash.
     pub api_url: String,
-    /// `HANDOVER_BOT_TOKEN` / `TELEGRAM_SIGNUP_BOT_TOKEN`. Secret: never logged, never in an error (it is part of
-    /// every Bot API URL).
+    /// `HANDOVER_BOT_TOKEN`. Secret: never logged, never in an error (it is part of every Bot API URL).
     pub bot_token: String,
-    /// `HANDOVER_CHAT_ID` / `TELEGRAM_SIGNUP_CHAT_ID`: the support supergroup (a forum, one topic per handover).
+    /// `HANDOVER_CHAT_ID`: the support supergroup (a forum, one topic per handover).
     pub chat_id: i64,
-    /// `HANDOVER_OPERATOR_IDS`: Telegram user ids whose messages the reply route accepts. Empty = nobody.
+    /// `HANDOVER_OPERATOR_IDS`: Telegram user ids whose messages the reply route accepts. Unset or empty = nobody.
     pub operator_ids: Vec<i64>,
 }
 
@@ -39,30 +36,27 @@ impl std::fmt::Debug for HandoverConfig {
 }
 
 impl HandoverConfig {
-    /// `None` unless a bot token is configured (handover is off). The CHAT ID alone — care-bus sets
-    /// `TELEGRAM_SIGNUP_CHAT_ID` for its signup notice, whose token secret is optional — never enables it. A
-    /// token without any chat id is a misconfiguration and is an error naming the variable, never its value.
+    /// `None` unless `HANDOVER_BOT_TOKEN` is configured (handover is off). The CHAT ID alone never enables it: the
+    /// signup notice's `TELEGRAM_SIGNUP_*` variables are a different (outbound-only) sender and are not read here.
+    /// A token without `HANDOVER_CHAT_ID` is a misconfiguration and is an error naming the variable, never its value.
+    /// `HANDOVER_OPERATOR_IDS` has no default: unset admits nobody (fail closed).
     pub fn from_lookup(get: &dyn Fn(&str) -> Option<String>) -> Result<Option<Self>> {
         let raw = |k: &str| {
             get(k)
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())
         };
-        let Some(bot_token) =
-            raw("HANDOVER_BOT_TOKEN").or_else(|| raw("TELEGRAM_SIGNUP_BOT_TOKEN"))
-        else {
+        let Some(bot_token) = raw("HANDOVER_BOT_TOKEN") else {
             return Ok(None);
         };
         let chat_id = raw("HANDOVER_CHAT_ID")
-            .or_else(|| raw("TELEGRAM_SIGNUP_CHAT_ID"))
-            .context(
-                "handover needs HANDOVER_CHAT_ID (or TELEGRAM_SIGNUP_CHAT_ID) with its bot token",
-            )?;
+            .context("handover needs HANDOVER_CHAT_ID with its bot token")?;
         let chat_id = chat_id
             .parse::<i64>()
             .context("HANDOVER_CHAT_ID must be a Telegram chat id")?;
         let operator_ids = match raw("HANDOVER_OPERATOR_IDS") {
-            None => vec![DEFAULT_OPERATOR_ID],
+            // No compiled owner id and no signup-config fallback: unset admits nobody.
+            None => Vec::new(),
             Some(raw) => raw
                 .split(',')
                 .map(str::trim)
@@ -127,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_operator_list_and_the_default_operator() {
+    fn reads_the_operator_list_and_unset_operators_admit_nobody() {
         let c = HandoverConfig::from_lookup(&lookup(&[
             ("HANDOVER_BOT_TOKEN", "123:abc"),
             ("HANDOVER_CHAT_ID", "-1001234567890"),
@@ -135,7 +129,10 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(c.chat_id, -1001234567890);
-        assert_eq!(c.operator_ids, vec![DEFAULT_OPERATOR_ID]);
+        assert!(
+            c.operator_ids.is_empty(),
+            "no compiled operator: an unset HANDOVER_OPERATOR_IDS admits nobody"
+        );
         assert_eq!(c.api_url, DEFAULT_API_URL);
         let named = HandoverConfig::from_lookup(&lookup(&[
             ("HANDOVER_BOT_TOKEN", "123:abc"),
@@ -147,6 +144,17 @@ mod tests {
         .unwrap();
         assert_eq!(named.operator_ids, vec![7, 9]);
         assert!(!format!("{named:?}").contains("123:abc"));
+        let malformed = HandoverConfig::from_lookup(&lookup(&[
+            ("HANDOVER_BOT_TOKEN", "123:abc"),
+            ("HANDOVER_CHAT_ID", "-1001234567890"),
+            ("HANDOVER_OPERATOR_IDS", "7,george"),
+        ]));
+        assert!(
+            malformed
+                .unwrap_err()
+                .to_string()
+                .contains("HANDOVER_OPERATOR_IDS")
+        );
     }
 
     #[test]
@@ -156,9 +164,9 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("HANDOVER_CHAT_ID"), "{err}");
-        // a chat id alone is the signup notice's setting, not a handover
+        // a chat id alone is not a handover
         assert!(
-            HandoverConfig::from_lookup(&lookup(&[("TELEGRAM_SIGNUP_CHAT_ID", "-1")]))
+            HandoverConfig::from_lookup(&lookup(&[("HANDOVER_CHAT_ID", "-1")]))
                 .unwrap()
                 .is_none()
         );
@@ -172,13 +180,22 @@ mod tests {
     }
 
     #[test]
-    fn the_signup_fallbacks_still_work() {
-        let c = HandoverConfig::from_lookup(&lookup(&[
-            ("TELEGRAM_SIGNUP_BOT_TOKEN", "1:x"),
+    fn signup_settings_do_not_enable_handover() {
+        // the signup notice's sender (TELEGRAM_SIGNUP_*) is outbound-only and never a handover fallback
+        assert!(
+            HandoverConfig::from_lookup(&lookup(&[
+                ("TELEGRAM_SIGNUP_BOT_TOKEN", "1:x"),
+                ("TELEGRAM_SIGNUP_CHAT_ID", "-5"),
+            ]))
+            .unwrap()
+            .is_none()
+        );
+        let err = HandoverConfig::from_lookup(&lookup(&[
+            ("HANDOVER_BOT_TOKEN", "1:x"),
             ("TELEGRAM_SIGNUP_CHAT_ID", "-5"),
         ]))
-        .unwrap()
-        .unwrap();
-        assert_eq!((c.chat_id, c.bot_token.as_str()), (-5, "1:x"));
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("HANDOVER_CHAT_ID"), "{err}");
     }
 }

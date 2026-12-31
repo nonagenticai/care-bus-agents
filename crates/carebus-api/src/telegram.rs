@@ -2,7 +2,9 @@
 //!
 //! The setup follows chat-bridge (`src/telegram.ts`, `src/index.ts`, `src/routes/telegram.ts`): plain Bot API calls
 //! over HTTP, no library; `setWebhook` on boot with a `secret_token` and `allowed_updates=["message"]`; inbound updates
-//! authenticated by the `X-Telegram-Bot-Api-Secret-Token` header; an allow-list of Telegram user ids. The flow is
+//! authenticated by the `X-Telegram-Bot-Api-Secret-Token` header; an allow-list of Telegram user ids AND an
+//! allow-list of chat ids (both empty = nobody, fail closed); each `update_id` recorded in Postgres before the webhook
+//! answers 200, so a Telegram retry or a restart cannot run one update twice. The flow is
 //! care-bus's own: one Telegram [`Place`] (a chat, or one topic of a forum supergroup) is one care-bus conversation
 //! (scoped Redis keys `telegram:chat:{place}` and the reverse `telegram:conv:{conversation_id}` -> `{place}`), and
 //! every inbound text runs the same turn as `POST /api/jobs/{job}/conversations/{id}/messages`.
@@ -58,6 +60,9 @@ pub struct TelegramConfig {
     pub webhook_url: String,
     /// `TELEGRAM_ALLOWED_USER_IDS`: Telegram user ids allowed to talk to the bot. Empty = nobody.
     pub allowed_user_ids: Vec<i64>,
+    /// `TELEGRAM_ALLOWED_CHAT_IDS`: Telegram chat ids the bot answers in (a private chat, or the group/forum).
+    /// Empty = nobody: a message from an allowed user in any other chat is ignored.
+    pub allowed_chat_ids: Vec<i64>,
     /// `TELEGRAM_TENANT_ID` + `TELEGRAM_JOB`: the scope this bot serves.
     pub scope: Scope,
     /// `TELEGRAM_CUSTOMER_ID`: the customer the chat acts as. Unset: the job's effective
@@ -74,6 +79,7 @@ impl std::fmt::Debug for TelegramConfig {
             .field("webhook_secret", &"<redacted>")
             .field("webhook_url", &self.webhook_url)
             .field("allowed_user_ids", &self.allowed_user_ids)
+            .field("allowed_chat_ids", &self.allowed_chat_ids)
             .field("scope", &self.scope)
             .field("customer_id", &self.customer_id)
             .finish()
@@ -124,6 +130,19 @@ impl TelegramConfig {
                     "TELEGRAM_ALLOWED_USER_IDS must be a comma list of numeric Telegram user ids"
                 )
             })?;
+        // Required to be SET, but may be empty: then no chat is accepted (fail closed).
+        let raw_chat_ids = get("TELEGRAM_ALLOWED_CHAT_IDS").context(
+            "TELEGRAM_ENABLED=true needs TELEGRAM_ALLOWED_CHAT_IDS (empty refuses everyone)",
+        )?;
+        let allowed_chat_ids = crate::config::split_list(&raw_chat_ids)
+            .iter()
+            .map(|id| id.parse::<i64>())
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "TELEGRAM_ALLOWED_CHAT_IDS must be a comma list of numeric Telegram chat ids"
+                )
+            })?;
         let tenant = req("TELEGRAM_TENANT_ID")?;
         let job = req("TELEGRAM_JOB")?;
         let scope = Scope::parse(&format!("{tenant}/{job}"))
@@ -141,6 +160,7 @@ impl TelegramConfig {
             webhook_secret,
             webhook_url,
             allowed_user_ids,
+            allowed_chat_ids,
             scope,
             customer_id,
         }))
@@ -156,9 +176,11 @@ impl TelegramConfig {
     }
 }
 
-/// The parts of a Telegram `Update` this channel reads (the webhook asks for `message` updates only).
+/// The parts of a Telegram `Update` this channel reads (the webhook asks for `message` updates only). `update_id` is
+/// required: every Telegram update carries one and it is the dedupe key, so an update without it is unreadable.
 #[derive(Debug, Default, Deserialize)]
 pub struct Update {
+    pub update_id: i64,
     #[serde(default)]
     pub message: Option<Message>,
 }
@@ -367,6 +389,28 @@ pub fn spawn_register_webhook(st: AppState) -> Option<tokio::task::JoinHandle<()
     }))
 }
 
+/// Record `update_id` in the bot's tenant scope BEFORE the webhook acknowledges it. Telegram redelivers an unanswered
+/// update and replays pending ones after a restart, so the row (`telegram_updates`, migration 0050) is what keeps one
+/// update to one turn. `true` = newly recorded, dispatch it; `false` = already recorded, acknowledge and skip. Rows
+/// older than seven days are pruned here (Telegram retries for about a day).
+pub async fn claim_update(st: &AppState, tenant: uuid::Uuid, update_id: i64) -> Result<bool> {
+    let mut tx = crate::tenancy::begin_scoped(&st.db, tenant, None)
+        .await
+        .map_err(|e| anyhow::anyhow!("telegram update scope: {e}"))?;
+    sqlx::query("DELETE FROM telegram_updates WHERE received_at < now() - interval '7 days'")
+        .execute(&mut *tx)
+        .await?;
+    let inserted: Option<i64> = sqlx::query_scalar(
+        "INSERT INTO telegram_updates (update_id) VALUES ($1) \
+         ON CONFLICT (tenant_id, update_id) DO NOTHING RETURNING update_id",
+    )
+    .bind(update_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(inserted.is_some())
+}
+
 /// Handle one authenticated update. Runs in its own task: Telegram already has its 200.
 pub async fn handle_update(st: AppState, update: Update) {
     let Some(cfg) = st.cfg.telegram.as_ref() else {
@@ -378,6 +422,15 @@ pub async fn handle_update(st: AppState, update: Update) {
         return;
     };
     if from.is_bot {
+        return;
+    }
+    if !cfg.allowed_chat_ids.contains(&chat.id) {
+        tracing::warn!(
+            user = from.id,
+            chat = chat.id,
+            thread = ?thread,
+            "telegram message from a chat not on the allow-list; ignored"
+        );
         return;
     }
     if !cfg.allowed_user_ids.contains(&from.id) {
@@ -636,6 +689,7 @@ mod tests {
             "TELEGRAM_WEBHOOK_SECRET" => Some("s3cret_value-1"),
             "TELEGRAM_WEBHOOK_URL" => Some("https://bot.example.test/api/telegram/webhook"),
             "TELEGRAM_ALLOWED_USER_IDS" => Some("42, 7"),
+            "TELEGRAM_ALLOWED_CHAT_IDS" => Some("-1001234567890, 4242"),
             "TELEGRAM_TENANT_ID" => Some("aaaaaaaa-0000-4000-8000-000000000099"),
             "TELEGRAM_JOB" => Some("customer_care_agent"),
             _ => None,
@@ -669,6 +723,7 @@ mod tests {
         let c = TelegramConfig::from_lookup(&base).unwrap().unwrap();
         assert_eq!(c.api_url, DEFAULT_API_URL);
         assert_eq!(c.allowed_user_ids, vec![42, 7]);
+        assert_eq!(c.allowed_chat_ids, vec![-1001234567890, 4242]);
         assert_eq!(c.scope.job, "customer_care_agent");
         assert!(
             c.customer_id.is_none(),
@@ -692,6 +747,7 @@ mod tests {
             "TELEGRAM_WEBHOOK_SECRET",
             "TELEGRAM_WEBHOOK_URL",
             "TELEGRAM_ALLOWED_USER_IDS",
+            "TELEGRAM_ALLOWED_CHAT_IDS",
             "TELEGRAM_TENANT_ID",
             "TELEGRAM_JOB",
         ] {
@@ -717,6 +773,23 @@ mod tests {
             }
         };
         assert!(TelegramConfig::from_lookup(&bad_ids).is_err());
+        let empty_chats = |k: &str| {
+            if k == "TELEGRAM_ALLOWED_CHAT_IDS" {
+                Some(String::new())
+            } else {
+                base(k)
+            }
+        };
+        let c = TelegramConfig::from_lookup(&empty_chats).unwrap().unwrap();
+        assert!(c.allowed_chat_ids.is_empty(), "set but empty = nobody");
+        let bad_chats = |k: &str| {
+            if k == "TELEGRAM_ALLOWED_CHAT_IDS" {
+                Some("-1001234567890,george".to_string())
+            } else {
+                base(k)
+            }
+        };
+        assert!(TelegramConfig::from_lookup(&bad_chats).is_err());
         let http = |k: &str| {
             if k == "TELEGRAM_WEBHOOK_URL" {
                 Some("http://bot.example.test/hook".to_string())
@@ -725,6 +798,20 @@ mod tests {
             }
         };
         assert!(TelegramConfig::from_lookup(&http).is_err());
+    }
+
+    #[test]
+    fn an_update_requires_its_update_id() {
+        let u: Update = serde_json::from_value(json!({
+            "update_id": 123456789012_i64,
+            "message": {"chat": {"id": 42}, "from": {"id": 42}, "text": "hi"},
+        }))
+        .unwrap();
+        assert_eq!(u.update_id, 123456789012);
+        assert!(
+            serde_json::from_value::<Update>(json!({"message": {"chat": {"id": 42}}})).is_err(),
+            "an update without update_id cannot be deduped and is unreadable"
+        );
     }
 
     #[test]
